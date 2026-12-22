@@ -138,6 +138,8 @@
     get epicHelp() { return t('platform.github.epic_help'); },
     // the repository's labels are read before one is used (GitLab creates a missing label itself)
     readsLabels: true,
+    // a claim on a shared pool (packages/engine/domains/backlog/claims.js) assigns the signed-in account too
+    claimAssignsIssues: true,
     // #230: a review may request changes (GitLab's may not)
     requestsChanges: true,
     closeReason: 'not planned',

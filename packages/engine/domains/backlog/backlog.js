@@ -75,6 +75,7 @@ const {
   withSyncedText,
 } = require('./issues');
 const { refreshCopies } = require('../roadmap/roadmap');
+const { skipEmptyStart, startIssues } = require('./claims'); // a shared pool's claims (backlog/claims.js)
 const { dependencyNote } = require('../roadmap/roadmap-schedule');
 const TimeZone = require('../analytics/time-zone');
 const { ARCHIVED_LABEL, archiveBlockReason } = require('@craftorio/shared/backlog-archive');
@@ -963,7 +964,9 @@ module.exports = {
   repoLabels,
   restoreIssues,
   saveRunToIssue,
+  skipEmptyStart,
   stagesShape,
+  startIssues,
   updateCachedIssue,
   withComplexityLabels,
   withIssuesRead,

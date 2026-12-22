@@ -104,6 +104,8 @@
     epics: 'labels',
     get epicHelp() { return t('platform.gitlab.epic_help'); },
     readsLabels: false,
+    // a claim on a shared pool (packages/engine/domains/backlog/claims.js) is the label only
+    claimAssignsIssues: false,
     // #230: no "request changes" review from the app (the MRs screen hides the choice, the engine refuses it)
     requestsChanges: false,
     closeReason: null,

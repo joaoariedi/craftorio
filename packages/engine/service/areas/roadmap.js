@@ -41,8 +41,6 @@ const projects = require('../../domains/project/projects');
 const { noBaseBranch, projectBaseBranch } = require('../../domains/project');
 const backlog = require('../../domains/backlog/backlog');
 const localIssues = require('../../domains/backlog/local-backlog');
-const claimsOf = require('../../domains/backlog/claims');
-const { execCli } = require('../../domains/backlog/issues');
 const { parentTasks } = require('../../domains/po/po-split');
 const budget = require('../../domains/usage/budget');
 const costEstimate = require('../../domains/usage/cost-estimate');
@@ -609,13 +607,6 @@ module.exports = (ctx) => {
     if (refusal) throw clientError(`${refusal} Start it as a simulated run, or remove the simulated issues.`);
   }
 
-  // An item left with no issue to start: every issue closed (#168), or every open one claimed by another tool
-  // (backlog/claims.js).
-  function skipNothingToStart(projectId, item, open) {
-    if (!open.length) roadmaps.skipClosed(ctx.ws.backlog, projectId, item.id);
-    else roadmaps.skipItem(ctx.ws.backlog, projectId, item.id, 'Every issue is claimed by another tool.', 'every_issue_is_claimed');
-  }
-
   // What advanceRoadmap (and the run queue, #424) gives roadmaps.advance for `projectId`'s roadmap `before`: the
   // backlog cache, whether an item runs simulated (mockOf), whether it reads its issues from the platform, and the
   // closed-issue test (an item whose issues are all closed is skipped, not started)
@@ -691,34 +682,26 @@ module.exports = (ctx) => {
         const platform = backlog.platformOf(project, cache?.platform || workspace.readSettings(ws).backlogPlatform);
         const { issues: read, warnings } = await backlog.freshIssues({ item, platform, repo: project.repo, cache, fromPlatform: fromPlatform(item) });
         keepRead(projectId, read, fromPlatform(item));
-        // a closed issue of a group is left out; the others start. A shared pool (backlog/claims.js): an issue
-        // another claim took since the item was planned is left out too
-        const open = read.filter((i) => i.state !== 'closed');
-        const claims = claimsOf.claimSettings(workspace.readSettings(ws));
-        const { keep: claimable, warnings: claimWarnings } = claimsOf.claimableIssues(open, claims);
-        if (!claimable.length) {
-          skipNothingToStart(projectId, item, open);
+        // a closed issue of a group is left out, and on a shared pool one another tool claimed; the others are claimed, then start
+        const open = await backlog.startIssues({ read, settings: workspace.readSettings(ws), warnings, mock: mockOf(item), fromPlatform: fromPlatform(item), platform, repo: project.repo });
+        if (!open.length) {
+          backlog.skipEmptyStart(ws.backlog, projectId, item, read);
           // its slot is free again: the next step starts the following item (or the next stage)
           roadmapAgain = true;
           continue;
         }
-        warnings.push(...claimWarnings);
-        if (await refreshHold({ projectId, project, platform, item, open: claimable, roadmap, mock: mockOf(item), warnings })) continue;
+        if (await refreshHold({ projectId, project, platform, item, open, roadmap, mock: mockOf(item), warnings })) continue;
         // #640: the last look: the item's files (its issues just read) against the base now and what is at work
-        const hold = await fileCheck.startHold(projectId, { ...item, issues: claimable }, [...atWork, ...startedNow]);
+        const hold = await fileCheck.startHold(projectId, { ...item, issues: open }, [...atWork, ...startedNow]);
         if (hold) { console.log(`roadmap: ${projectId} item ${item.id} does not start: ${hold}`); continue; }
-        refuseSimulatedStart(projectId, claimable, mockOf(item));
-        // the ones that start are claimed (our label, the account as assignee) BEFORE the run starts
-        await claimsOf.claimForStart({
-          issues: claimable, claims, mock: mockOf(item), fromPlatform: fromPlatform(item), platform, repo: project.repo, exec: execCli,
-        });
+        refuseSimulatedStart(projectId, open, mockOf(item));
         const taken = [];
-        const inputs = itemInputs(backlog.withIssuesRead(item, claimable), wf, project, taken);
+        const inputs = itemInputs(backlog.withIssuesRead(item, open), wf, project, taken);
         const baseNotices = await localBaseNotices({ file: item.workflow, inputs, project, mock: mockOf(item) }, basesChecked);
         const started = await ctx.startWorkflowRun({
           file: item.workflow, inputs: { ...inputs, ...dependencyInputs(roadmap, item, inputs, wf, project), ...stackInputs(roadmap, item, inputs, wf) }, mock: mockOf(item),
-          projectId, issues: backlog.recordedIssues(claimable), notices: [...warnings.map((message) => ({ level: 'warn', message })), ...baseNotices, ...taken],
-          issueTasks: Object.fromEntries(claimable.filter((issue) => typeof issue.body === 'string')
+          projectId, issues: backlog.recordedIssues(open), notices: [...warnings.map((message) => ({ level: 'warn', message })), ...baseNotices, ...taken],
+          issueTasks: Object.fromEntries(open.filter((issue) => typeof issue.body === 'string')
             .map((issue) => [RoadmapModel.issueKey(issue), parentTasks(issue.body).map(({ n, text }) => ({ n, text }))])),
           allowKeptWork: keptWorkAllowed.has(`${projectId}:${item.id}`),
           then: item.then || null,
@@ -726,7 +709,7 @@ module.exports = (ctx) => {
         });
         keptWorkAllowed.delete(`${projectId}:${item.id}`);
         roadmaps.markStarted(ws.backlog, projectId, item.id, { runId: started.runId });
-        startedNow.push({ ...item, issues: claimable, status: 'running', runId: started.runId });
+        startedNow.push({ ...item, issues: open, status: 'running', runId: started.runId });
       } catch (e) {
         // #527: a base-health fix item whose issue a live run works on is skipped, the roadmap goes on
         if (item.source === 'base-health' && e.runId) {

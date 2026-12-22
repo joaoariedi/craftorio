@@ -8,7 +8,8 @@
 //     assignee, BEFORE the run starts: a claim that cannot be made stops the start (the roadmap pauses on it).
 // GitLab gets the label only (no assignee).
 
-const { adapterOf, cliTarget } = require('./issues');
+const { adapterOf, cliTarget, execCli } = require('./issues');
+const { skipClosed, skipItem } = require('../roadmap/roadmap');
 const { isLocalRef } = require('@craftorio/shared/roadmap-model');
 
 const CLAIM_PREFIX = 'claimed:';
@@ -45,8 +46,18 @@ function claimableIssues(issues, claims) {
   return { keep, taken, warnings };
 }
 
+/** The signed-in account's login (the platform adapter's userCommand), or a throw naming what was read. */
+async function signedInLogin(adapter, exec) {
+  const user = adapter.userCommand();
+  const out = String(await exec(user.cli, user.args));
+  let login = '';
+  try { login = String(adapter.parseUser(JSON.parse(out)) ?? '').trim(); } catch { login = ''; }
+  if (!/^[A-Za-z0-9-]+$/.test(login)) throw new Error(`Claim: the signed-in ${adapter.label} account could not be read (got "${out.trim()}").`);
+  return login;
+}
+
 /**
- * Claims `issues` on the platform: our label, then (GitHub) the signed-in account as assignee. Runs before the
+ * Claims `issues` on the platform: our label, then (where the adapter's claimAssignsIssues) the signed-in account as assignee. Runs before the
  * run starts; the first failure throws, naming the issue, so nothing starts on an unclaimed issue.
  * `exec(cli, args)` resolves to stdout (issues.execCli).
  */
@@ -54,11 +65,7 @@ async function claimIssues({ issues, platform, repo, label = DEFAULT_LABEL, exec
   const adapter = adapterOf(platform);
   if (!adapter) throw new Error(`Claim: no issue platform "${platform}" to claim on.`);
   const target = cliTarget(platform, repo);
-  let login = null;
-  if (platform === 'github') {
-    login = String(await exec('gh', ['api', 'user', '--jq', '.login'])).trim();
-    if (!/^[A-Za-z0-9-]+$/.test(login)) throw new Error(`Claim: the signed-in GitHub account could not be read (got "${login}").`);
-  }
+  const login = adapter.claimAssignsIssues ? await signedInLogin(adapter, exec) : null;
   for (const i of issues) {
     const n = String(Number(i.number));
     try {
@@ -87,6 +94,26 @@ async function claimForStart({ issues, claims, mock, fromPlatform, platform, rep
   return claimIssues({ issues: onPlatform, platform, repo, label: claims.label, exec });
 }
 
+/**
+ * A roadmap start's issues (service/areas/roadmap.js advanceRoadmap): the open ones of `read`, less those another
+ * claim holds (a warning each, pushed to `warnings`), claimed for us right away (claimForStart): an item held
+ * after this keeps its claim, its issues are still planned here. Throws like claimIssues.
+ * @returns {Promise<object[]>} the issues that start
+ */
+async function startIssues({ read, settings, warnings, mock, fromPlatform, platform, repo, exec = execCli }) {
+  const claims = claimSettings(settings);
+  const { keep, warnings: left } = claimableIssues(read.filter((i) => i.state !== 'closed'), claims);
+  warnings.push(...left);
+  if (keep.length) await claimForStart({ issues: keep, claims, mock, fromPlatform, platform, repo, exec });
+  return keep;
+}
+
+/** An item with no issue to start is skipped: every issue closed (#168), or every open one claimed elsewhere. */
+function skipEmptyStart(dir, projectId, item, read) {
+  if (!read.some((i) => i.state !== 'closed')) return skipClosed(dir, projectId, item.id);
+  return skipItem(dir, projectId, item.id, 'Every issue is claimed by another tool.', 'every_issue_is_claimed');
+}
+
 module.exports = {
   CLAIM_PREFIX,
   claimableIssues,
@@ -95,4 +122,6 @@ module.exports = {
   claimIssues,
   claimSettings,
   DEFAULT_LABEL,
+  skipEmptyStart,
+  startIssues,
 };
