@@ -6,6 +6,7 @@
 // the roadmap again. One refill per project at a time; the outcome is the roadmap's liveRefill and a
 // notification. It never answers a gate and never starts anything but the roadmap's own items.
 
+const { claimSettings } = require('../../domains/backlog/claims');
 const I18n = require('@craftorio/shared/i18n');
 const agents = require('../../domains/agents/agents');
 const backlog = require('../../domains/backlog/backlog');
@@ -79,7 +80,8 @@ module.exports = (ctx) => {
     const data = ctx.withIssueRuns(backlog.readBacklog(ws.backlog, projectId));
     if (!data) { record(projectId, { status: 'failed', message: 'Live roadmap: sync the backlog first: the Product Owner reads the synced issues.' }, p); return false; }
     const maxGroup = settings.backlogMaxGroup || workspace.DEFAULT_SETTINGS.backlogMaxGroup;
-    const picks = live.candidates(data, opts).slice(0, opts.maxStages * maxGroup);
+    // a shared pool (backlog/claims.js): what another tool claimed is never picked
+    const picks = live.candidates(data, { ...opts, claims: claimSettings(settings) }).slice(0, opts.maxStages * maxGroup);
     const nothing = `Live roadmap: nothing left under complexity ${opts.complexityCap}. Start tries again.`;
     if (!picks.length) { record(projectId, { status: 'empty', message: nothing }, p); return false; }
     // #235: the workflow and options last chosen in the Product Owner's drawer for this project

@@ -35,6 +35,9 @@ const DEFAULT_SETTINGS = {
   backlogPlatform: DEFAULT_PLATFORM,
   // the most issues the Backlog sends as one run (one branch, one PR/MR)
   backlogMaxGroup: 5,
+  // claims on a shared issues pool (packages/engine/domains/backlog/claims.js): off by default; when on, the live
+  // roadmap skips issues another `claimed:*` label holds, and a roadmap start labels and assigns its issues first
+  backlogClaims: { enabled: false, label: 'claimed:craftorio' },
   // the Backlog suggests a Backlog Refresh run when the last one is older than this (#161); 0 = off
   backlogRefreshHours: 24,
   // (#790: the default development workflow is each project's, packages/engine/domains/project/projects.js

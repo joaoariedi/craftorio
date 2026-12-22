@@ -39,6 +39,8 @@ const projects = require('../../domains/project/projects');
 const { noBaseBranch, projectBaseBranch } = require('../../domains/project');
 const backlog = require('../../domains/backlog/backlog');
 const localIssues = require('../../domains/backlog/local-backlog');
+const claimsOf = require('../../domains/backlog/claims');
+const { execCli } = require('../../domains/backlog/issues');
 const budget = require('../../domains/usage/budget');
 const costEstimate = require('../../domains/usage/cost-estimate');
 const roadmaps = require('../../domains/roadmap/roadmap');
@@ -627,14 +629,28 @@ module.exports = (ctx) => {
           roadmapAgain = true;
           continue;
         }
-        refuseSimulatedStart(projectId, open, mockOf(item));
-        const run = { ...item, ...open[0], ...(open.length > 1 ? { issues: open } : { issues: undefined }) };
+        // a shared pool (backlog/claims.js): an issue another claim took since the item was planned is left out,
+        // and the ones that start are claimed (our label, the account as assignee) BEFORE the run starts
+        const claims = claimsOf.claimSettings(workspace.readSettings(ws));
+        const { keep: claimable, warnings: claimWarnings } = claimsOf.claimableIssues(open, claims);
+        warnings.push(...claimWarnings);
+        if (!claimable.length) {
+          roadmaps.skipItem(ws.backlog, projectId, item.id, 'Every issue is claimed by another tool.', 'every_issue_is_claimed');
+          roadmapAgain = true;
+          continue;
+        }
+        refuseSimulatedStart(projectId, claimable, mockOf(item));
+        if (claims.enabled && !mockOf(item) && fromPlatform(item) && project.repo) {
+          const onPlatform = claimable.filter((i) => !RoadmapModel.isLocalRef(i));
+          if (onPlatform.length) await claimsOf.claimIssues({ issues: onPlatform, platform, repo: project.repo, label: claims.label, exec: execCli });
+        }
+        const run = { ...item, ...claimable[0], ...(claimable.length > 1 ? { issues: claimable } : { issues: undefined }) };
         const taken = [];
         const inputs = itemInputs(run, wf, project, taken);
         const baseNotices = await localBaseNotices({ file: item.workflow, inputs, project, mock: mockOf(item) }, basesChecked);
         const started = await ctx.startWorkflowRun({
           file: item.workflow, inputs: { ...inputs, ...dependencyInputs(roadmap, item, inputs, wf, project), ...stackInputs(roadmap, item, inputs, wf) }, mock: mockOf(item),
-          projectId, issues: backlog.recordedIssues(open), notices: [...warnings.map((message) => ({ level: 'warn', message })), ...baseNotices, ...taken],
+          projectId, issues: backlog.recordedIssues(claimable), notices: [...warnings.map((message) => ({ level: 'warn', message })), ...baseNotices, ...taken],
           allowKeptWork: keptWorkAllowed.has(`${projectId}:${item.id}`),
           then: item.then || null,
           agentOverrides: item.agentOverrides || null,

@@ -27,6 +27,7 @@ const {
   unfinishedItems,
 } = require('@craftorio/shared/roadmap-model');
 const { complexityOf } = require('@craftorio/shared/issue-complexity'); // #147: one rule with the run's context allowance
+const { claimedElsewhere } = require('../backlog/claims');
 
 const DEFAULTS = { complexityCap: 2, maxStages: 3, dailyBudgetUsd: 50, refreshFirst: true };
 const DAY_MS = 24 * 3600e3;
@@ -51,9 +52,10 @@ function liveSettings(settings) {
 /**
  * The issues a refill may pick, lowest complexity first (then the oldest number): `data` is the
  * Backlog with its runs (the service's withIssueRuns: `column`, `queued`, `roadmap`, `runs`).
- * Issues without a `complexity:n` label are left out (their size is unknown).
+ * Issues without a `complexity:n` label are left out (their size is unknown). `claims` (backlog/claims.js
+ * claimSettings): when enabled, an issue another `claimed:*` label holds is left out too.
  */
-function candidates(data, { complexityCap = DEFAULTS.complexityCap } = {}) {
+function candidates(data, { complexityCap = DEFAULTS.complexityCap, claims = null } = {}) {
   // #207: by issueKey: a planned local L-17 never takes the platform's #17 out of the refill
   const planned = new Set((data?.roadmap?.stages || []).flatMap((s) => (s.items || []).flatMap((x) => itemIssues(x).map(issueKey))));
   const queued = new Set((data?.queue?.items || []).flatMap((q) => itemIssues(q).map(issueKey)));
@@ -62,6 +64,8 @@ function candidates(data, { complexityCap = DEFAULTS.complexityCap } = {}) {
     .filter((i) => (!i.column || i.column === 'todo') && !i.queued && !queued.has(issueKey(i)) && !i.roadmap && !planned.has(issueKey(i)))
     .filter((i) => !(i.pullRequests || []).length && !(i.runs || []).some((r) => ['pending', 'running'].includes(r.status)))
     .filter((i) => !(i.labels || []).some((l) => ENRICH_LABEL.test(labelName(l))))
+    // a shared pool: an issue another tool claimed (`claimed:*` not ours) is never picked
+    .filter((i) => !claims?.enabled || !claimedElsewhere(i, claims.label))
     .map((i) => ({ issue: i, complexity: complexityOf(i) }))
     .filter((x) => x.complexity != null && x.complexity <= complexityCap)
     .sort((a, b) => a.complexity - b.complexity || a.issue.number - b.issue.number)
