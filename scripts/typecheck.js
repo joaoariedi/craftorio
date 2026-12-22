@@ -84,6 +84,7 @@ const CHECKED = [
   'fronts/plan/views/mockups/mockups-toolbar.js',
   'packages/contract/node-globals.js',
   'packages/contract/page-globals.js',
+  'packages/engine/domains/backlog/claims.js',
   'packages/engine/domains/backlog/issue-author.js',
   'packages/engine/domains/backlog/issue-links.js',
   'packages/engine/domains/chat/index.js',
