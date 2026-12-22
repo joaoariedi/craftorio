@@ -12,8 +12,16 @@
 
 const { expect } = require('@playwright/test');
 const { Then } = require('./fixtures');
+const { showArea } = require('../support/area-menu');
 
 const item = (page, view) => page.locator(`nav.sidebar .nav-item[data-view="${view}"]`);
+// #622: the menu shows one area at a time (the others' items are hidden): Night watch's, Automation, is
+// shown first when another area is (Settings, after a language switch)
+async function inAutomation(e2e) {
+  const page = e2e.window;
+  if (!(await item(page, 'nightwatch').isVisible())) await showArea(page, 'rail-automation');
+  return page;
+}
 const label = (page, view) => item(page, view).locator(':scope > span:not(.nav-badge)');
 const moonBadge = (page) => page.locator('#nav-nightwatch-badge');
 
@@ -42,14 +50,14 @@ async function activeRuns(page) {
 }
 
 Then('the Night watch item\'s badge reads the moon and the number of active runs', async ({ e2e }) => {
-  const page = e2e.window;
+  const page = await inAutomation(e2e);
   await expect(moonBadge(page)).toBeVisible();
   const n = await activeRuns(page);
   await expect(moonBadge(page)).toHaveText(`☾ ${n}`);
 });
 
 Then('the Night watch item\'s badge reads on one line', async ({ e2e }) => {
-  const page = e2e.window;
+  const page = await inAutomation(e2e);
   await expectOneLine(moonBadge(page), 'the Night watch badge');
   // a badge of a moon and a number is wider than tall when it is on one line
   await expect.poll(async () => {
@@ -59,19 +67,19 @@ Then('the Night watch item\'s badge reads on one line', async ({ e2e }) => {
 });
 
 Then('the Night watch item\'s label reads {string} on one line', async ({ e2e }, text) => {
-  const page = e2e.window;
+  const page = await inAutomation(e2e);
   await expect(label(page, 'nightwatch')).toHaveText(text);
   await expectOneLine(label(page, 'nightwatch'), `the label "${text}"`);
 });
 
 // the label's full text stays reachable when it is cut with an ellipsis: the button's tooltip
 Then('the Night watch item\'s tooltip names {string}', async ({ e2e }, text) => {
-  await expect(item(e2e.window, 'nightwatch')).toHaveAttribute('title', new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  await expect(item(await inAutomation(e2e), 'nightwatch')).toHaveAttribute('title', new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
 // `other`: the visible label of another menu item (e.g. "Errors" / "Erros")
 Then('the Night watch item is as tall as the {string} item', async ({ e2e }, other) => {
-  const page = e2e.window;
+  const page = await inAutomation(e2e);
   const sibling = page.locator('nav.sidebar .nav-item[data-view]').filter({ has: page.locator(':scope > span:not(.nav-badge)', { hasText: new RegExp(`^${other}$`) }) });
   await expect(sibling).toHaveCount(1);
   await expect(item(page, 'nightwatch')).toBeVisible();
@@ -83,7 +91,7 @@ Then('the Night watch item is as tall as the {string} item', async ({ e2e }, oth
 
 // every visible badge of the sidebar: the moon, the Backlog's count, the Oracle's unread, a preview's "lab"
 Then('every badge in the sidebar reads on one line', async ({ e2e }) => {
-  const page = e2e.window;
+  const page = await inAutomation(e2e);
   const badges = page.locator('nav.sidebar .nav-badge').filter({ visible: true });
   await expect(badges.first()).toBeVisible();
   const count = await badges.count();

@@ -39,10 +39,13 @@ const body = (app) => String(app.el('#home-body').innerHTML || '');
 // the "What needs you" rows: { kind, html }
 const needRows = (app) => [...body(app).matchAll(/<div class="home-need" data-testid="home-needs-item" data-kind="([^"]+)">([\s\S]*?)<\/div>\s*(?=<div class="home-need"|<\/div>)/g)]
   .map((m) => ({ kind: m[1], html: m[2], text: text(m[2]) }));
-const count = (app, stage) => (new RegExp(`data-testid="home-flow-count" data-stage="${stage}"[^>]*>(\\d+)<`).exec(body(app)) || [])[1];
-// a "Last 24 hours" stat (the Home redesign: its own box, #home-last24)
-const stat = (app, label) => (new RegExp(`<label>${label}</label><b>([\\s\\S]*?)</b>`).exec(String(app.el('#home-last24').innerHTML || '')) || [])[1];
+const count = (app, stage) => new RegExp('data-home-phase="' + stage + '"[^>]*>[\\s\\S]*?data-testid="home-flow-count">(\\d+)<').exec(body(app))?.[1];
+const stat = (app, label) => new RegExp('<span>' + label + '</span><strong>([^<]+)</strong>').exec(body(app))?.[1];
 const clickHome = (app, sel, dataset) => app.click(sel, { dataset, within: ['#view-dashboard'] });
+const openStage = async (app, stage) => {
+  await clickHome(app, '[data-home-phase]', { homePhase: stage });
+  await clickHome(app, '[data-stage]', { stage });
+};
 
 // ---- What needs you -----------------------------------------------------------------------------
 
@@ -135,7 +138,7 @@ test('the strip counts no epic and no archived issue; Merged locally joins the b
 
 test('the Running count opens the Runs tab on the project\'s runs in progress, simulated ones included (#255)', async () => {
   const app = await home();
-  await clickHome(app, '[data-testid="home-flow-count"]', { testid: 'home-flow-count', stage: 'running' });
+  await openStage(app, 'running');
   const s = app.state();
   assert.equal(s.view, 'workflows');
   assert.equal(s.workflowsTab, 'runs');
@@ -151,7 +154,7 @@ test('the To do and Merged locally counts open the board\'s columns for that vis
     // (the Backlog syncs a project with a repository after its read: the same data)
     const backlog = async () => ({ issues: [issue(11, 'todo'), issue(17, 'local')], epics: [], roadmap: { stages: [] } });
     const app = await home({ getBacklog: backlog, syncBacklog: backlog }, { 'craftorio.backlogMode': 'list', 'craftorio.backlogBoard': 'list' });
-    await clickHome(app, '[data-testid="home-flow-count"]', { testid: 'home-flow-count', stage });
+    await openStage(app, stage);
     await app.settle(20);
     assert.equal(app.state().view, 'backlog');
     assert.match(String(app.el('#bl-list').innerHTML), /data-testid="backlog-board"/, `${stage}: the board's columns`);
@@ -167,7 +170,7 @@ test('the To do and Merged locally counts open the board\'s columns for that vis
 
 test('the Released count opens the Releases screen (#255)', async () => {
   const app = await home();
-  await clickHome(app, '[data-testid="home-flow-count"]', { testid: 'home-flow-count', stage: 'released' });
+  await openStage(app, 'released');
   assert.equal(app.state().view, 'releases');
 });
 
@@ -199,44 +202,28 @@ test('the strip follows the last project asked: a slower answer for the previous
 
 // ---- Today --------------------------------------------------------------------------------------
 
-// the Home redesign (2026-11-28, the owner's choice): the last 24 hours instead of the calendar day; the cost is the
-// real runs started in them, the last watch's cost the real runs started in its window
-test('"Last 24 hours" counts the runs finished and failed in them, the cost of their real runs and of the last watch\'s, and the occupancy', async () => {
-  const yesterday = iso(26 * 60);
+test('today summarizes the selected project from the daily response, independently of the recent run page', async () => {
   const now = new Date().toISOString();
+  const run = (fields) => ({ projectId: 'p1', startedAt: now, ...fields });
+  const merged = { state: 'merged', url: 'https://github.com/o/r/pull/3' };
   const app = await home({
-    listRuns: async () => ({ runs: [
-      { runId: 'a', status: 'success', startedAt: now, finishedAt: now },
-      { runId: 'b', status: 'success', startedAt: now, finishedAt: now },
-      { runId: 'c', status: 'failed', startedAt: now, finishedAt: now },
-      { runId: 'd', status: 'success', startedAt: yesterday, finishedAt: yesterday },
-      // (the night's runs: none finished nor failed, so the day's counts stay the ones above)
-      { runId: 'n1', status: 'running', startedAt: iso(600), costUsd: 1.25 },
-      { runId: 'n2', status: 'running', startedAt: iso(500), costUsd: 2, mock: true },
-      { runId: 'n3', status: 'running', startedAt: iso(100), costUsd: 5 },
-    ] }),
-    getUsage: async () => ({ spending: { day: { spentUsd: 3.5 } } }),
-    // #143: costs show in tokens by default; this test checks the dollar sums, so the owner chose dollars
-    getSettings: async () => ({ lastProject: 'p1', developerMode: true, costUnit: 'dollars' }),
-    getOccupancy: async () => ({ occupancy: 0.36, activeHours: 8.6, idleNowMinutes: 0, running: 1 }),
-    nightWatchMorning: async () => ({ window: { from: iso(720), to: iso(240) }, summary: { ran: 'Ran 1 run overnight.' } }),
+    listRuns: async () => ({
+      runs: [run({ costUsd: 100 })],
+      homeDay: [
+        run({ pr: merged, costUsd: 1.25, tokens: { input: 100, output: 20, cache_read: 900 } }),
+        run({ pr: merged, costUsd: 2.50, tokens: { input: 300, output: 80 } }),
+        run({ projectId: 'p2', costUsd: 100 }),
+        run({ startedAt: iso(48 * 60), costUsd: 100 }),
+      ],
+    }),
   });
-  await app.settle(20);
-  assert.equal(stat(app, 'Runs finished'), '2', 'a run of 26 hours ago is not in the last 24 hours');
-  assert.equal(stat(app, 'Runs failed'), '1');
-  assert.equal(stat(app, 'Cost'), '$6.25', 'the real runs started in the last 24 hours (n1 and n3; n2 is simulated)');
-  assert.equal(stat(app, 'Cost of the last watch'), '$1.25', 'the real runs started in the last watch\'s window only');
-  assert.equal(stat(app, '24/7 occupancy'), '36%');
-});
-
-test('"Last 24 hours" shows tonight\'s cost while the Night watch is spending (#255)', async () => {
-  const app = await home({
-    getSettings: async () => ({ lastProject: 'p1', developerMode: true, costUnit: 'dollars' }), // #143: the dollar figure
-    getUsage: async () => ({ spending: { day: { spentUsd: 1 }, night: { spentUsd: 0.8, estimated: true } } }),
-  });
-  await app.settle(20);
-  assert.equal(stat(app, 'Cost tonight'), '≈ $0.80');
-  assert.equal(stat(app, 'Cost of the last watch'), undefined);
+  assert.equal(stat(app, 'Runs'), '2');
+  assert.equal(stat(app, 'Merged PRs'), '1');
+  assert.equal(stat(app, 'AI usage'), '$3.75');
+  assert.match(text(body(app)), /500 tokens/);
+  const request = app.callsTo('listRuns').find(([query]) => query?.homeDay);
+  assert.equal(request?.[0].homeDay.projectId, 'p1');
+  assert.match(request[0].homeDay.today, /^\d{4}-\d{2}-\d{2}$/);
 });
 
 // ---- Open roadmap -------------------------------------------------------------------------------

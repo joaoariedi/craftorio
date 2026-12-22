@@ -10,7 +10,10 @@ How a run guards its commit messages: Conventional Commits, `type(scope)!: subje
   round }`: `findings` name each offending subject and the expected form; `skipped` without a checkout, in a
   simulated run or when the commits cannot be read.
 - A project that keeps its own convention declares `commit_convention: free` in `.craftorio/project.yaml`:
-  the step passes. A commitlint config or a CONTRIBUTING rule alone does not turn the guard off.
+  the step passes. #580: one that declares none keeps its own style too when its last commits (10 or more,
+  merges left out) are mostly not Conventional Commits; a commitlint config, `commit_convention:
+  conventional`, a new repository or too few commits keep the guard on. A CONTRIBUTING rule alone does not
+  turn it off.
 - feature runs it right after `secret_scan`: a failure goes back to develop at most twice per round
   (`vars.commit_returns`), then the round goes on to the dependency check.
 - The prefix the agents are told to use: `{{ commit_prefix() }}` in a prompt (the template context,

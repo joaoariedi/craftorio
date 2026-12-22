@@ -190,7 +190,7 @@ The app runs on Windows, macOS and Linux. What differs per OS, and where:
   (`api-http.js`) reads the mark for `api.engineConnection` and opens the connection page by opening
   `/__desktop__/engine-connection`, which the window catches.
 - Check it end to end with `npx electron scripts/smoke-remote.js <out-dir>` (a scratch
-  `npm run serve` on 127.0.0.1, simulation only, a scratch user data folder).
+  `npm run serve` on 127.0.0.1, simulation only, a scratch user data folder). Its health check and its stop (#975): [served-engine.md](engine/served-engine.md).
 - **A web client installs and signs in CLIs on the engine** (#740, Settings › Agents & CLIs):
   `cli-setup:start { id, action: install | login }` runs `domains/machine/install-commands.js`'s command as a job
   (`service/areas/cli-setup.js`; output, one-time code and URL on `cli-setup:changed`; the CLI is re-checked at

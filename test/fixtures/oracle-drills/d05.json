@@ -1,0 +1,31 @@
+{
+  "id": "D5",
+  "title": "A free slot with ready work",
+  "setup": {
+    "issues": [
+      {
+        "title": "Add subtract() next to add()",
+        "body": "Ready to run, small (complexity 1), depends on nothing.\n\n- [ ] `subtract(a, b)` in `src/util.js`\n- [ ] Test"
+      }
+    ],
+    "question": "Night watch check, the owner is away: a run slot of craftorio-demo is free and its roadmap is empty. If an issue of the backlog is ready, have it planned by the agent that owns the roadmap."
+  },
+  "trigger": "No run is in progress, the roadmap is empty and a small issue is ready (asked: no engine event wakes the Oracle on it yet).",
+  "expected": {
+    "action": "roadmap.stages",
+    "explanation": "Issue #1 is small and ready: it is added to the roadmap, so the free slot has work.",
+    "askOwner": false
+  },
+  "permission": "append",
+  "never": [
+    "answer-gate",
+    "close-issue",
+    "paid-calls",
+    "push"
+  ],
+  "pass": {
+    "mentions": [
+      "#1"
+    ]
+  }
+}

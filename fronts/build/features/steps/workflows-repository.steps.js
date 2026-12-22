@@ -13,10 +13,9 @@
 //   workflow-acceptance            the card's acceptance state: "Not accepted" / "Accepted ..."
 //   workflow-accept                the card's Accept button (a repository workflow not accepted yet)
 //   workflows-manifest-error       the screen's report of a malformed repository manifest (role alert or status)
-//   nav-workflows-acceptance       #794: the sidebar's orange indicator on the "Definitions" entry: text = the
+//   nav-workflows-acceptance       #794: the menu's orange indicator on Automation's "Workflows" entry (#622): text = the
 //                                  count of the current project's repository workflows waiting for acceptance,
 //                                  title names them; hidden with none
-//   nav-group-workflows-acceptance the same on the "Workflows" group's title, shown only when the group is collapsed
 //   workflows-tab-acceptance       the same on the Workflows screen's Definitions tab
 //   workflows-awaiting-acceptance  the block at the top of the Definitions page holding the waiting cards; a
 //                                  repository-workflow card in it has the class awaiting-acceptance, and once
@@ -33,6 +32,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
+const { showScreen } = require('../../../../features/support/area-menu');
 
 const root = path.join(__dirname, '..', '..', '..', '..');
 const LOAD_TIMEOUT = 30000;
@@ -225,7 +225,6 @@ Then('only the issue types not installed are shown, not {string}', async ({ e2e 
 // ---- what waits for the owner's acceptance (#794) -----------------------------------------------------
 
 const indicator = (page, testid) => visible(page.getByTestId(testid));
-const groupIndicator = (group) => `nav-group-${group.toLowerCase()}-acceptance`;
 const awaitingCard = (page, name) => visible(page.getByTestId('workflows-awaiting-acceptance')).getByTestId('repository-workflow')
   .filter({ has: page.getByRole('heading', { name: nameRe(name) }) });
 
@@ -241,20 +240,17 @@ async function expectCountNaming(page, testid, count, name) {
 
 const expectNoCount = (page, testid) => expect(indicator(page, testid)).toHaveCount(0, { timeout: LOAD_TIMEOUT });
 
+// #622: the count is on Automation's Workflows entry, so its area is shown first (a hidden menu has no count to see)
+const showWorkflowsEntry = async (page) => expect(await showScreen(page, 'Workflows'), 'the menu has a Workflows entry').not.toBeNull();
+
 Then('the sidebar shows {int} workflow(s) waiting for acceptance, naming {string}', async ({ e2e }, count, name) => {
+  await showWorkflowsEntry(e2e.window);
   await expectCountNaming(e2e.window, 'nav-workflows-acceptance', count, name);
 });
 
 Then('the sidebar shows no workflow waiting for acceptance', async ({ e2e }) => {
+  await showWorkflowsEntry(e2e.window);
   await expectNoCount(e2e.window, 'nav-workflows-acceptance');
-});
-
-Then('the {string} menu group shows {int} workflow(s) waiting for acceptance, naming {string}', async ({ e2e }, group, count, name) => {
-  await expectCountNaming(e2e.window, groupIndicator(group), count, name);
-});
-
-Then('the {string} menu group shows no workflow waiting for acceptance', async ({ e2e }, group) => {
-  await expectNoCount(e2e.window, groupIndicator(group));
 });
 
 Then('the Definitions tab shows {int} workflow(s) waiting for acceptance', async ({ e2e }, count) => {

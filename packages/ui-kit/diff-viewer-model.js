@@ -219,6 +219,14 @@
     return html;
   }
 
+  // The last report replaces earlier visits, even when it explicitly lists no files.
+  function reportedFiles(events = []) {
+    const report = events.findLast(event => event.type === 'step.finished' && Array.isArray(event.output?.files_changed));
+    return (report?.output.files_changed || [])
+      .map(item => typeof item === 'string' ? item : item?.file || item?.path)
+      .filter(file => typeof file === 'string' && file.trim());
+  }
+
   // The left list: [{ folder, files }] by folder ('' = the repository's root), sorted.
   function groupByFolder(files) {
     const map = new Map();
@@ -235,7 +243,7 @@
   const ICONS = { added: ['+', 'Added'], modified: ['±', 'Modified'], deleted: ['−', 'Deleted'], renamed: ['→', 'Renamed'], reported: ['•', 'Reported by the developer'] };
   const fileIcon = (status) => ICONS[status] || ICONS.modified;
 
-  const api = { EXPAND_STEP, expand, fileIcon, groupByFolder, highlightHtml, langOf, parsePatch, partners, rows, splitRows, tokens, wordDiff };
+  const api = { EXPAND_STEP, expand, fileIcon, groupByFolder, highlightHtml, langOf, parsePatch, partners, reportedFiles, rows, splitRows, tokens, wordDiff };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.DiffViewerModel = api;
 })();

@@ -163,10 +163,10 @@ When('I click the run card\'s {string}', async ({ e2e }, name) => {
   await actions(e2e.window).getByRole('button', { name: actionName(name) }).click();
 });
 
-Then('the Run screen shows the run {string} on its Artifacts tab', async ({ e2e }, fragment) => {
+Then('the Run screen shows the run {string} on its Overview tab', async ({ e2e }, fragment) => {
   const page = e2e.window;
-  // #407: the Run screen's one tab row (tablist "Run view"); a run opens on Artifacts
-  await expect(runTab(page, 'Artifacts')).toHaveAttribute('aria-selected', 'true', { timeout: LOAD_TIMEOUT });
+  // #407: the Run screen's one tab row (tablist "Run view"); a run opens on Overview
+  await expect(runTab(page, 'Overview')).toHaveAttribute('aria-selected', 'true', { timeout: LOAD_TIMEOUT });
   // the run in view (app.js shownRunId)
   await expect.poll(() => page.evaluate(() => (typeof shownRunId === 'function' ? shownRunId() : null)), { timeout: LOAD_TIMEOUT }).toMatch(new RegExp(`${fragment}$`));
 });

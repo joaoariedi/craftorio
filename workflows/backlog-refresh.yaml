@@ -123,7 +123,7 @@ agents:
     session: ephemeral
     # read-only is a convention (capabilities.md): git and gh/glab only to read
     capabilities: { tools: [read, bash:git, bash:gh, bash:glab], web: false, subagents: true }
-    skills: ["backlog-refresh-{{ inputs.git_platform }}", clarity-score, context-economy]
+    skills: [issue-writing, "backlog-refresh-{{ inputs.git_platform }}", clarity-score, context-economy]
     system_prompt: |
       You are the backlog refresher. You compare a repository's open issues with its code as it
       is now and describe, exactly, what drifted (backlog-refresh skill). The current folder is

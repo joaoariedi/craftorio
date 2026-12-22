@@ -1,6 +1,6 @@
 // #794: the current project's repository workflows not accepted at its HEAD (a change to
 // .craftorio/workflows/*.yaml asks for acceptance per commit, #485), as an orange count on the
-// sidebar's Workflows › Definitions entry, on its folded group and on the screen's Definitions tab
+// sidebar's Workflows › Definitions entry, on Automation's button in the bar (#622) and on the screen's Definitions tab
 // (every .acceptance-count). Read again when the project changes (current-project.js refresh/set),
 // the window takes the focus (once per FOCUS_GAP: the read runs git in the service's process), a
 // live merge event or the Backlog's Sync / Push moves HEAD (app.js, backlog.js) and right after an
@@ -18,9 +18,9 @@
   let seq = 0;
   let lastFocusRead = 0;
   const FOCUS_GAP = 5000;
-  const BADGE = (testid) => `<span class="nav-badge warn acceptance-count hidden" data-testid="${testid}"></span>`;
-  // the two sidebar badges are drawn on the first count (the entries come from view-registry.js)
-  const ensure = (sel, testid) => { const host = $(sel); if (host && !host.querySelector('.acceptance-count')) host.insertAdjacentHTML('beforeend', BADGE(testid)); };
+  const BADGE = (testid, cls = 'nav-badge') => `<span class="${cls} warn acceptance-count hidden" data-testid="${testid}"></span>`;
+  // the sidebar's badges are drawn on the first count (the entries come from view-registry.js)
+  const ensure = (sel, testid, cls) => { const host = $(sel); if (host && !host.querySelector('.acceptance-count')) host.insertAdjacentHTML('beforeend', BADGE(testid, cls)); };
 
   /** A repository workflow entry not accepted at HEAD (an unreadable one too: its run is refused until accepted); a manifest error entry has no `accepted` and never waits. */
   const awaitsAcceptance = (w) => w.origin === 'repository' && w.accepted === false;
@@ -44,7 +44,8 @@
     if (mine !== seq) return;
     const names = (list || []).filter(awaitsAcceptance).map((w) => w.name).sort();
     ensure('nav.sidebar .nav-item[data-view="workflows"][data-tab="definitions"]', 'nav-workflows-acceptance');
-    ensure('nav.sidebar .nav-group[data-group="workflows"] .nav-group-title', 'nav-group-workflows-acceptance');
+    // #622 told in every area: on Automation's button in the bar too
+    ensure('[data-testid="rail-automation"]', 'rail-automation-acceptance', 'rail-count');
     document.querySelectorAll('.acceptance-count').forEach((el) => {
       el.textContent = String(names.length);
       el.classList.toggle('hidden', !names.length);

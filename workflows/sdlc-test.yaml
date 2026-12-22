@@ -65,7 +65,7 @@ inputs:
     enum: [light, full]
     default: light
     options: { light: Light, full: Full }
-    description: "Full runs the skills' and workflows' evals (npm run evals) too."
+    description: "Full runs the project's evals too (its evals script, when it has one)."
   git_platform:
     label: "Git platform"
     type: string
@@ -192,7 +192,7 @@ agents:
     model: claude-sonnet-5-5
     session: ephemeral
     capabilities: { tools: [read, bash:gh, bash:glab], web: false }
-    skills: ["issue-creator-{{ inputs.git_platform }}"]
+    skills: [issue-writing, issue-triage, "issue-creator-{{ inputs.git_platform }}"]
     system_prompt: |
       You file the fix issues of the rejected Test stage of `{{ inputs.item }}` with
       {% if inputs.git_platform == 'gl' %}glab{% else %}gh{% endif %}, and report the URLs. You change no file.
@@ -277,16 +277,16 @@ steps:
               screenshot: { type: string }
         summary: { type: string }
     transitions:
-      - when: "inputs.work_model == 'full'"
+      - when: "inputs.work_model == 'full' and (worktree_dir | project_script('evals'))"
         goto: evals
       - when: "true"
         goto: summary
 
-  # the skills' and workflows' evals, in the Full work model only (scripts/evals.js)
+  # the project's evals, in the Full work model only; #580 skipped in a project without an `evals` script
   - id: evals
     display: Evals (Full work model)
     type: check
-    command: "npm run evals"
+    command: "{{ worktree_dir | project_script('evals') }}"
     timeout: 30m
     transitions:
       - when: "true"
@@ -305,7 +305,7 @@ steps:
       - Screens vs mockups: {{ steps.ui_review.output.summary if steps.ui_review.output else 'not reviewed' }}
       {% for f in (steps.ui_review.output.findings if steps.ui_review.output else []) or [] %}  - {{ f.screen }}: {{ f.problem }}
       {% endfor %}
-      - Evals: {{ steps.evals.output.message if steps.evals.output else 'not run (Light work model)' }}
+      - Evals: {{ steps.evals.output.message if steps.evals.output else ('not run (the project has no evals script)' if inputs.work_model == 'full' else 'not run (Light work model)') }}
       Answer with `summary`: a short Markdown list, one line per gate (pass or fail, the counts, the
       coverage), then each finding (a failed test, a missing baseline, a mockup difference, an eval
       that dropped) on its own line.
@@ -404,9 +404,11 @@ steps:
       The code owner rejected the Test stage of `{{ inputs.item }}`.
       The findings:
       {{ steps.summary.output.summary }}
-      File one fix issue per finding in the project's repository: a title "{{ inputs.item }}: fix <the
+      File one fix issue per finding in the project's repository, laid out as the issue-writing skill
+      says (the cause under its technical heading): a title "{{ inputs.item }}: fix <the
       finding in a few words>", a body with the finding, the evidence (test, screenshot, mockup) and
       a link to {{ inputs.docs_folder or 'docs/work' }}/{{ inputs.item }}/test.md{% if inputs.docs_repo %} (in the documents repository {{ inputs.docs_repo }}){% endif %}. Create no label.
+      Leave out the "Refined against the code" line: you cannot read the revision here.
       Answer with `filed` (each issue: number, url, title) and `summary` (one sentence).
     output_schema:
       type: object

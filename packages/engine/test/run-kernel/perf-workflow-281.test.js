@@ -55,7 +55,7 @@ test('#281 perf workflow: the bundled workflow loads, is named perf, and pins th
 test('#281 perf workflow: the measure, how many runs and the target are inputs, for any supported language', () => {
   const wf = load();
   for (const name of ['task', 'issue', 'repo_path', 'language', 'mode', 'measure_command', 'runs', 'target']) assert.ok(wf.inputs[name], `input "${name}"`);
-  assert.equal(wf.inputs.language.default, 'js');
+  assert.equal(wf.inputs.language.default, 'other'); // #577: never js in silence
   for (const lang of ['js', 'python', 'go', 'java', 'csharp']) assert.ok(wf.inputs.language.enum.includes(lang), lang);
   assert.ok(Number(wf.inputs.runs.default) >= 3, 'a median needs several runs by default');
   assert.equal(String(wf.inputs.target.default ?? ''), '', 'no target by default: any significant gain');

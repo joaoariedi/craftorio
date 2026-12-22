@@ -73,6 +73,28 @@ test('#274 a gate starter clicked while the Oracle answers waits in line and is 
   assert.deepEqual({ ...asks[1][0].context }, { label: 'Gate A', ref: 'r1', text: 'ctx' });
 });
 
+test('#714 a starter clicked during an automatic gate analysis is sent when the Oracle is ready', async () => {
+  let busy = true;
+  const page = await openOracle({
+    oracleState: async () => ({ busy }),
+    askOracle: async () => ({ messages: [], state: {} }),
+  });
+  page.sandbox.OracleChat.openWith({ label: 'Gate A', ref: 'gate:a1', text: 'Gate evidence', starters: ['What could break?'] });
+  await settle();
+  const starter = page.$('#oracle-drawer [data-oracle-q="What could break?"]');
+  assert.equal(starter.disabled, false);
+  starter.click();
+  assert.equal(page.callsTo('askOracle').length, 0, 'the analysis is still running');
+
+  busy = false;
+  await page.sandbox.OracleChat.reload();
+  await settle();
+  const asks = page.callsTo('askOracle');
+  assert.equal(asks.length, 1);
+  assert.equal(asks[0][0].question, 'What could break?');
+  assert.deepEqual({ ...asks[0][0].context }, { label: 'Gate A', ref: 'gate:a1', text: 'Gate evidence' });
+});
+
 test('#274 a daily-budget refusal gives the question back in the box and shows the paused notice, not an error line', async () => {
   const question = 'Which runs failed last night?';
   const refused = { reason: 'daily-budget', text: 'The Oracle reached its daily budget.' };

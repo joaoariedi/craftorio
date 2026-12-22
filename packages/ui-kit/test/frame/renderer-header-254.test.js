@@ -1,8 +1,5 @@
-// #254 Menu by the flow, the top bar: one project for the whole app, chosen in the header's project
-// selector (remembered; by default the last used, else the first with a repository; "New project…"
-// with none); Backlog, Roadmap, Analytics and the Product Owner read it, and switching it re-renders
-// the current screen. The notifications bell (count + centre) and the Oracle button move to the top
-// right of the header; the sidebar keeps the runs-in-progress indicator.
+// #254 Menu by the flow. The sidebar selects the app-wide project and opens Oracle Updates in both layouts.
+// Backlog, Roadmap, Analytics and the Product Owner follow the shared project.
 // The app's project is packages/ui-kit/current-project.js (window.CurrentProject in the page,
 // module.exports in Node for its pure pickDefault), required inside each test so this file loads
 // before it exists. The screens are the real page (test/renderer-app-harness.js).
@@ -58,33 +55,66 @@ test('CurrentProject.pickDefault: the last used project, else the first with a r
   assert.equal(pickDefault([], null), null);
 });
 
-test('the header holds the project selector (#header-project) and, at its right, the notifications bell; the sidebar keeps the Run indicator', () => {
+test('the header holds 24/7 and usage while navigation holds the project picker and run queue', () => {
   const header = between(html(), '<header class="topbar">', '</header>');
-  const sidebar = between(html(), '<nav class="sidebar">', '</nav>');
-  assert.match(header, /<select[^>]*id="header-project"/);
-  assert.match(header, /id="nav-notifications"/);
-  assert.match(header, /id="nav-notifications-count"/);
-  assert.doesNotMatch(sidebar, /id="nav-notifications"/);
-  assert.match(sidebar, /id="nav-run"/);
+  const sidebar = between(html(), '<nav class="sidebar"', '</nav>');
+  assert.match(header, /data-testid="occupancy-chip"/);
+  assert.match(header, /data-testid="usage-widget"/);
+  assert.doesNotMatch(header, /data-testid="project-selector"/);
+  assert.match(html(), /data-testid="project-selector"[^>]*aria-controls="nav-project-panel"/);
+  assert.match(sidebar, /data-testid="sidebar-queue-indicator"/);
 });
 
-test('the notifications bell in the header opens the notification centre', async () => {
-  const app = page();
-  await app.boot();
-  await app.click('#nav-notifications');
-  assert.equal(app.el('#notification-center').classList.contains('hidden'), false);
+test('Oracle Updates opens notifications, shows their unread count and can mark them all read', async () => {
+  const { loadPage } = require('../agent-chat-page-harness');
+  let unread = 1;
+  const notice = { id: 42, title: 'Run succeeded', issue: 'L-1', createdAt: '2026-10-01T12:00:00Z', target: { runId: 'r1' } };
+  const page = await loadPage({ api: {
+    listNotifications: async () => ({ items: [{ ...notice, readAt: unread ? null : notice.createdAt }], unread }),
+    markNotificationsRead: async () => { unread = 0; return { unread }; },
+  } });
+  page.run("showView('workflows')");
+  const trigger = page.$('#nav-oracle');
+  const drawer = page.$('#oracle-drawer');
+  const notifications = drawer.querySelector('[data-testid="oracle-notifications"]');
+  const centre = page.$('#notification-center');
+  assert.equal(page.$('#nav-oracle-count').textContent, '1');
+  trigger.click();
+  assert.equal(drawer.querySelector('[data-testid="oracle-activity"]').getAttribute('aria-pressed'), 'true');
+  notifications.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(centre.parentElement, notifications.parentElement);
+  assert.equal(notifications.getAttribute('aria-expanded'), 'true');
+  assert.equal(centre.classList.contains('hidden'), false);
+  assert.match(page.$('#nc-list').textContent, /Run succeeded/);
+  assert.match(page.$('#nc-list').textContent, /L-1/);
+  page.$('#nc-read-all').click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(Array.from(page.callsTo('markNotificationsRead')[0][0]), []);
+  assert.equal(page.$('#nav-oracle-count').textContent, '');
+  drawer.querySelector('[data-testid="oracle-conversation"]').click();
+  assert.equal(centre.classList.contains('hidden'), true);
+  assert.equal(notifications.getAttribute('aria-expanded'), 'false');
 });
 
-test('the Oracle button is no longer added to the sidebar: it sits in the header', async () => {
-  const app = page();
-  await app.boot();
-  // #411: the sidebar's entries go to its menu part (nav.sidebar .sidebar-menu), so every sidebar node counts
-  const sidebarNodes = [...app.elements.entries()].filter(([sel]) => /sidebar/.test(sel)).flatMap(([, el]) => el.appended || []);
-  assert.ok(sidebarNodes.length > 0, 'nothing was placed in the sidebar: the check would prove nothing');
-  assert.ok(!sidebarNodes.some((n) => n.id === 'nav-oracle'), 'the Oracle button is still appended to the sidebar');
-  const inHeaderMarkup = /id="nav-oracle"/.test(between(html(), '<header class="topbar">', '</header>'));
-  const addedToHeader = [...app.elements.entries()].some(([sel, el]) => /topbar|header/.test(sel) && el.appended.some((n) => n.id === 'nav-oracle'));
-  assert.ok(inHeaderMarkup || addedToHeader, 'the Oracle button is not in the header');
+test('both menu layouts open Oracle Updates', async () => {
+  const { loadPage } = require('../agent-chat-page-harness');
+  const page = await loadPage();
+  const sidebar = page.$('nav.sidebar [data-testid="sidebar-oracle"]');
+  const rail = page.$('nav.nav-rail [data-testid="rail-oracle"]');
+  assert.equal(page.$('header [data-testid="sidebar-oracle"], header [data-testid="rail-oracle"], header #nav-oracle'), null);
+  page.run("showView('workflows')");
+  const drawer = page.$('#oracle-drawer');
+  sidebar.click();
+  assert.equal(drawer.classList.contains('open'), true);
+  sidebar.click();
+  assert.equal(drawer.classList.contains('open'), false);
+
+  const toggle = page.$('[data-testid="area-menu-toggle"]');
+  toggle.click();
+  rail.click();
+  assert.equal(drawer.classList.contains('open'), true);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
 });
 
 test('the header selector lists the projects and selects the default one (the last used)', async () => {

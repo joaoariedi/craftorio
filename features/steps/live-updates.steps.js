@@ -13,23 +13,22 @@
 //
 // Locators are roles and data-testid only (skills/ui-conventions):
 //   run-gate, run-gate-choice      the gate card (data-approval, data-run) and its choices (existing)
-//   sidebar-footer                 the sidebar's runs, one [data-run] row each, data-gate="1" when waiting (existing)
+//   run-queue-sidebar-item         the pinned sidebar run, with data-kind="decision" while waiting
 //   toast                          the shell's toast (existing)
-//   nav-run-gates                  NEW: the sidebar's waiting-gates badge (today #nav-run-gates)
 //   connection-status              NEW: the shell's "Disconnected, reconnecting…" indicator
 
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
+const { railArea } = require('../support/area-menu');
 
-// "at once": the answer's own HTTP reply updates the window; no push arrives while the relay holds them
-const AT_ONCE = 5000;
+// The answer's own HTTP reply updates the window while the relay holds every push: the steps wait for that
+// state with the suite's usual timeout (a fixed short wait after the click failed on a loaded CI machine, #696)
 const LOAD_TIMEOUT = 30000;
 const WS_URL = /\/ws(\?.*)?$/;
 
 const visibleGate = (page) => page.getByTestId('run-gate').filter({ visible: true }).first();
-const gateCard = (page, approval) => page.locator(`[data-testid="run-gate"][data-approval="${approval}"]`).filter({ visible: true }).first();
-const gatesBadge = (page) => page.getByTestId('nav-run-gates');
-const runRow = (page, runId) => page.getByTestId('sidebar-footer').locator(`[data-run="${runId}"]`);
+const gateCard = (page, { run, approval }) => page.locator(`[data-testid="run-gate"][data-run="${run}"][data-approval="${approval}"]`).filter({ visible: true }).first();
+const waitingRows = (page) => page.getByTestId('run-queue-sidebar-item').and(page.locator('[data-kind="decision"]'));
 const connectionStatus = (page) => page.getByTestId('connection-status');
 
 function relayOf(e2e) {
@@ -45,13 +44,6 @@ async function theGate(e2e) {
   e2e.gate = { approval: await card.getAttribute('data-approval'), run: await card.getAttribute('data-run') };
   expect(e2e.gate.approval, 'the gate card names its gate').toBeTruthy();
   return e2e.gate;
-}
-
-// the number on the waiting-gates badge, 0 when it is hidden
-async function badgeCount(page) {
-  const badge = gatesBadge(page);
-  if (!(await badge.isVisible())) return 0;
-  return Number((await badge.textContent()).trim()) || 0;
 }
 
 // a call to the served engine's HTTP API, as another client makes it → the channel's result
@@ -96,7 +88,7 @@ When('the browser stops receiving live updates from the engine', async ({ e2e })
 When('the browser\'s live connection to the engine drops', async ({ e2e }) => {
   const relay = relayOf(e2e);
   // the UI is up and its channel connected before it is cut
-  await expect(e2e.window.getByRole('navigation').getByRole('button', { name: /^Home\b/ })).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(railArea(e2e.window, 'Home')).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect.poll(() => relay.links.size, { timeout: LOAD_TIMEOUT, message: 'the browser\'s live connection is open' }).toBeGreaterThan(0);
   relay.down = true;
   relay.cutAll();
@@ -108,32 +100,59 @@ When('the browser\'s live connection to the engine comes back', async ({ e2e }) 
   relay.hold = false;
 });
 
-// clicks the choice without waiting for the card to change: the Then steps check what the window shows
+// confirms the choice without waiting for the card to change: the Then steps check what the window shows
 When('I answer the gate card with its first choice', async ({ e2e }) => {
   const page = e2e.window;
-  const { approval } = await theGate(e2e);
-  await expect(gatesBadge(page)).toBeVisible({ timeout: LOAD_TIMEOUT });
-  e2e.gatesBefore = await badgeCount(page);
-  const choice = gateCard(page, approval).getByTestId('run-gate-choice').first();
+  const gate = await theGate(e2e);
+  await expect(waitingRows(page).and(page.locator(`[data-rq="${gate.run}"]`))).toBeVisible({ timeout: LOAD_TIMEOUT });
+  e2e.gatesBefore = await waitingRows(page).count();
+  const card = gateCard(page, gate);
+  const choice = card.getByRole('radio').first();
   await expect(choice).toBeEnabled({ timeout: LOAD_TIMEOUT });
   await choice.click();
+  // A runs:active refresh can remove the answered card before Playwright polls again.
+  // Watch the same approval across redraws and retain only its visible acknowledgement.
+  e2e.answerWatch = await card.evaluateHandle((current) => {
+    const { run, approval } = current.dataset;
+    const result = { text: '', stop: () => observer.disconnect() };
+    const observer = new MutationObserver(() => {
+      const cards = document.querySelectorAll('[data-testid="run-gate"]');
+      for (const node of cards) {
+        if (node.dataset.run !== run || node.dataset.approval !== approval || !node.checkVisibility({ visibilityProperty: true })) continue;
+        if (!/\banswered\b/i.test(node.innerText)) continue;
+        result.text = node.innerText;
+        observer.disconnect();
+        break;
+      }
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    return result;
+  });
+  await card.getByTestId('gate-confirm').click();
 });
 
 Then('the gate card shows the gate answered', async ({ e2e }) => {
   const page = e2e.window;
-  const card = gateCard(page, (await theGate(e2e)).approval);
-  await expect(card).toContainText(/answered/i, { timeout: AT_ONCE });
-  await expect(card.getByTestId('run-gate-choice').filter({ visible: true }).and(page.locator(':enabled'))).toHaveCount(0, { timeout: AT_ONCE });
+  const card = gateCard(page, await theGate(e2e));
+  const watch = e2e.answerWatch;
+  try {
+    await expect.poll(() => watch.evaluate((result) => result.text), { timeout: LOAD_TIMEOUT }).toMatch(/\banswered\b/i);
+  } finally {
+    await watch.evaluate((result) => result.stop());
+    await watch.dispose();
+  }
+  await expect(card.getByTestId('run-gate-choice').filter({ visible: true }).and(page.locator(':enabled'))).toHaveCount(0, { timeout: LOAD_TIMEOUT });
 });
 
-Then('the sidebar\'s waiting-gates badge counts one gate less', async ({ e2e }) => {
-  expect(e2e.gatesBefore, 'the badge counted the gate before the answer').toBeGreaterThanOrEqual(1);
-  await expect.poll(() => badgeCount(e2e.window), { timeout: AT_ONCE }).toBe(e2e.gatesBefore - 1);
+Then('the sidebar shows one less run waiting at a gate', async ({ e2e }) => {
+  expect(e2e.gatesBefore, 'the sidebar listed the gate before the answer').toBeGreaterThanOrEqual(1);
+  await expect(waitingRows(e2e.window)).toHaveCount(e2e.gatesBefore - 1, { timeout: LOAD_TIMEOUT });
 });
 
 Then('the run\'s entry in the sidebar is no longer waiting at a gate', async ({ e2e }) => {
   const { run } = await theGate(e2e);
-  await expect(runRow(e2e.window, run).and(e2e.window.locator('[data-gate="1"]'))).toHaveCount(0, { timeout: AT_ONCE });
+  const page = e2e.window;
+  await expect(waitingRows(page).and(page.locator(`[data-rq="${run}"]`))).toHaveCount(0, { timeout: LOAD_TIMEOUT });
 });
 
 

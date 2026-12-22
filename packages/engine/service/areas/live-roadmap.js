@@ -18,7 +18,6 @@ const projects = require('../../domains/project/projects');
 const roadmaps = require('../../domains/roadmap/roadmap');
 const runs = require('../../domains/run/runs');
 const simulation = require('../../engine/simulation');
-const usage = require('../../domains/usage/usage');
 const workspace = require('../../domains/workspace/workspace');
 const { resolveCommand } = require('../../engine/providers');
 const {
@@ -103,7 +102,7 @@ module.exports = (ctx) => {
       skillsDirs: [ws.skills, ctx.BUNDLED_SKILLS_DIR],
       resolveCommand,
       // as po:ask: its own and the Oracle's calls count in the monthly budget (a blocking one refuses)
-      budget: simulated ? null : usage.budgetBaseline({ runsDir: ws.runs, settings, extraRuns: ctx.agentUsageRuns() }),
+      budget: simulated ? null : () => ctx.monthBudget({ ws, settings }),
       timeZone: settings.timeZone, // #273
       contextGuardRail: settings.contextGuardRail, // #309
       runDefaults: runDefaultsNow(ctx, p), // #785

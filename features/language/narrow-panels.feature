@@ -4,7 +4,7 @@ Feature: Text fits in narrow panels
   long value ends in "…" with the whole text in its tooltip, a long sentence wraps, buttons wrap. A
   status pill never wraps; the title next to it gives way instead.
 
-  # #443: the Run screen's side column (data-testid run-side-column, NEW) holds the suite card
+  # #443: the Run screen's Overview (data-testid run-side-column) holds the suite card
   # (run-suite-card): its step name, its scope badge ("Only the affected tests" / "Só os testes
   # afetados"), each test file path (run-suite-file, NEW) with the reason it ran. The run "-nar00443"
   # is seeded finished (features/steps/narrow-panels.steps.js): its suite ran only the affected test
@@ -28,8 +28,8 @@ Feature: Text fits in narrow panels
     Then the title of the run list row of "pil00437" ends in "…" with the whole title in its tooltip
     And every status pill on the run list stays on one line, whole
     When I open the run "nar00443" from the runs list
-    Then no text in the run's side column passes the edge of its card
-    And the suite card's test file paths end in "…" with the whole path in their tooltip
+    Then no text in the run's Overview passes the edge of its card
+    And the suite card's long test file paths wrap and keep the whole path in their tooltip
 
     Examples:
       | language           |

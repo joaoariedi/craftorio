@@ -77,7 +77,7 @@ async function fileSpec(conv, { backlogDir, projectId, runsDir, at, preview, pla
     // draft's body already holds are kept (merged with its `dependsOn` field)
     const own = parseIssueLinks(issue.body);
     const dependsOn = [...new Set([...own.dependsOn, ...(issue.dependsOn || []).filter(Number.isInteger)])];
-    const body = withIssueLinks(issue.body, { dependsOn, blocks: own.blocks });
+    const body = require('./issue-refresh').stampLast(withIssueLinks(issue.body, { dependsOn, blocks: own.blocks }));
     fs.writeFileSync(file, body);
     const cmd = backlog.issueCreateCommand({ platform, repo, title: issue.title, labels: [], file, text: body });
     commands.push(cmd.display);

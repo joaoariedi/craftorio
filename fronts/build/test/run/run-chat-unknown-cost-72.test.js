@@ -1,6 +1,3 @@
-// #72: the run chat (fronts/build/views/runchat): a turn of unknown cost reads "unknown" and the run's
-// cost that includes it counts the CLI's figure, marked "≈", while it runs (#rc-cost) and at its end.
-// Model: run-chat-model.js directly. Page: the whole page, as renderer-run-chat-simulated-cost-31.test.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { textOf } = require('@craftorio/ui-kit/test/mini-dom');
@@ -68,8 +65,14 @@ async function drawn(review, summary, lang = 'en') {
   page.run("state.settings = { ...state.settings, costUnit: 'dollars' }"); // #143: tokens is the default; these tests read US$
   page.sandbox.openRunChat({ runId: RUN, workflow: 'w', running: false });
   await settle(20);
-  const all = (sel) => [...page.document.querySelectorAll(sel)].map((x) => textOf(x).trim());
-  return { header: textOf(page.$('#rc-cost')).trim(), feet: all('.duo-foot'), end: all('[data-testid="run-chat-finished"]')[0] };
+  const all = [...page.document.querySelectorAll('.ra-agent .ra-message')];
+  const details = all.map(button => {
+    button.click();
+    const cost = textOf(page.$('[data-testid="run-activity-cost"]')).trim();
+    page.$('[data-dialog-cancel]').click();
+    return cost;
+  });
+  return { details, end: textOf(page.$('[data-testid="runchat-cost"]')).trim() };
 }
 
 // #387: amounts go through I18n.formatCost, so they follow the language ($1.17 / US$ 1,17)
@@ -77,19 +80,18 @@ for (const [lang, word, total, foot, zero] of [
   ['en', 'unknown', /^≈ \$1\.17/, /\$0\.93/, /\$0\.00/],
   ['pt-BR', 'desconhecido', /^≈ US\$\s1,17/, /US\$\s0,93/, /US\$\s0,00/],
 ]) {
-  test(`#72 run chat (${lang}): the unknown turn's foot reads "${word}", the header and the end are marked`, async () => {
-    const { header, feet, end } = await drawn(UNKNOWN, {}, lang);
-    assert.match(header, total);
-    assert.match(end, new RegExp(total.source.slice(1)));
-    assert.equal(feet.length, 2);
-    assert.match(feet[0], foot);
-    assert.match(feet[1], new RegExp(word));
-    assert.doesNotMatch(feet[1], zero);
+  test(`#72 run chat (${lang}): the unknown turn's detail reads "${word}", the total is marked`, async () => {
+    const { details, end } = await drawn(UNKNOWN, {}, lang);
+    assert.match(end, total);
+    assert.equal(details.length, 2);
+    assert.match(details[0], foot);
+    assert.match(details[1], new RegExp(word));
+    assert.doesNotMatch(details[1], zero);
   });
 }
 
 test('#72 run chat: a run whose costs are all known is not marked', async () => {
-  const { header, feet, end } = await drawn(KNOWN, {});
-  assert.equal(header, '$1.17');
-  for (const text of [...feet, end]) assert.doesNotMatch(text, /≈|unknown/);
+  const { details, end } = await drawn(KNOWN, {});
+  assert.equal(end, '$1.17');
+  for (const text of [...details, end]) assert.doesNotMatch(text, /≈|unknown/);
 });

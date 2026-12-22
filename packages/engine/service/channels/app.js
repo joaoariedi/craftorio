@@ -1,12 +1,12 @@
 // The app itself: installed CLIs, version, settings and the workspace folder.
 
-const fs = require('fs');
 const os = require('os');
-const path = require('path');
 const { resolveCommand } = require('../../engine/providers');
 const simulation = require('../../engine/simulation');
+const { exclusiveAccount } = require('../../domains/accounts/run-choice');
 const machineProfile = require('../../domains/machine/machine-profile');
 const workspace = require('../../domains/workspace/workspace');
+const { clientError } = require('../common');
 const {
   args,
   BOOL,
@@ -22,27 +22,9 @@ const {
 const CLI_PATH = nullable(STRING);
 const DAY_MS = 864e5;
 
-// The memory guard's events (#276: memory.hold, process.killed) of the runs written since `from`
-// (epoch ms), each with its run id; only the lines that name one are parsed.
-const MEMORY_LINE = /"type"\s*:\s*"(memory\.hold|process\.killed)"/;
-function memoryGuardEvents(runsDir, from) {
-  const out = [];
-  let ids = [];
-  try { ids = fs.readdirSync(runsDir); } catch { return out; }
-  for (const id of ids) {
-    const file = path.join(runsDir, id, 'events.jsonl');
-    let text;
-    try {
-      if (fs.statSync(file).mtimeMs < from) continue;
-      text = fs.readFileSync(file, 'utf8');
-    } catch { continue; }
-    if (!MEMORY_LINE.test(text)) continue;
-    for (const line of text.split('\n')) {
-      if (!MEMORY_LINE.test(line)) continue;
-      try { const e = JSON.parse(line); out.push({ ...e, run_id: e.run_id || id }); } catch { /* a cut line */ }
-    }
-  }
-  return out;
+// #918: whether an account is in exclusive use now. A damaged config.json cannot tell: the owner can still turn the flag off
+function inExclusiveUse(ws) {
+  try { return exclusiveAccount(ws) !== null; } catch { return false; }
 }
 
 module.exports = (ctx) => [
@@ -106,6 +88,14 @@ module.exports = (ctx) => [
     schema: { result: shape({ app: STRING, contract: STRING }, ['app', 'contract']) },
     fn: () => ({ app: ctx.host.appVersion, contract: ctx.contract }),
   },
+  // #657: how fast the engine answers since it started (areas/engine-load.js): each channel's calls, p50, p95 and longest
+  // answer in ms, the times its thread was held (`late`) and its synchronous calls (`sync`)
+  {
+    channel: 'engine:load',
+    method: 'engineLoad',
+    schema: { result: shape({ since: STRING, channels: listOf(OBJECT), late: OBJECT, sync: listOf(OBJECT) }, ['since', 'channels', 'late', 'sync']) },
+    fn: () => ctx.engineLoad(),
+  },
   // the code this process started with and the code on disk now (changed: a restart is needed, #83)
   { channel: 'app:codeVersion', method: 'codeVersion', schema: { result: OBJECT }, fn: () => ctx.code.check() },
   { channel: 'settings:get', method: 'getSettings', schema: { result: OBJECT }, fn: () => workspace.readSettings(ctx.ws) },
@@ -124,10 +114,10 @@ module.exports = (ctx) => [
       const settings = workspace.readSettings(ctx.ws);
       const resolved = machineProfile.resolveLimits(settings, machineProfile.readMachine());
       const now = Date.now();
-      const events = memoryGuardEvents(ctx.ws.runs, now - machineProfile.CONSTANTS.SUGGEST_DAYS * DAY_MS);
-      // #129: the suggestion reads the guard's history, so only while the guard is on
+      // #129: the suggestion reads the guard's history, so only while the guard is on. #1033: from the index, never from
+      // the runs' logs, which held the engine for minutes
       const suggestion = settings.concurrentRuns?.enabled && settings.memoryGuard?.enabled
-        ? machineProfile.suggestFromMemoryGuard(events, { now, concurrentRuns: resolved.concurrentRuns, timeZone: settings.timeZone })
+        ? machineProfile.suggestFromMemoryGuard(ctx.memoryGuardEvents(now - machineProfile.CONSTANTS.SUGGEST_DAYS * DAY_MS), { now, concurrentRuns: resolved.concurrentRuns, timeZone: settings.timeZone })
         : null;
       return { ...resolved, line: machineProfile.machineLine(resolved), suggestion };
     },
@@ -148,18 +138,24 @@ module.exports = (ctx) => [
     schema: { params: args({ pid: NUMBER }, ['pid']), result: OBJECT },
     fn: (opts) => ctx.stopStray(opts?.pid),
   },
-  // patch: the settings to change (packages/engine/domains/workspace/workspace.js writeSettings checks each one) → the settings
+  // patch: the settings to change (packages/engine/domains/workspace/workspace.js writeSettings checks each one) → the settings.
+  // Refused as a whole when it turns Accounts v2 off during exclusive use (#918)
   {
     channel: 'settings:set',
     method: 'setSettings',
     params: 'patch',
     schema: { params: OPTIONS, result: OBJECT },
     fn: (patch) => {
+      const hadAccountsV2 = workspace.readSettings(ctx.ws).accountsV2 === true;
+      const turnsOff = hadAccountsV2 && patch && 'accountsV2' in patch && patch.accountsV2 !== true;
+      if (turnsOff && inExclusiveUse(ctx.ws)) throw clientError('Accounts v2 cannot be turned off during exclusive use: end it or wait for it to expire first.');
       const next = workspace.writeSettings(ctx.ws, patch);
       // a higher limit of concurrent runs frees slots for the roadmaps (#446: the plain queue is retired)
       if (patch && ('concurrentRuns' in patch || 'machineProfile' in patch)) Promise.resolve().then(() => ctx.dispatchRoadmaps?.()).catch((e) => console.error('roadmap dispatch:', e));
       // #129: the guard turned on starts its stray-process watch now (turned off, configuring it stopped it)
       if (patch && 'memoryGuard' in patch) ctx.watchStrayProcesses?.();
+      // #902: Accounts v2 turned on: the accounts the owner already has come in, in the background (areas/settings.js)
+      if (!hadAccountsV2 && next.accountsV2 === true) ctx.importAccounts();
       // the desktop app re-checks Keep awake (#162, apps/desktop/host/main.js)
       ctx.events.emit('settings:changed', next);
       return next;

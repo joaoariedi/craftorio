@@ -6,7 +6,10 @@
 // owns is left alone (#112), and this process takes its owner.json over in the same tick as that
 // check, so a process started next on the workspace sees it alive. Simulation-only
 // (CRAFTORIO_SIMULATION_ONLY=1) never recovers a real run; a child run (`type: workflow`) is left
-// to its parent. What is not recovered stays interrupted: notifyInterruptedRun reports it (areas/runs.js),
+// to its parent. #651: an orderly stop of the engine (service.shutdown: a restart, an update, the app closed) leaves its
+// runs as a crash does, and they come back the same way, a run with no step yet from its first step (a resumed one
+// stays interrupted: its instruction and what it carried are not in its log); a run the owner
+// (or a limit) stopped is not recovered (its `run.stopping`, resume.js stopOf). What is not recovered stays interrupted: notifyInterruptedRun reports it (areas/runs.js),
 // Resume from step continues it (areas/resume.js). docs/agents/engine/resume.md.
 
 const fs = require('fs');
@@ -14,8 +17,14 @@ const path = require('path');
 const runs = require('../../domains/run/runs');
 const runOwner = require('../../domains/run/run-owner');
 const supervisor = require('../../domains/supervisor/supervisor');
+const { timedAs } = require('../../engine/blocking');
 const simulation = require('../../engine/simulation');
-const { runStateFromEvents } = require('../../engine/run/resume');
+const {
+  notStartedYet,
+  resumedNotStarted,
+  runStateFromEvents,
+  stopOf,
+} = require('../../engine/run/resume');
 
 module.exports = (ctx) => {
   // Why the run in `dir` is not recovered ('' = it is): live here or in another process, finished,
@@ -27,7 +36,12 @@ module.exports = (ctx) => {
     const started = events.find((e) => e.type === 'workflow.started');
     if (started?.parent_run) return 'a child run: its parent runs its step again';
     if (!started?.mock && simulation.simulationOnly()) return `a real run, and ${simulation.ENV}=1 runs simulations only`;
-    if (!runStateFromEvents(events).nextStep) return 'it has nothing left to run';
+    // #651: a stop that was not the engine's restart (Stop on the run, a limit) stays a stop
+    const stop = stopOf(events);
+    if (stop && stop !== 'restart') return `it was stopped (${stop})`;
+    // #651: a run stopped before its first step starts from the beginning; a resumed one stays for Resume from step
+    if (resumedNotStarted(events)) return 'a resumed run stopped before its first step: Resume from step continues it (its instruction is not in its log)';
+    if (!runStateFromEvents(events).nextStep && !notStartedYet(events)) return 'it has nothing left to run';
     return '';
   }
 
@@ -97,7 +111,7 @@ module.exports = (ctx) => {
   }
 
   return {
-    claimLiveRuns,
-    recoverLiveRuns,
+    claimLiveRuns: timedAs('run recovery', claimLiveRuns),
+    recoverLiveRuns: timedAs('run recovery', recoverLiveRuns),
   };
 };

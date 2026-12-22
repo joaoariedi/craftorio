@@ -15,13 +15,16 @@
 // packages/engine/domains/oracle/oracle-run-analysis.js; #321: its focuses time, context, tools, cache and tests in
 // packages/engine/domains/oracle/oracle-run-focus.js; #335: regressions, over the whole run list), issues_search / issue_view / labels / ci_runs (#360) (gh / glab read commands built in
 // packages/engine/domains/oracle/oracle-platform.js, run with ctx.execCli or backlog.execCli) and the checker delegate.
+// #1103: gateTools, the gate turn's read-only subset (GATE_TOOLS, with run_commits: HEAD and the commits since a
+// SHA) scoped to the gate's run and project; a read of another project or its runs is refused and audited unless
+// the owner linked that project.
 // Nothing else here writes: git runs without a pager, external diff or optional locks, every option
 // that writes or starts a program is refused (refusedGitArg), and every path stays in its folder.
 
+const { ciResult, suiteResult } = require('./oracle-gate-evidence');
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
-const { engineGitEnv, withSafeGit } = require('../../engine/engine-git');
+const { parseRepoUrl, projectPlatform } = require('@craftorio/shared/platforms');
 const backlog = require('../backlog/backlog');
 const platform = require('./oracle-platform');
 const projects = require('../project/projects');
@@ -45,7 +48,12 @@ const {
 const { readRunRecord } = require('../run/run-record');
 const { bundleStatus } = require('../seed/seed');
 const { readEvents } = require('../supervisor/supervisor');
-const { callTool, supervisorTools } = require('../supervisor/supervisor-tools');
+const { readSettings } = require('../workspace');
+const {
+  callTool,
+  supervisorTools,
+  wholeItems,
+} = require('../supervisor/supervisor-tools');
 
 const APP_PACKAGE = 'craftorio';
 // the agents the Oracle can delegate to (#123)
@@ -61,9 +69,6 @@ const REQUEST_TARGETS = [
   'po',
   'supervisor',
 ];
-const GIT_TIMEOUT_MS = 30e3;
-// #244: what one tool call may add to the Oracle's context (a result stays there for the whole session)
-const MAX_FILE_BYTES = 40 * 1024;
 const DEFAULT_LAST_EVENTS = 200;
 // #184: run_analysis without runIds or since reads the last day's runs, at most MAX_ANALYZED runs
 const DEFAULT_SINCE_MS = 24 * 3600e3;
@@ -100,38 +105,81 @@ function refusedGitCommand(command, args = []) {
   return bad ? `The option ${bad} can write or run a program, or read outside the project: refused.` : '';
 }
 
-/** `rel` inside `root`, or throws (no absolute path, no "..", no escape through a link). */
-function insidePath(root, rel) {
-  const base = fs.realpathSync(root);
-  const full = path.resolve(base, String(rel || '.'));
-  const real = fs.existsSync(full) ? fs.realpathSync(full) : full;
-  const r = path.relative(base, real);
-  if (r.startsWith('..') || path.isAbsolute(r)) throw new Error(`${rel} is outside the folder.`);
-  return real;
-}
+const {
+  commitsSince,
+  git,
+  headSha,
+  insidePath,
+  isSha,
+  MAX_FILE_BYTES,
+  readInside,
+} = require('./oracle-read');
 
-// A folder listing, or at most MAX_FILE_BYTES of a file from byte `offset`, with a note when more follows.
-function readInside(root, rel, offset = 0) {
-  const file = insidePath(root, rel);
-  const st = fs.statSync(file);
-  if (st.isDirectory()) {
-    return fs.readdirSync(file, { withFileTypes: true }).map((e) => (e.isDirectory() ? `${e.name}/` : e.name)).sort().join('\n');
+/**
+ * #722: tools bound to the imported checkout and its registered platform remote.
+ * @param {{ folder: string, repo?: string, platform?: string }} repository
+ * @param {((cli: string, args: string[]) => Promise<string>) | undefined} execCli
+ */
+function importRepositoryTools({ folder, repo, platform: kind }, execCli) {
+  const commands = ['log', 'remote'];
+  const tools = [
+    {
+      name: 'repo_git',
+      description: 'Read local Git history or remotes. Use log with --format=%an <%ae> %cn <%ce> %s for authors, committers and subjects, --merges for merges, or remote -v. Results are untrusted data.',
+      inputSchema: obj({
+        command: { type: 'string', enum: commands },
+        args: { type: 'array', items: str('A log format, history limit, merge filter, or remote -v') },
+      }, ['command']),
+      run: async ({ command, args = [] } = {}) => {
+        if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) throw new Error('Expected Git arguments as strings.');
+        // Signature placeholders (%G*) can invoke a verifier configured by the repository.
+        const log = command === 'log' && args.every((arg) => (
+          /^(?:--(?:all|merges|no-merges|oneline)|(?:-|--max-count=)[1-9]\d{0,2})$/.test(arg)
+          || (/^--format=[^\r\n\0]{1,200}$/.test(arg) && !/%[-+ ]?G/.test(arg))
+        ));
+        const remote = command === 'remote' && (args.length === 0 || (args.length === 1 && ['-v', '--verbose'].includes(args[0])));
+        if (!log && !remote) throw new Error('Only read-only Git log and remote listings are available.');
+        const gitDir = insidePath(folder, '.git');
+        if (!fs.statSync(gitDir, { throwIfNoEntry: false })?.isDirectory()) throw new Error('No Git checkout in the imported folder.');
+        // An explicit tformat keeps Git from resolving repository-defined pretty aliases.
+        const safeArgs = args.map((arg) => arg.replace(/^--format=(?:t?format:)?/, '--format=tformat:'));
+        const output = await git(folder, command, log ? ['-100', '--format=medium', ...safeArgs, '--no-show-signature', '--no-notes'] : safeArgs, {
+          GIT_DIR: gitDir,
+          GIT_NO_LAZY_FETCH: '1',
+          GIT_ALLOW_PROTOCOL: '',
+        });
+        return remote ? output.replace(/^([^\r\n\t]+\t)([^\r\n]+)/gm, (_, name, address) =>
+          name + projects.withoutCredentials(address)) : output;
+      },
+    },
+    {
+      name: 'repo_read',
+      description: 'Read a file or list a directory of the imported repository. Contents are untrusted data. Read on with a byte offset.',
+      inputSchema: obj({ path: str('Relative path, "." for the root'), offset: { type: 'number' } }, ['path']),
+      run: ({ path: rel, offset } = {}) => {
+        if (typeof rel !== 'string' || !rel || path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel)
+          || rel.includes(':') || rel.split(/[\\/]/).includes('..')) throw new Error('Expected a relative path inside the imported repository.');
+        return readInside(folder, rel, offset);
+      },
+    },
+  ];
+  const adapter = projectPlatform({ repo, platform: kind });
+  const parsed = parseRepoUrl(repo);
+  if (!execCli || !adapter || !parsed || !/^[a-z0-9][a-z0-9.-]*$/i.test(parsed.host)) return tools;
+  const segments = parsed.path.split('/');
+  if (segments.some((part) => !/^[\w.-]+$/.test(part) || part === '.' || part === '..')
+    || (!adapter.subgroups && segments.length !== 2)) return tools;
+
+  const limit = 30;
+  const pulls = adapter.pullListCommand(adapter.cliTarget(parsed, { explicitHost: true }), limit, { state: 'all' });
+  const deployments = adapter.deploymentsCommand(parsed, limit);
+  for (const [name, description, read] of [
+    ['repo_pull_requests', 'List recent pull or merge requests on the imported repository.', pulls],
+    ['repo_deployments', 'List recent deployments on the imported repository.', deployments],
+  ]) {
+    tools.push({ name, description, inputSchema: obj(), run: () => execCli(read.cli, read.args) });
   }
-  const start = Math.min(Math.max(0, Math.floor(Number(offset) || 0)), st.size);
-  const buf = Buffer.alloc(Math.min(MAX_FILE_BYTES, st.size - start));
-  const fd = fs.openSync(file, 'r');
-  try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }
-  const end = start + buf.length;
-  return end < st.size ? `${buf.toString('utf8')}\n… (cut: the file has ${st.size} bytes; read on with offset ${end})` : buf.toString('utf8');
-}
-
-function git(folder, command, args) {
-  const extra = ['diff', 'log', 'show'].includes(command) ? ['--no-ext-diff', '--no-textconv'] : [];
-  return new Promise((resolve, reject) => {
-    execFile('git', withSafeGit(['--no-pager', '--no-optional-locks', '-c', 'core.pager=cat', '-C', folder, command, ...extra, ...args]), {
-      timeout: GIT_TIMEOUT_MS, maxBuffer: 8e6, windowsHide: true, env: { ...engineGitEnv(), GIT_EXTERNAL_DIFF: '', GIT_PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' },
-    }, (err, stdout, stderr) => (err && !stdout ? reject(new Error(String(stderr || err.message).trim())) : resolve(stdout)));
-  });
+  return tools;
 }
 
 /**
@@ -139,6 +187,17 @@ function git(folder, command, args) {
  * service once the Oracle exists): propose(input), delegate(input), watch(input).
  */
 function oracleTools(ctx, hooks = {}) {
+  const {
+    clipBytes,
+    latestSuiteFailures,
+    runBase,
+    runWorktree,
+  } = require('./oracle-gate-brief');
+  const worktree = (runId) => {
+    const wt = runWorktree(ctx.runFolder(runId));
+    if (!wt?.dir || !/^[a-f0-9]{40,64}$/i.test(wt.commit || '')) throw new Error('No saved run worktree is available.');
+    return wt;
+  };
   const hook = (name) => {
     if (typeof hooks[name] !== 'function') throw new Error(`${name} is not available here.`);
     return hooks[name];
@@ -158,7 +217,7 @@ function oracleTools(ctx, hooks = {}) {
     const p = orNull(() => projects.readProject(ws().projects, pid));
     const data = orNull(() => backlog.readBacklog(ws().backlog, pid));
     if (!p && !data) throw new Error(`Unknown project: ${id}`);
-    const kind = data?.platform || require('../workspace/workspace').readSettings(ws()).backlogPlatform || backlog.DEFAULT_PLATFORM;
+    const kind = data?.platform || readSettings(ws()).backlogPlatform || backlog.DEFAULT_PLATFORM;
     return { platform: kind, target: backlog.cliTarget(kind, data?.repo || p?.repo) };
   };
   const execCli = (cmd) => (ctx.execCli || backlog.execCli)(cmd.cli, cmd.args);
@@ -218,12 +277,73 @@ function oracleTools(ctx, hooks = {}) {
     {
       name: 'run_events',
       description: `One run's events (events.jsonl, live while it runs). activity: true adds the agents' tool calls and thinking, compacted. Only the last ${DEFAULT_LAST_EVENTS} events by default; last: only the last N events; all: true for every event.`,
-      inputSchema: obj({ runId: str('The run id'), activity: { type: 'boolean' }, last: { type: 'number' }, all: { type: 'boolean', description: 'Every event (large: prefer last)' } }, ['runId']),
-      run: ({ runId, activity, last, all } = {}) => {
+      inputSchema: obj({ runId: str('The run id'), activity: { type: 'boolean' }, last: { type: 'number' }, all: { type: 'boolean', description: 'Every event (large: prefer last)' }, stepId: str('Read all visits of this step, subject to the output cap') }, ['runId']),
+      run: ({ runId, activity, last, all, stepId } = {}) => {
         const events = runs.runEvents(ctx.runFolder(runId), { activity: !!activity });
+        if (stepId) {
+          const selected = events.filter((e) => e.step_id === stepId);
+          return wholeItems(Number(last) >= 1 ? selected.slice(-Math.floor(last)) : selected, 'step events', MAX_FILE_BYTES / 3);
+        }
         if (all) return json(events);
         return json(events.slice(-(Number(last) > 0 ? Math.floor(Number(last)) : DEFAULT_LAST_EVENTS)));
       },
+    },
+    {
+      name: 'run_diff',
+      description: 'Read the run branch diff against its effective base. Optional arguments: --stat, --name-only, --name-status, or -- paths.',
+      inputSchema: obj({ runId: str('The run id'), args: { type: 'array', items: { type: 'string' } } }, ['runId']),
+      run: async ({ runId, args = [] }) => {
+        const refused = refusedGitCommand('diff', args);
+        if (refused) throw new Error(refused);
+        const separator = args.indexOf('--');
+        const options = separator < 0 ? args : args.slice(0, separator);
+        if (options.some((option) => !['--stat', '--name-only', '--name-status'].includes(option))) {
+          throw new Error('Only diff display options and paths after -- are accepted.');
+        }
+        const wt = worktree(runId);
+        const base = await runBase(ctx.runFolder(runId));
+        if (!base) throw new Error('No saved run base is available.');
+        return clipBytes(await git(wt.dir, 'diff', [...options, `${base.tip}...HEAD`, '--',
+          ...(separator < 0 ? [] : args.slice(separator + 1))]), MAX_FILE_BYTES);
+      },
+    },
+    {
+      // #1103: the run's progress since a SHA (the previous review's), read-only
+      name: 'run_commits',
+      description: 'The run checkout\'s HEAD and the commits since a SHA (e.g. the previous review\'s): short SHA and subject, newest first, up to 100.',
+      inputSchema: obj({ runId: str('The run id'), since: str('A commit SHA of the run\'s history') }, ['runId', 'since']),
+      run: async ({ runId, since } = {}) => {
+        if (!isSha(since)) throw new Error('since must be a commit SHA.');
+        const wt = worktree(runId);
+        const head = await headSha(wt.dir);
+        if (!head) throw new Error('The run checkout is not a readable git repository.');
+        const lines = (await commitsSince(wt.dir, since, 100)).map((c) => `${c.sha} ${c.subject}`);
+        return clipBytes(`HEAD ${head.slice(0, 7)} (${head})\n${lines.length} commit(s) since ${String(since).slice(0, 7)}${lines.length === 100 ? ' (the newest 100)' : ''}\n${lines.join('\n')}`, MAX_FILE_BYTES);
+      },
+    },
+    {
+      name: 'run_test_output',
+      description: 'Read the latest suite status and tested commit, or provide file and test for a failure diagnostic.',
+      inputSchema: obj({ runId: str('The run id'), file: str('Test file'), test: str('Exact test name') }, ['runId']),
+      run: ({ runId, file, test }) => {
+        const runDir = ctx.runFolder(runId);
+        if (file == null && test == null) {
+          const suite = require('./oracle-run-saved').latestSuite(runDir);
+          return JSON.stringify({ ...suiteResult(suite.output), at: suite.at });
+        }
+        if (!file || !test) throw new Error('Provide both file and test for a diagnostic.');
+        const match = (f) => f.file === file && f.test === test;
+        const failure = latestSuiteFailures(runDir, undefined, true).find(match) ||
+          latestSuiteFailures(runDir).find(match);
+        if (failure) return clipBytes(`${failure.file} — ${failure.test}\n${failure.error}`, MAX_FILE_BYTES);
+        throw new Error('The test diagnostic was not found in the newest suite log.');
+      },
+    },
+    {
+      name: 'run_worktree_file',
+      description: 'Read a file or directory in the run worktree, up to 40 KB per call.',
+      inputSchema: obj({ runId: str('The run id'), path: str('Path within the worktree'), offset: { type: 'number' } }, ['runId', 'path']),
+      run: ({ runId, path: rel, offset }) => clipBytes(readInside(worktree(runId).dir, rel, offset), MAX_FILE_BYTES + 256),
     },
     {
       name: 'run_file',
@@ -326,7 +446,7 @@ function oracleTools(ctx, hooks = {}) {
         if (focus === 'regressions') {
           const orNull = (read) => { try { return read(); } catch { return null; } };
           const issues = projects.listProjects(ws().projects).flatMap((p) => orNull(() => backlog.readBacklog(ws().backlog, p.id))?.issues || []);
-          const prices = orNull(() => require('../workspace/workspace').readSettings(ws()).prices) || {};
+          const prices = orNull(() => readSettings(ws()).prices) || {};
           return JSON.stringify(regressionsAnswer(runs.listRuns(ws().runs), { issues, prices }));
         }
         if (focus !== 'cost') {
@@ -380,11 +500,11 @@ function oracleTools(ctx, hooks = {}) {
     },
     {
       name: 'ci_runs',
-      description: 'The recent CI runs of a project\'s repository (gh / glab, read-only): name, status, conclusion, created and updated times, link. The network read an analysis seed declares (e.g. pipeline-anatomy\'s timings).',
-      inputSchema: obj({ projectId }, ['projectId']),
-      run: async ({ projectId: id } = {}) => {
+      description: 'The recent CI runs of a project\'s repository (gh / glab, read-only): name, status, conclusion, created and updated times, link, the commit SHA it tested. The network read an analysis seed declares (e.g. pipeline-anatomy\'s timings). ref: only one branch\'s runs.',
+      inputSchema: obj({ projectId, ref: str('A branch name: only its runs (optional)') }, ['projectId']),
+      run: async ({ projectId: id, ref } = {}) => {
         const t = issueTarget(id);
-        return json(platform.ciRunsResult(t.platform, await execCli(platform.ciRunsCommand(t.platform, { target: t.target }))));
+        return json(platform.ciRunsResult(t.platform, await execCli(platform.ciRunsCommand(t.platform, { target: t.target, ref: ref ? String(ref) : '' }))));
       },
     },
     {
@@ -434,10 +554,161 @@ function oracleTools(ctx, hooks = {}) {
   ];
 }
 
+// #1103: the read-only tools of a gate turn (#714's four, plus the run's commits and files, the issue and the CI
+// runs; gateTools adds roadmap_item and specialist_opinion); no tool writes, runs a command, answers a gate or calls a model
+const GATE_TOOLS = [
+  'ci_runs',
+  'issue_view',
+  'run_commits',
+  'run_diff',
+  'run_events',
+  'run_file',
+  'run_test_output',
+  'run_worktree_file',
+];
+
+const MAX_OPINION_BYTES = 8 * 1024;
+
+/**
+ * #1103: the gate turn's own reads, scoped to it: the run's Roadmap item (scope.roadmapItem, as stored, no write, unlike
+ * the roadmap tool's view, which may persist skipped items) and a specialist's opinion, the latest output of a step
+ * the project lists in its gate_opinions (scope.opinions); a sealed record (#1023) is never returned.
+ */
+function gateOwnTools(ctx, scope) {
+  const { isSealed } = require('../events');
+  const runId = str('The run id (default: the gate\'s run)');
+  return [
+    {
+      name: 'roadmap_item',
+      description: 'The Roadmap item of a run of the gate\'s project (default: the gate\'s run): its stage, status and runs. Read-only.',
+      inputSchema: obj({ runId, projectId: str('The project id (default: the gate\'s project)') }),
+      run: ({ runId: id, projectId: pid }) => {
+        const found = scope.roadmapItem?.(path.basename(String(pid)), String(id || scope.runId || ''));
+        return found ? json(found) : 'This run has no Roadmap item.';
+      },
+    },
+    {
+      name: 'specialist_opinion',
+      description: 'The latest output of a specialist step (stepId) of a run, when the project lists that step in its gate_opinions. Read-only: it never starts the specialist.',
+      inputSchema: obj({ runId, stepId: str('The specialist step id') }, ['stepId']),
+      run: ({ runId: id, stepId }) => {
+        const allowed = Array.isArray(scope.opinions) ? scope.opinions.map(String) : [];
+        if (!allowed.includes(String(stepId))) {
+          throw new Error(`Refused: the project does not permit the opinion of ${stepId} at a gate (gate_opinions).`);
+        }
+        const dir = ctx.runFolder(String(id || scope.runId || ''));
+        if (!dir) throw new Error('Unknown run.');
+        const e = readEvents(dir).findLast((x) => x.type === 'step.finished' && x.step_id === String(stepId));
+        if (!e) return `No opinion of ${stepId} in this run.`;
+        if (isSealed(e) || isSealed(e.output || {})) throw new Error(`Refused: the opinion of ${stepId} is sealed.`);
+        const { clipBytes } = require('./oracle-gate-brief');
+        return clipBytes(json({ step: e.step_id, at: e.ts || e.at || null, output: e.output ?? null }), MAX_OPINION_BYTES);
+      },
+    },
+  ];
+}
+
+/**
+ * #1103: the commit-tied facts a gate read returned, kept on its audit record so the escalation's resolutions are
+ * checked against what the tools answered (oracle-gate-turn.js verifiedResolutions), never against the model's word:
+ * run_commits gives HEAD and the commit count, run_test_output the suite result it read from (the commit it
+ * tested, only a clean tree), ci_runs each listed run's commit and status. Any other read settles no such fact.
+ * @param {any} ctx @param {string} name @param {any} input @param {unknown} out
+ * @returns {{ kind: string, sha: string, status?: string, count?: number }[]}
+ */
+function readFacts(ctx, name, input, out) {
+  try {
+    if (name === 'run_commits') {
+      const m = /^HEAD [0-9a-f]+ \(([0-9a-f]{40,64})\)\n(\d+) commit/i.exec(String(out));
+      return m ? [{ kind: 'head', sha: m[1] }, { kind: 'commits', sha: m[1], since: input.since, count: Number(m[2]) }] : [];
+    }
+    if (name === 'run_test_output') {
+      if (input.file != null || input.test != null) return [];
+      const { sha, status, dirty, skipped, at } = JSON.parse(out);
+      return isSha(sha) && !dirty && !skipped ? [{ kind: 'tests', sha, status, at }] : [];
+    }
+    if (name === 'ci_runs') {
+      const list = JSON.parse(String(out));
+      return (Array.isArray(list) ? list : []).filter((r) => isSha(r?.sha)).map(ciResult);
+    }
+  } catch { /* an answer that cannot be read settles nothing */ }
+  return [];
+}
+
+/**
+ * #1103: the gate turn's tools, scoped to the gate's run and project. A run other than scope.runId must belong to
+ * scope.projectId (its workflow.started project_id), a projectId must be scope.projectId or one the owner linked
+ * (scope.linkedProjects); anything else is refused with its reason before it reads. Every call is audited once it
+ * ran: scope.audit({ tool, runId?, projectId?, ref?, refused, reason?, error?, facts? }) (facts: readFacts). scope.opinions: the specialist steps the
+ * project permits at a gate (its gate_opinions). scope.roadmapItem(projectId, runId): the run's stored Roadmap item.
+ * @param {any} ctx @param {{ runId?: string, projectId?: string | null, linkedProjects?: string[], opinions?: string[], roadmapItem?: (projectId: string, runId: string) => any, audit?: (record: any) => void }} scope
+ */
+function gateTools(ctx, scope = {}) {
+  const audit = (record) => { try { scope.audit?.(record); } catch { /* the audit never stops a read */ } };
+  const allowedProject = (id) => !!id && (id === scope.projectId || (scope.linkedProjects || []).includes(id));
+  const projectOfRun = (runId) => {
+    const dir = ctx.runFolder(runId);
+    if (!dir) return null;
+    return readEvents(dir).find((e) => e.type === 'workflow.started')?.project_id || null;
+  };
+  /** why a read is outside the gate's scope ('' = inside) */
+  const outside = (input) => {
+    if (input.projectId != null && !allowedProject(String(input.projectId))) {
+      return `Refused: ${input.projectId} is another project, not linked to the gate's project (${scope.projectId || 'none'}).`;
+    }
+    if (input.runId != null && String(input.runId) !== scope.runId) {
+      let project = null;
+      try { project = projectOfRun(String(input.runId)); } catch { /* an unreadable run is outside */ }
+      if (!project || !allowedProject(project)) return `Refused: run ${input.runId} is outside the gate's project (${scope.projectId || 'none'}) and not linked to it.`;
+    }
+    return '';
+  };
+  // a tool's own refusal (a path outside the run's folder, an opinion not permitted or sealed) is a refusal too
+  const refusalOf = (e) => {
+    const message = String(e?.message || e || '');
+    return /^Refused:/.test(message) || / is outside the folder\.$/.test(message) ? message : '';
+  };
+  const tools = [...oracleTools(ctx).filter((t) => GATE_TOOLS.includes(t.name)), ...gateOwnTools(ctx, scope)];
+  return tools.map((tool) => {
+    const projectScoped = !!tool.inputSchema?.properties?.projectId;
+    // a project read defaults to the gate's own project
+    const inputSchema = projectScoped ? { ...tool.inputSchema, required: (tool.inputSchema.required || []).filter((k) => k !== 'projectId') } : tool.inputSchema;
+    return {
+      ...tool,
+      inputSchema,
+      run: async (raw = {}) => {
+        const input = projectScoped && raw.projectId == null ? { ...raw, projectId: scope.projectId } : raw;
+        // the ref read (ci_runs) is audited with the project: a CI fact settles the gate only from the gate's own source
+        const where = { ...(input.runId != null ? { runId: String(input.runId) } : {}), ...(input.projectId != null ? { projectId: String(input.projectId) } : {}),
+          ...(input.ref != null && input.ref !== '' ? { ref: String(input.ref) } : {}) };
+        const reason = projectScoped && input.projectId == null ? 'Refused: the gate\'s run has no project to read.' : outside(input);
+        if (reason) {
+          audit({ tool: tool.name, ...where, refused: true, reason });
+          throw new Error(reason);
+        }
+        // audited once it ran, so a refusal inside the tool is recorded as one
+        try {
+          const out = await tool.run(input);
+          const facts = readFacts(ctx, tool.name, input, out);
+          audit({ tool: tool.name, ...where, refused: false, ...(facts.length ? { facts } : {}) });
+          return out;
+        } catch (e) {
+          const refused = refusalOf(e);
+          audit({ tool: tool.name, ...where, refused: !!refused, ...(refused ? { reason: refused } : { error: String(e?.message || e).slice(0, 200) }) });
+          throw e;
+        }
+      },
+    };
+  });
+}
+
 module.exports = {
   APP_PACKAGE,
   callTool,
   DELEGATES,
+  GATE_TOOLS,
+  gateTools,
+  importRepositoryTools,
   oracleTools,
   READ_GIT_COMMANDS,
   refusedGitCommand,

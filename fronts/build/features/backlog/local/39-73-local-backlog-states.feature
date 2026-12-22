@@ -18,7 +18,7 @@ Feature: The local backlog of a project with no repository shows no part of a pl
     Given the app is open in "English" at its minimum window size
     And the workspace has a project "garden-log" with no repository and the open local issue "Export the harvest"
     When I open "Backlog" in the sidebar
-    And I choose the project "garden-log" in the header
+    And I choose the project "garden-log" beside the menu
     Then the local backlog lists the issue "Export the harvest"
     And the page is described as kept in the workspace
     And the page shows no sync date and no unfilled placeholder
@@ -46,7 +46,7 @@ Feature: The local backlog of a project with no repository shows no part of a pl
     Given the app is open
     And the workspace has a project "garden-log" with no repository and the open local issue "Export the harvest"
     When I open "Backlog" in the sidebar
-    And I choose the project "garden-log" in the header
+    And I choose the project "garden-log" beside the menu
     And I choose "New issue" on the Backlog
     And I write "Let gardeners export their planting log as a CSV file" in the "What needs to be done?" field of the "New issue" drawer
     And I click "Create issue" in the "New issue" drawer
@@ -63,7 +63,7 @@ Feature: The local backlog of a project with no repository shows no part of a pl
     Given the app is open
     And the workspace has a project "garden-log" with no repository, the closed local issue "Add a contribution guide" and the open local issue "Export the harvest" whose run merged locally
     When I open "Backlog" in the sidebar
-    And I choose the project "garden-log" in the header
+    And I choose the project "garden-log" beside the menu
     Then the local backlog lists the issue "Export the harvest"
     And the local backlog counts 1 open issue and 1 closed issue
     And the open screen does not say "Push status unknown"

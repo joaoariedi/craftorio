@@ -567,9 +567,11 @@ Then('the roadmap item {string} offers Retry and Skip, and {string} in its open 
   await expect(button).toHaveAttribute('data-testid', 'roadmap-ask-oracle');
   await expect(button.getByTestId('oracle-avatar')).toBeVisible();
   // with what opens from the row: on the line of "Open run →"
-  const [at, chip] = [await button.boundingBox(), await runChip(e2e.window, title).boundingBox()];
-  expect(chip, 'the run chip is shown').toBeTruthy();
-  expect(Math.abs((chip.y + chip.height / 2) - (at.y + at.height / 2)), `"${name}" on the line of the run chip`).toBeLessThan(Math.max(chip.height, at.height));
+  const chip = runChip(e2e.window, title);
+  await expect.poll(async () => {
+    const [at, run] = await Promise.all([button.boundingBox(), chip.boundingBox()]);
+    return !!at && !!run && Math.abs((run.y + run.height / 2) - (at.y + at.height / 2)) < Math.max(run.height, at.height);
+  }, { message: `"${name}" on the line of the run chip` }).toBe(true);
 });
 
 Then('the roadmap item {string} offers no {string} button', async ({ e2e }, title, name) => {
@@ -1187,9 +1189,13 @@ When('I choose {string} on the gate card', async ({ e2e }, name) => {
   // the card is the one in front of the owner: when the next gate follows at once (#166: the "New
   // dependency" gate, then "Developer check"), the first card is a new one, so the choice that was
   // clicked is gone when the card's own text changed or its choices are hidden
+  await card.getByRole('radio', { name, exact: true }).click();
   const before = await card.innerText();
-  await card.getByTestId('run-gate-choice').and(e2e.window.getByRole('button', { name, exact: true })).click();
+  await card.getByTestId('gate-confirm').click();
+  // an answer against the gate's recommendation asks once (#213, confirmGateAnswer): its button repeats the choice
+  const confirm = e2e.window.getByTestId('confirm-modal').getByRole('button', { name, exact: true });
   await expect(async () => {
+    if (await confirm.isVisible()) await confirm.click({ timeout: 2000 });
     const choices = await card.getByTestId('run-gate-choice').count();
     const now = choices ? await card.innerText().catch(() => '') : '';
     expect(choices === 0 || now !== before).toBe(true);
@@ -1801,4 +1807,97 @@ Then('stage {int} shows nothing {string}', async ({ e2e }, n, label) => {
   await expect(s.locator('[data-testid="status-label"][data-status="running"]')).toHaveCount(0);
   await expect(s.locator('[data-testid="roadmap-item"][data-status="running"]')).toHaveCount(0);
   await expect(s).not.toContainText(new RegExp(`\\b${escapeRe(label)}\\b`));
+});
+
+// ---- #640: each planned issue's files checked after a merge, and the order built again ------------------
+// What the screen exposes (new for #640): on an item's row, data-testid="roadmap-item-files-changed" (each
+// change: the old path and the new one) and "roadmap-item-files-review" ("Files to review" and the paths with
+// no certain answer); on the roadmap, "roadmap-order" with one "roadmap-order-wait", "roadmap-order-change"
+// ("Now waits" / "No longer waits") or "roadmap-order-clash" per pair of issues, and "roadmap-free-lane" with
+// one "roadmap-free-lane-offer" per issue offered.
+// Budget: these five definitions raise roadmap-states' stepDefinitions from 107 to 112 (e2e-suites.json). No
+// existing step covers them: the seeded state (a merge's file map and order) is new, and each Then checks a
+// region of the screen #640 adds (changed files, files to review with the wait, the order, the free lane);
+// merging two existing definitions would not free any, since none of them checks these regions.
+
+// The demo project is not a git repository, so what the check after a merge stores is written here: five
+// planned items (issues #5522 to #5526, made up) at the end of stage n, and the order built from them. Items,
+// bodies and order say the same thing: the app may build the waits and the clashes again from the items. The
+// running #16 works on a file of its own, and the backlog gets a small issue, #5530, that meets nobody's files.
+Given('a merge moved and deleted files that planned items of stage {int} expect', async ({ e2e }, n) => {
+  const link = (number) => `https://github.com/example/demo-app/issues/${number}`;
+  const expects = (file) => `## Expected files\n\n- \`${file}\`\n`;
+  const map = (files, changes = [], review = []) => ({ files, changes, review });
+  const planned = [
+    [5522, 'Item whose file moved', expects('src/home/panel.js'), map(['src/build/panel.js'], [{ kind: 'moved', from: 'src/home/panel.js', to: ['src/build/panel.js'] }])],
+    [5523, 'Item whose file was deleted', expects('src/old/report.js'), map([], [{ kind: 'gone', from: 'src/old/report.js', to: [] }], ['src/old/report.js'])],
+    [5524, 'Item that changes the moved file too', expects('src/build/panel.js'), map(['src/build/panel.js'])],
+    [5525, 'Item listed too early', `${expects('src/export/button.js')}\n## Depends on\n\n- #5526\n`, map(['src/export/button.js'])],
+    [5526, 'Item the one before it needs', expects('src/export/format.js'), map(['src/export/format.js'])],
+  ];
+  editRoadmap(e2e, (r) => {
+    const target = r.stages[n - 1];
+    expect(target, `the demo roadmap's stage ${n}`).toBeTruthy();
+    const items = r.stages.flatMap((s) => s.items);
+    const model = items.find((x) => x.status === 'planned' && !x.runId && !x.error);
+    expect(model, 'a planned item in the demo roadmap').toBeTruthy();
+    const base = JSON.parse(JSON.stringify(model));
+    for (const k of ['issues', 'reason', 'modeReason', 'origin', 'cost']) delete base[k];
+    target.items.push(...planned.map(([number, title, body, fileMap]) => ({
+      ...base, id: `item-files-${number}`, number, url: link(number), title, body, knownPullRequests: [], fileMap, status: 'planned', runId: null, runs: [], error: null,
+    })));
+    const running = items.find((x) => x.number === 16);
+    expect(running, 'the running item #16 in the demo roadmap').toBeTruthy();
+    Object.assign(running, { body: `${running.body}\n\n${expects('src/dialog/focus.js')}`, fileMap: map(['src/dialog/focus.js']) });
+    const shared = { number: 5524, waitsFor: 5522, reason: 'waits for #5522: same file panel.js' };
+    r.fileOrder = {
+      waits: [{ ...shared, files: ['src/build/panel.js'] }, { number: 5525, waitsFor: 5526, files: [], reason: 'waits for #5526' }],
+      changes: [{ ...shared, change: 'added' }],
+      clashes: [{ number: 5525, waitsFor: 5526, reason: '#5525 depends on #5526, listed after it' }],
+    };
+  });
+  const file = path.join(e2e.scratch, 'workspace', 'backlog', `${e2e.project.id}.json`);
+  const backlog = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const plain = backlog.issues.find((i) => i.number === 10);
+  expect(plain, "the demo backlog's issue #10").toBeTruthy();
+  const small = { ...plain, number: 5530, url: link(5530), title: 'Fix a typo in the help page', state: 'open', labels: [{ name: 'complexity:1', color: '#ededed' }], body: expects('src/help/page.js') };
+  delete small.epic;
+  backlog.issues.unshift(small);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(backlog, null, 2));
+  fs.renameSync(tmp, file);
+});
+
+Then('the roadmap item {string} shows that its file {string} is now {string}', async ({ e2e }, title, from, to) => {
+  const changed = roadmapItem(e2e.window, title).getByTestId('roadmap-item-files-changed');
+  await expect(changed).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(changed).toContainText(new RegExp(`${escapeRe(from)}[\\s\\S]*${escapeRe(to)}`));
+});
+
+// the files nobody could place, and the item held back from running beside another for them (its wait reason)
+Then('the roadmap item {string} shows {string} with {string} and waits for them', async ({ e2e }, title, label, file) => {
+  const item = roadmapItem(e2e.window, title);
+  const review = item.getByTestId('roadmap-item-files-review');
+  await expect(review).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(review).toContainText(label);
+  await expect(review).toContainText(file);
+  const wait = item.getByTestId('roadmap-item-wait-reason');
+  await expect(wait).toContainText(/files to review/i);
+  await expect(wait).toContainText(path.posix.basename(file));
+});
+
+// kind: wait, change or clash; the issue that waits is named before the one it waits for
+Then("the roadmap's order shows a {word} between #{int} and #{int} saying {string}", async ({ e2e }, kind, number, waitsFor, text) => {
+  expect(['wait', 'change', 'clash']).toContain(kind);
+  const entry = e2e.window.getByTestId('roadmap-order').getByTestId(`roadmap-order-${kind}`)
+    .filter({ hasText: new RegExp(`#${number}\\b[\\s\\S]*#${waitsFor}\\b`) });
+  await expect(entry).toHaveCount(1, { timeout: LOAD_TIMEOUT });
+  await expect(entry).toBeVisible();
+  await expect(entry).toContainText(text);
+});
+
+Then("the roadmap's free lane offers #{int} {string}", async ({ e2e }, number, title) => {
+  const offer = e2e.window.getByTestId('roadmap-free-lane').getByTestId('roadmap-free-lane-offer').filter({ hasText: title });
+  await expect(offer).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(offer).toContainText(new RegExp(`#${number}\\b`));
 });

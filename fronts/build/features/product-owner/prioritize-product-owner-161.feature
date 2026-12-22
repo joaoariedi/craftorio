@@ -68,6 +68,6 @@ Feature: Prioritized findings wait for the Product Owner, who plans them into th
     Then the "Security" project tab shows 1 issue waiting for the Product Owner
     And the "Security" project tab offers "Plan with the Product Owner (1)"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     Then the Roadmap shows 1 issue waiting for the Product Owner

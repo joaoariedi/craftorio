@@ -10,9 +10,7 @@ Which file owns which part of a run: `packages/engine/engine/workflow.js` keeps 
   like class methods (`this` is the run), plus the helpers other modules or the public API need;
   `templates.js` and `load.js` export helpers only (no methods, not in `mixin(...)`).
 - The public API does not change with the split: `new WorkflowRun(...)`, `loadWorkflow`, `evalExpr`,
-  `render` and the helpers `module.exports` lists are re-exported from the modules; the events are the
-  same, in the same order (test/slow/run/engine-run-split-250.slow.test.js compares a mock run of
-  ai-development-local-hero with the recorded baseline).
+  `render` and the helpers `module.exports` lists are re-exported from the modules.
 - Where to make a change (the module's header comment lists its methods):
   - `templates.js`: `render`, `evalExpr`, the nunjucks filters, `testsPlan`.
   - `load.js`: `loadWorkflow` and the YAML validators; the vocabularies (`END_STATUSES`,
@@ -20,6 +18,8 @@ Which file owns which part of a run: `packages/engine/engine/workflow.js` keeps 
     (`parseDuration`, `parseTokens`, `parseRequests`, `toBoolean`, `renderFileList`).
   - `setup.js`: inputs and defaults, input attachments, agent overrides, disabled agents, personas,
     display names.
+  - `first-agent.js`: the agent a run that has not started would begin with, for the account forecast (#916; no methods,
+    the static `WorkflowRun.firstAgent`, and `namedFirstAgent` with its name, #918).
   - `transitions.js`: `finishStep` (transitions, actions, precheck, merge, ship, the merge queue),
     counters and `on_exhausted`, /loop waits and blocked iterations, `wait:` probe polling, `merge: local`.
   - `gates.js`: `type: human_approval` (`openGate`, `requestApproval`, `resolveApproval`,

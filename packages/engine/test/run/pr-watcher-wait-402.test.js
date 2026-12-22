@@ -160,6 +160,81 @@ test('#402 green jobs the platform does not call passed (a manual job waiting) w
   assert.equal(turns('ci').length, 2, 'one turn to open the PR, one for the platform\'s state');
 });
 
+// #819 the CI pusher commented on its own PR (`gh pr comment`, which prints the comment's URL) and the next read woke
+// it again for "1 new review comment". The comment is told by the id its command printed, never by its login: the
+// run's `gh` and the person share one account.
+const PR_URL = 'https://github.com/acme/shop/pull/88';
+const prComment = (n, body) => ({ id: `IC_${n}`, author: { login: 'owner' }, body, url: `${PR_URL}#issuecomment-${n}` });
+const OWN = prComment(5001, 'History tidied: reworded the CHANGELOG commit subject. The tree is unchanged.');
+
+// a green PR with these comments, as `gh pr view --json …` gives it
+function greenWith(...comments) {
+  const { githubSnapshot } = require('../../engine/pr-watcher');
+  const pr = {
+    state: 'OPEN', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', headRefOid: 'a1', baseRefName: 'main', baseRefOid: 'b1',
+    statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }], comments, reviews: [],
+  };
+  return { state: 'passed', detail: 'all 1 checks passed', snapshot: githubSnapshot({ pr }) };
+}
+
+// the first turn of `ci` also posts OWN on the PR
+function postsOwnComment(t) {
+  const providers = require('../../engine/providers');
+  const { runTurn } = providers;
+  let posted = false;
+  t.mock.method(providers, 'runTurn', (opts) => {
+    if (!posted && opts.hint?.stepId === 'ci') {
+      posted = true;
+      opts.onItem({ kind: 'tool_call', id: 'own1', name: 'Bash', input: { command: `gh pr comment 88 --body "${OWN.body}"` } });
+      opts.onItem({ kind: 'tool_result', id: 'own1', output: `${OWN.url}\n` });
+    }
+    return runTurn(opts);
+  });
+}
+
+test('#819 a comment the run posted on its own PR does not wake the agent', { timeout: 60000 }, async (t) => {
+  postsOwnComment(t);
+  const { events, turns, finished } = await runWait(t, {
+    mockSequences: { ci_status: ['pending', 'pending'], state: ['ready'] },
+    probes: [greenWith(OWN)],
+  });
+  assert.equal(finished.status, 'success', finished.error);
+  const probes = events.filter((e) => e.type === 'step.probe' && e.step_id === 'ci');
+  assert.deepEqual(probes.map((e) => e.action), ['output'], probes.map((e) => e.reason).join('; '));
+  assert.equal(turns('ci').length, 1, 'only the turn that opened the PR');
+});
+
+test('#819 a comment the person typed with the same account wakes the agent, and the reason quotes its first line', { timeout: 60000 }, async (t) => {
+  postsOwnComment(t);
+  const { events, turns, finished } = await runWait(t, {
+    mockSequences: { ci_status: ['pending', 'pending'], state: ['ready'] },
+    probes: [greenWith(OWN, prComment(5002, 'Please rename the helper\n\nIt hides what it does.'))],
+  });
+  assert.equal(finished.status, 'success', finished.error);
+  const probes = events.filter((e) => e.type === 'step.probe' && e.step_id === 'ci');
+  assert.deepEqual(probes.map((e) => e.action), ['agent', 'output']);
+  assert.equal(turns('ci').length, 2, 'one turn to open the PR, one for the person\'s comment');
+  assert.match(probes[0].reason, /1 new review comment by owner/);
+  assert.match(probes[0].reason, /Please rename the helper/);
+  assert.doesNotMatch(probes[0].reason, /History tidied|It hides what it does/);
+});
+
+test('#819 a recovered run still knows the comments it posted before the restart', (t) => {
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runs-819-'));
+  t.after(() => fs.rmSync(runsDir, { recursive: true, force: true }));
+  const stream = (seq, item) => ({ seq, type: 'session.stream', session_id: 's2', turn: 1, item });
+  const events = [
+    { seq: 1, type: 'workflow.started', ts: '2026-12-13T19:00:00.000Z', mock: true },
+    { seq: 2, type: 'step.started', step_id: 'ci', visit: 1, ts: '2026-12-13T19:01:00.000Z' },
+    stream(3, { kind: 'tool_call', id: 'own1', name: 'Bash', input: { command: `gh pr comment 88 --body "${OWN.body}"` } }),
+    stream(4, { kind: 'tool_result', id: 'own1', output: `${OWN.url}\n` }),
+  ];
+  const run = new WorkflowRun({ file: FIXTURE, inputs: {}, mock: true, runsDir, skillsDirs: [], recover: { runId: 'r819', events, worktree: null } });
+  const read = (...comments) => run.observeWithFlaky({ id: 'ci' }, {}, greenWith(...comments).snapshot);
+  assert.equal(read(OWN).wake, false);
+  assert.equal(read(OWN, prComment(5002, 'Please rename the helper')).wake, true);
+});
+
 test('#402 the simulated PR read returns an object item of the probe sequence (a seeded snapshot) as the result', async () => {
   const { simulated } = require('../../engine/machine-actions');
   const item = { state: 'failed', detail: 'checks failed: test', snapshot: snap({ jobs: [job('test', 'completed', 'failure'), job('e2e', 'in_progress')] }) };

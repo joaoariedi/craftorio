@@ -1,15 +1,14 @@
-// #730 acceptance, as the project screen's tabs changed it (the owner's redesign of 2026-11-28): a project's
-// page (fronts/analyser/views/project/project.js) has the tabs Summary · Runs · Code · Quality · Reports ·
-// Settings, in this order (pt-BR Resumo · Execuções · Código · Qualidade · Relatórios · Configurações); the
-// City and the Conflict map are the Code tab's two views, #730's Health is Quality; a tab remembered by its old
-// name opens its new home; no Architecture tab with its Facts / City switch, no Refactor tab. Written before
-// the code (#730), on the real page
+// #730 acceptance, as the project screen's redesign of 2026-11-28 and #985 changed it: a project's page
+// (fronts/analyser/views/project/project.js) has the screens Summary, Runs, Code, Quality, Security, Reports and
+// Settings, each reached from the sidebar (#985: the page has no top tabs of its own); the City and the Conflict
+// map are the Code screen's two views, #730's Health is Quality; a screen remembered by its old name opens its new
+// home; no Architecture screen with its Facts / City switch, no Refactor one. On the real page
 // (packages/ui-kit/test/renderer-app-harness.js) read through ./project-page-helpers.js, as
 // renderer-project-conflict-map-354.test.js and fronts/build/test/renderer-projects-354.test.js read it.
-// The contract assumed here (new seams of #730):
-// - the tabs are role="tab" buttons with data-pv-tab="summary" | "runs" | "code" | "quality" | "security" (#154) | "reports" | "settings";
-//   the Code tab's views are buttons with data-pv-code="city" | "conflicts" and aria-pressed;
-// - the Code tab reads the city (api.architectureCity(projectId)), the Quality tab the facts and the report
+// The contract assumed here:
+// - a screen's panel is #project-panel-<id> (summary | runs | code | quality | security | reports | settings), the
+//   others hidden; the Code screen's views are buttons with data-pv-code="city" | "conflicts" and aria-pressed;
+// - the Code screen reads the city (api.architectureCity(projectId)), the Quality tab the facts and the report
 //   (api.architectureFacts(projectId, …), api.architectureReport(projectId, …));
 // - neither carries the old switch (data-testid="architecture-mode-facts" / "architecture-mode-city");
 // - a tab remembered from before (craftorio.projectTabs: 'refactor' or 'architecture') opens the Summary, an old
@@ -21,7 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const { loadApp } = require('@craftorio/ui-kit/test/renderer-app-harness');
 const H = require('@craftorio/ui-kit/test/page-pieces');
-const { clickRendered, pageMarkup, region, tabsOf } = require('../../../analyser/test/project-page-helpers');
+const { clickRendered, openFromSidebar, openScreens, pageMarkup, region, sidebarLabels, tabsOf } = require('../../../analyser/test/project-page-helpers');
 
 const ROOT = path.join(__dirname, '..', '..', '..', '..');
 const PROJECTS = [{ id: 'p1', name: 'Project One', repo: 'https://github.com/o/one', folder: 'C:/work/one', exists: true, isGit: true }];
@@ -52,36 +51,35 @@ async function openProject(t, opts) {
   await app.settle(10);
   return app;
 }
-const tabs = (app) => tabsOf(region(app, 'project-page'));
-const labels = (app) => [...new Set(tabs(app).map((x) => x.label))];
-const selected = (app) => [...new Set(tabs(app).filter((x) => x.selected).map((x) => x.label))];
-async function selectTab(app, label) {
-  const tab = tabs(app).find((x) => x.label === label);
-  assert.equal(tab !== undefined, true, `the project page has a "${label}" tab; tabs: ${labels(app).join(', ')}`);
-  await clickRendered(app, tab.el);
-  await app.settle(10);
-}
 const switchShown = (app) => /data-testid="architecture-mode-(facts|city)"|data-arch-mode=/.test(pageMarkup(app, { defs: true }));
 const projectIdsOf = (app, method) => app.callsTo(method).map((args) => String(args[0]));
 
-test('#730 a project\'s page has the tabs Summary, Runs, Code, Quality, Security, Reports, Settings, in this order', async (t) => {
+test('#985 the seven screens of a project are not tabs of its page any more', async (t) => {
   const app = await openProject(t);
-  assert.deepEqual(labels(app), ['Summary', 'Runs', 'Code', 'Quality', 'Security', 'Reports', 'Settings']);
+  assert.deepEqual(tabsOf(region(app, 'project-page')).map((x) => x.label), []);
 });
 
-test('#730 the tabs\' ids are summary, runs, code, quality, security, reports, settings, in this order', async (t) => {
+test('#985 each of the sidebar\'s project items opens its screen: summary, security, quality (Tests too), probe (#627), runs, code, reports, settings', async (t) => {
   const app = await openProject(t);
-  const ids = [...new Set(tabs(app).map((x) => x.el.attrs['data-pv-tab']))];
-  assert.deepEqual(ids, ['summary', 'runs', 'code', 'quality', 'security', 'reports', 'settings']);
+  const opened = [];
+  for (const label of sidebarLabels(app)) {
+    await openFromSidebar(app, label);
+    opened.push([label, openScreens(app).join()]);
+  }
+  assert.deepEqual(opened, [
+    ['Summary', 'summary'], ['Security', 'security'], ['Quality', 'quality'], ['Tests', 'quality'], ['Probe', 'probe'], ['Activity', 'runs'],
+    ['Code map', 'code'], ['Conflict map', 'code'], ['Reports', 'reports'],
+    ['How it works', 'settings'], ['General', 'settings'], ['Advanced', 'settings'],
+  ]);
 });
 
-// the Code tab's switch: City first, Conflict map second, remembered for the project
+// the Code screen's switch: City first, Conflict map second, remembered for the project
 const codeViews = (app) => H.findAll(pageMarkup(app), (e) => e.attrs['data-pv-code'] !== undefined);
 const codeView = (app) => [...new Set(codeViews(app).filter((e) => e.attrs['aria-pressed'] === 'true').map((e) => e.attrs['data-pv-code']))];
 
-test('the Code tab shows the City first and switches to the Conflict map, remembered for the project', async (t) => {
+test('the Code screen shows the City first and switches to the Conflict map, remembered for the project', async (t) => {
   const app = await openProject(t);
-  await selectTab(app, 'Code');
+  await openFromSidebar(app, 'Code map');
   assert.deepEqual([...new Set(codeViews(app).map((e) => H.visibleText(e.inner)))], ['City', 'Conflict map']);
   assert.deepEqual(codeView(app), ['city']);
   await clickRendered(app, codeViews(app).find((e) => e.attrs['data-pv-code'] === 'conflicts'));
@@ -89,14 +87,14 @@ test('the Code tab shows the City first and switches to the Conflict map, rememb
   assert.deepEqual(codeView(app), ['conflicts']);
   assert.equal(app.callsTo('getRepositoryPerformance').some((args) => args[0]?.projectId === 'p1'), true, 'the Conflict map of p1 is read');
   const next = await openProject(t, { storage: Object.fromEntries(app.sandbox.localStorage.store) });
-  assert.deepEqual(selected(next), ['Code']);
+  assert.deepEqual(openScreens(next), ['code']);
   assert.deepEqual(codeView(next), ['conflicts']);
 });
 
 test('a tab remembered by its old name opens its new home: overview → Summary, city → Code (City), health → Quality, conflicts → Code (Conflict map)', async (t) => {
-  for (const [old, tab, view] of [['overview', 'Summary', null], ['city', 'Code', 'city'], ['health', 'Quality', null], ['conflicts', 'Code', 'conflicts']]) {
+  for (const [old, screen, view] of [['overview', 'summary', null], ['city', 'code', 'city'], ['health', 'quality', null], ['conflicts', 'code', 'conflicts']]) {
     const app = await openProject(t, { storage: { 'craftorio.projectTabs': JSON.stringify({ p1: old }) } });
-    assert.deepEqual(selected(app), [tab], `remembered "${old}"`);
+    assert.deepEqual(openScreens(app), [screen], `remembered "${old}"`);
     if (view) assert.deepEqual(codeView(app), [view], `remembered "${old}": its view`);
   }
 });
@@ -105,32 +103,32 @@ test('openProjectView with an old tab name (the city\'s "Open in Facts", the Con
   const app = await openProject(t);
   app.run("openProjectView('p1', { tab: 'health' })");
   await app.settle(10);
-  assert.deepEqual(selected(app), ['Quality']);
+  assert.deepEqual(openScreens(app), ['quality']);
   app.run("openProjectView('p1', { tab: 'conflicts' })");
   await app.settle(10);
-  assert.deepEqual(selected(app), ['Code']);
+  assert.deepEqual(openScreens(app), ['code']);
   assert.deepEqual(codeView(app), ['conflicts']);
 });
 
-test('#730 no Architecture tab and no Refactor tab any more', async (t) => {
+test('#730 the sidebar has no Architecture and no Refactor screen of a project', async (t) => {
   const app = await openProject(t);
-  const all = labels(app);
-  assert.equal(all.includes('Architecture'), false, `tabs: ${all.join(', ')}`);
-  assert.equal(all.includes('Refactor'), false, `tabs: ${all.join(', ')}`);
+  const all = sidebarLabels(app);
+  assert.equal(all.includes('Architecture'), false, `items: ${all.join(', ')}`);
+  assert.equal(all.includes('Refactor'), false, `items: ${all.join(', ')}`);
 });
 
-test('#730 the Code tab shows the city (architecture:city) with no Facts / City switch', async (t) => {
+test('#730 the Code screen shows the city (architecture:city) with no Facts / City switch', async (t) => {
   const app = await openProject(t);
-  await selectTab(app, 'Code');
-  assert.deepEqual(selected(app), ['Code']);
+  await openFromSidebar(app, 'Code map');
+  assert.deepEqual(openScreens(app), ['code']);
   assert.equal(projectIdsOf(app, 'architectureCity').includes('p1'), true, 'the city of p1 is read');
   assert.equal(switchShown(app), false, 'no Facts / City switch');
 });
 
-test('#730 the Quality tab reads the facts and the Oracle\'s report, with no Facts / City switch', async (t) => {
+test('#730 the Quality screen reads the facts and the Oracle\'s report, with no Facts / City switch', async (t) => {
   const app = await openProject(t);
-  await selectTab(app, 'Quality');
-  assert.deepEqual(selected(app), ['Quality']);
+  await openFromSidebar(app, 'Quality');
+  assert.deepEqual(openScreens(app), ['quality']);
   assert.equal(projectIdsOf(app, 'architectureFacts').includes('p1'), true, 'the facts of p1 are read');
   assert.equal(projectIdsOf(app, 'architectureReport').includes('p1'), true, 'the report of p1 is read');
   assert.equal(switchShown(app), false, 'no Facts / City switch');
@@ -138,23 +136,23 @@ test('#730 the Quality tab reads the facts and the Oracle\'s report, with no Fac
 
 test('#730 a project last shown on the old Refactor tab opens on the Summary', async (t) => {
   const app = await openProject(t, { storage: { 'craftorio.projectTabs': JSON.stringify({ p1: 'refactor' }) } });
-  assert.deepEqual(selected(app), ['Summary']);
+  assert.deepEqual(openScreens(app), ['summary']);
 });
 
-test('#730 the selected Quality tab is remembered for the project in the next window', async (t) => {
+test('#730 the Quality screen opened is remembered for the project in the next window', async (t) => {
   const app = await openProject(t);
-  await selectTab(app, 'Quality');
+  await openFromSidebar(app, 'Quality');
   const next = await openProject(t, { storage: Object.fromEntries(app.sandbox.localStorage.store) });
-  assert.deepEqual(selected(next), ['Quality']);
+  assert.deepEqual(openScreens(next), ['quality']);
 });
 
-test('#730 the tabs\' labels are in en.json and pt-BR.json', () => {
+test('#730 the screens\' names are in en.json and pt-BR.json', () => {
   const read = (lang) => JSON.parse(fs.readFileSync(path.join(ROOT, 'packages', 'shared', 'i18n', `${lang}.json`), 'utf8'));
   const projectTexts = (cat) => Object.entries(cat).filter(([k]) => k.startsWith('project.')).map(([, v]) => v);
   const en = projectTexts(read('en'));
   const pt = projectTexts(read('pt-BR'));
   const enTabs = ['Summary', 'Runs', 'Code', 'Quality', 'Reports', 'Settings', 'City', 'Conflict map'];
   const ptTabs = ['Resumo', 'Execuções', 'Código', 'Qualidade', 'Relatórios', 'Configurações', 'Cidade', 'Mapa de conflitos'];
-  assert.deepEqual(enTabs.filter((s) => !en.includes(s)), [], 'en.json project.* has every tab');
-  assert.deepEqual(ptTabs.filter((s) => !pt.includes(s)), [], 'pt-BR.json project.* has every tab');
+  assert.deepEqual(enTabs.filter((s) => !en.includes(s)), [], 'en.json project.* has every screen');
+  assert.deepEqual(ptTabs.filter((s) => !pt.includes(s)), [], 'pt-BR.json project.* has every screen');
 });

@@ -29,6 +29,23 @@ test('#308 a manifest\'s docs naming another repository: its <owner>/<name> and 
   assert.deepEqual([out.docs?.repo, out.docs?.folder, out.errors.length], ['eduardogalbiati/craftorio-docs', 'intents', 0]);
 });
 
+test('#580 a manifest\'s docs.translation pt (or pt-BR) keeps a pt-BR copy of each document', () => {
+  for (const tag of ['pt', 'pt-BR']) {
+    const out = load().parseManifest(`${BASE}docs: { folder: intents, translation: ${tag} }\n`);
+    assert.deepEqual([out.docs?.translation, out.docs?.folder, out.errors.length], ['pt-BR', 'intents', 0], tag);
+  }
+});
+
+test('#580 a manifest\'s docs.translation in a language the documents keep no copy in is refused with an error', () => {
+  const out = load().parseManifest(`${BASE}docs: { folder: intents, translation: es }\n`);
+  assert.equal(out.docs?.translation, undefined);
+  assert.equal(out.errors.some((e) => /docs\.translation "es"/.test(e)), true, JSON.stringify(out.errors));
+});
+
+test('#580 a manifest\'s docs without translation keeps no copy', () => {
+  assert.equal(load().parseManifest(`${BASE}docs: { folder: intents }\n`).docs?.translation, undefined);
+});
+
 test('#308 a manifest\'s docs with a folder only: this repository (repo null), that folder', () => {
   const out = load().parseManifest(`${BASE}docs: { folder: docs/work }\n`);
   assert.deepEqual([out.docs?.repo, out.docs?.folder, out.errors.length], [null, 'docs/work', 0]);

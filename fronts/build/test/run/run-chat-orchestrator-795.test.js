@@ -18,8 +18,6 @@
 // Wording is free: texts are checked with .includes / regex over every string the message holds.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
 const { RunChatModel } = require('../../views/runchat/run-chat-model.js');
 
 const STATES = ['running', 'waiting', 'passed', 'failed'];
@@ -285,17 +283,31 @@ test('#795 guard: an agent step (one agent or a fan-out) adds no orchestrator me
   assert.equal(model.items.filter((it) => it.kind === 'group').length, 1);
 });
 
-// runchat.js runs only in the Electron renderer: its markup is checked on the source, as
-// renderer-run-chat.test.js does.
-test('#795 renderer: an orchestrator message carries its testids (step, state, log toggle, tail, whole-log link); an agent turn does not', () => {
-  const pageFileOf = (rel) => require('../../../../scripts/source-tree').pageFile(path.join(__dirname, '..', '..', '..', '..'), rel);
-  const src = fs.readFileSync(pageFileOf('views/runchat/runchat.js'), 'utf8');
-  for (const id of ['runchat-orchestrator-message', 'runchat-orchestrator-log-toggle', 'runchat-orchestrator-log-tail', 'runchat-orchestrator-log-link']) {
-    assert.ok(src.includes(`data-testid="${id}"`), `${id} in runchat.js`);
-  }
-  assert.match(src, /data-testid="runchat-orchestrator-message"[^\n]*data-step="\$\{/, 'data-step on the message');
-  assert.match(src, /data-testid="runchat-orchestrator-message"[^\n]*data-state="\$\{/, 'data-state on the message');
-  const turnHtml = /function turnHtml\(it\) \{[\s\S]*?\n  \}/.exec(src)?.[0];
-  assert.ok(turnHtml, 'turnHtml not found in runchat.js: the source moved');
-  assert.ok(!turnHtml.includes('runchat-orchestrator-message'), 'an agent turn is not an orchestrator message');
+test('#795 Activity opens the machine log in detail, never on an agent message', async () => {
+  const { loadPage, settle } = require('@craftorio/ui-kit/test/agent-chat-page-harness');
+  const events = [
+    ...START,
+    { type: 'step.started', step_id: 'suite', step_type: 'suite', visit: 1 },
+    { type: 'step.log', step_id: 'suite', path: 'logs/suite.log' },
+    { type: 'step.finished', step_id: 'suite', output: { status: 'pass' } },
+    { type: 'session.opened', session_id: 's1', session: { agent: 'developer' } },
+    { type: 'session.message_sent', session_id: 's1', step_id: 'develop', turn: 1 },
+    { type: 'session.message_received', session_id: 's1', step_id: 'develop', turn: 1, text: 'Done' },
+    { type: 'workflow.finished', status: 'success', summary: {} },
+  ].map((event, i) => ({ run_id: 'r1', seq: i + 1, ts: T(i), ...event }));
+  const page = await loadPage({ api: { runEvents: async () => events, runLogTail: async () => ({ text: 'Test output' }) } });
+  page.sandbox.openRunChat({ runId: 'r1', workflow: 'feature' });
+  await settle(20);
+  const { $ } = page;
+  $('.ra-machine .ra-message').click();
+  const toggle = $('[data-testid="runchat-orchestrator-log-toggle"]');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal($('[data-testid="runchat-orchestrator-log-link"]').textContent, 'logs/suite.log');
+  toggle.click();
+  await settle(5);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal($('[data-testid="runchat-orchestrator-log-tail"]').textContent, 'Test output');
+  $('.ra-sheet [data-dialog-cancel]').click();
+  $('.ra-agent .ra-message').click();
+  assert.equal($('[data-testid="runchat-orchestrator-log-toggle"]'), null);
 });

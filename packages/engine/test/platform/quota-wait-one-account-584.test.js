@@ -44,19 +44,20 @@ async function runUntilWaiting(t, options) {
   fs.writeFileSync(file, ONE_STEP);
   const run = new WorkflowRun({ file, inputs: {}, mock: true, runsDir: path.join(dir, 'runs'), skillsDirs: [], ...options });
   const events = [];
+  let waits = 0; // #821: the turns that wait for credits, as the run waits
   run.on('event', (ev) => {
     events.push(ev);
-    if (ev.type === 'run.waiting_credits') setImmediate(() => run.stop());
+    if (ev.type === 'run.waiting_credits') setImmediate(() => { waits = run.creditWaits.size; run.stop(); });
   });
   const guard = setTimeout(() => run.stop(), 15000);
   try { await run.start(); } finally { clearTimeout(guard); }
-  return { events, finished: events.find((e) => e.type === 'workflow.finished') || {} };
+  return { events, waits, waitsAfter: run.creditWaits.size, finished: events.find((e) => e.type === 'workflow.finished') || {} };
 }
 
 for (const [label, accounts] of [['no accounts option', undefined], ['an empty accounts setting', {}]]) {
   test(`#584 one signed-in account, nothing registered (${label}): a usage limit waits for the reset instead of failing`, async (t) => {
     const before = Date.now();
-    const { events, finished } = await runUntilWaiting(t, {
+    const { events, finished, waits, waitsAfter } = await runUntilWaiting(t, {
       ...(accounts ? { accounts } : {}),
       accountCooldownMs: 3600000,
       mockSequences: { usage_limits: ['claude'] },
@@ -70,6 +71,7 @@ for (const [label, accounts] of [['no accounts option', undefined], ['an empty a
     assert.equal(typeof wait.until, 'string', 'the waiting state gives the time the limit is back');
     assert.equal(Math.abs(Date.parse(wait.until) - (before + 3600000)) < 5 * 60000, true, `until ≈ now + 1 h: ${wait.until}`);
     assert.equal(finished.status, 'cancelled', 'stopped by the person, not failed');
+    assert.deepEqual([waits, waitsAfter], [1, 0], '#821: the run says it waits for credits, only while it does');
   });
 }
 

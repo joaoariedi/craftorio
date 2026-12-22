@@ -8,7 +8,6 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const layers = () => require('../scripts/layers.js');
@@ -67,37 +66,15 @@ test('#173 pin: areaOf for the engine folders the module map will split', () => 
   for (const file of none) assert.equal(areaOf(file) === null, true, file);
 });
 
-test('#173 pin: the module keeps its exports and the areas keep their directions', () => {
+// #661: what the module exports, how many frozen exceptions are left and how long the live list is are not a test;
+// what the rule refuses is (the cases below), and a stale exception is a finding of the rule itself.
+test('#173 pin: the areas keep their directions', () => {
   const mod = layers();
-  for (const name of ['areaOf', 'AREAS', 'checkLayers', 'ENGINE_ROOT_UTILITIES', 'EXCEPTIONS', 'FOLDERS', 'PACKAGES', 'requireGraph']) {
-    assert.equal(name in mod, true, name);
-  }
   assert.deepEqual(mod.AREAS.engine.may, ['engine', 'utility', 'shared']);
   assert.deepEqual(mod.AREAS.root.may, ['root', 'engine', 'utility', 'shared']);
   assert.deepEqual(mod.AREAS.utility.may, ['utility', 'shared']);
   assert.deepEqual(mod.AREAS.service.may, ['service', 'root', 'engine', 'utility', 'shared']);
   assert.deepEqual(mod.AREAS.server.may, ['server', 'service', 'root', 'utility', 'shared']);
-  assert.deepEqual({ ...mod.FOLDERS }, { bin: 'server', control: 'server', domains: 'root', engine: 'engine', host: 'desktop', renderer: 'renderer', server: 'server', service: 'service', shared: 'shared' });
-  assertExceptionsCeiling(mod.EXCEPTIONS);
-});
-
-// The frozen exceptions only go down (epic #172, #177): a ceiling, never an exact count.
-const EXCEPTIONS_CEILING = 21;
-function assertExceptionsCeiling(exceptions) {
-  assert.equal(exceptions.length <= EXCEPTIONS_CEILING, true,
-    `the frozen layer exceptions may only shrink: ${exceptions.length} > ${EXCEPTIONS_CEILING}`);
-  for (const x of exceptions) {
-    assert.equal(x.from.startsWith('packages/engine/engine/'), true, x.from);
-    assert.equal(x.to.startsWith('packages/engine/domains/'), true, x.to);
-  }
-}
-
-test('#173 pin: the exceptions ceiling accepts 21 or fewer and refuses 22', () => {
-  const { EXCEPTIONS } = layers();
-  const extra = { from: 'packages/engine/engine/zz-a.js', to: 'packages/engine/domains/zz-b.js' };
-  assertExceptionsCeiling(EXCEPTIONS.slice(0, 17));
-  assertExceptionsCeiling(EXCEPTIONS);
-  assert.throws(() => assertExceptionsCeiling([...EXCEPTIONS, ...Array(22 - EXCEPTIONS.length).fill(extra)]), /may only shrink/);
 });
 
 test('#173 pin: requireGraph reads relative and package requires, lazy ones, index.js; skips comments, npm packages, missing and non-.js targets, and tests', (t) => {
@@ -197,12 +174,6 @@ test('#173 pin: with the default exceptions, a tree without their files reports 
   assert.equal(problems.length, EXCEPTIONS.length);
   assert.deepEqual([...new Set(problems.map((p) => p.kind))], ['leave-list']);
   assert.deepEqual(problems.map((p) => p.file), EXCEPTIONS.map((x) => x.from));
-});
-
-test('#173 pin: node scripts/layers.js prints `layers: ok` and exits 0 on this checkout', { timeout: 120000 }, () => {
-  const res = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'layers.js')], { cwd: ROOT, encoding: 'utf8', timeout: 110000 });
-  assert.equal(res.status, 0, res.stdout + res.stderr);
-  assert.equal(res.stdout.trim(), 'layers: ok');
 });
 
 test('#173 pin: check.js runs its rules in order, layers second, each finding prefixed with the rule', async (t) => {

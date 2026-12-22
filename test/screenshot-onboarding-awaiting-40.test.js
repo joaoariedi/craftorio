@@ -1,5 +1,5 @@
 // #40: the onboarding screenshot seed's `--review awaiting` option seeds a repository whose own default
-// workflow awaits acceptance, so steps 3 and 4 show wizard-default-awaiting-acceptance in the captures.
+// workflow awaits acceptance, so "What I understood" offers to review and accept it in the captures.
 // That holds only when the manifest names a repository file for that default (`file: workflows/<x>.yaml`,
 // the file it ships under .multiagent/workflows/): an entry without a file is a bundled/workspace name,
 // never a repository workflow, so nothing awaits acceptance. Plain Node only: no Electron window, git only.

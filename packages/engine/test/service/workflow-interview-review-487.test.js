@@ -152,3 +152,14 @@ test('#487 in simulation a Go project without package.json gets go test and go i
   assert.equal(ids.includes('merge'), false);
   assert.equal(out.questions.find((q) => q.id === 'screenshots').default, 'off');
 });
+
+// #577: detectLanguage names a folder without a marker file `other`; the interview leaves its languages open (not
+// known) instead of saving ['other'] as if a language had been found
+test('#577 in simulation a folder no marker file names leaves the profile\'s languages open, not [\'other\']', async (t) => {
+  const folder = tmp(t, 'wfi-r-577-site-');
+  fs.writeFileSync(path.join(folder, 'index.html'), '<h1>site</h1>\n');
+  fs.writeFileSync(path.join(folder, 'README.md'), '# site\n');
+  const { area, project } = await setup(t, { folder, simulated: true });
+  const out = await area.workflowInterview({ projectId: project.id });
+  assert.deepEqual(out.profile.languages, []);
+});

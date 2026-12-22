@@ -310,6 +310,6 @@ module.exports = {
   // roadmap card (#282, #284; #395: an item parked at its gate; #797: one waiting for its PR's merge; #128: a start held
   // for memory; #133: an item whose input its workflow refuses), the Product Owner's drawer (#180)
   // (#845: --issues disabled, a repository with Issues turned off)
-  options: { issues: ['disabled'], live: ['off', 'on', 'refilling', 'empty', 'budget'], roadmap: ['inputs', 'memory', 'merge', 'parked', 'security', 'states', 'test'], po: ['working', 'writing', 'stopped', 'failed', 'reorganize'], project: DEMO_PROJECTS, refresh: ['fresh', 'onboarded'] },
+  options: { issues: ['disabled'], live: ['off', 'on', 'refilling', 'empty', 'budget'], roadmap: ['inputs', 'keys', 'memory', 'merge', 'parked', 'refresh', 'security', 'states', 'test'], po: ['working', 'writing', 'stopped', 'failed', 'reorganize'], project: DEMO_PROJECTS, refresh: ['fresh', 'onboarded'] },
   seed,
 };

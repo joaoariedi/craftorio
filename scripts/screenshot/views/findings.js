@@ -31,7 +31,7 @@ function open({ args, click }) {
 }
 
 async function afterOpen({ args, click, js, pause }) {
-  if (args.mode === 'list') { await click('.settings-tab[data-stab="advanced"]'); return; }
+  if (args.mode === 'list') { await click('.nav-item[data-view="settings"][data-tab="advanced"]'); return; }
   await js('await window.Findings.refresh();');
   await click('[data-testid="findings-button"]');
   await pause(800);

@@ -21,11 +21,13 @@ test('workflows:list: Security\'s Secret does not apply to a dependency item, an
   assert.deepEqual(naOf(wf, { kind: 'secret', mode: 'remote' }), []);
 });
 
-test('workflows:list: write-doc\'s Issues does not apply to an intent or a spec, and applies to a plan', (t) => {
+// #746: no gate goes to file_issues any more (signing the plan only saves it; its issues are the Documents
+// screen's Create issues), so write-doc has no input-guarded entry left: only Interview depends on the document
+test('workflows:list: write-doc\'s only input-guarded station is Interview, for a spec or a plan', (t) => {
   const { api } = makeService(t);
   const wf = listed(api, 'write-doc.yaml');
-  assert.deepEqual(naOf(wf, { document: 'intent' }), ['Issues']);
-  assert.deepEqual(naOf(wf, { document: 'spec' }), ['Interview', 'Issues']);
+  assert.deepEqual(naOf(wf, { document: 'intent' }), []);
+  assert.deepEqual(naOf(wf, { document: 'spec' }), ['Interview']);
   assert.deepEqual(naOf(wf, { document: 'plan' }), ['Interview']);
 });
 

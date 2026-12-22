@@ -5,7 +5,7 @@
 // 'oracle', kind: 'review', runId, complete, tasks, costUsd, text } message; the recommended step is a card
 // through the Oracle's propose() (an issue comment: it waits for the owner's click). An issue with no task
 // list, or a simulated batch, costs no model call. reviewEach: one review per run, the daily budget checked
-// again before each one after the first (a refused review joins the wake-refused digest).
+// again after the caller's check for the first review (a refusal joins the wake-refused digest).
 
 'use strict';
 
@@ -26,6 +26,9 @@ async function reviewRun({ runId, summary }, { mock, reviewFacts, post, turn, pr
   const input = runReview.collectReviewInput({ summary, issues: facts.issues || [], commits: facts.commits || [], changedFiles: facts.changedFiles || [], rangeRead: facts.rangeRead });
   const issue = runReview.issueName(input.issues[0]);
   const base = { role: 'oracle', kind: 'review', runId: input.runId, workflow: input.workflow };
+  // #689: no task because an issue could not be read is not an issue with no task list
+  const unread = input.tasks.length ? null : input.issues.find((i) => i.error);
+  if (unread) return post({ ...base, complete: null, tasks: [], costUsd: 0, text: I18n.t('oracle_review.unread', { run: input.runId, issue, which: runReview.issueName({ number: unread.number, local: unread.local }), reason: unread.error }) });
   if (!input.tasks.length) return post({ ...base, complete: null, tasks: [], costUsd: 0, text: I18n.t('oracle_review.no_tasks', { run: input.runId, issue }) });
   if (mock) return post({ ...base, complete: null, tasks: [], costUsd: 0, simulated: true, text: I18n.t('oracle_review.simulated', { run: input.runId, issue, total: input.tasks.length }) });
   let res;
@@ -43,14 +46,14 @@ async function reviewRun({ runId, summary }, { mock, reviewFacts, post, turn, pr
 }
 
 /**
- * Every review of a wake-up, in order; the budget (`refusal()`) is checked again before each one after the first.
+ * Every review of a wake-up, in order. The caller checks the first one's budget before calling.
  * @param {Array<{ runId: string, summary: any }>} reviews
  * @param {{ mock?: boolean, reviewFacts: Function, post: Function, turn: Function, propose: Function, refusal: Function }} deps
  */
 async function reviewEach(reviews, deps) {
   const reviewed = [];
   for (const r of reviews) {
-    const stop = reviewed.length ? deps.refusal() : null;
+    const stop = reviewed.length ? await deps.refusal() : null;
     if (stop) {
       deps.post({ role: 'system', kind: 'wake-refused', text: `Review not done (run ${r.runId}). ${stop.text}`, refusal: stop.text, events: [reviewEvent(r)], runIds: [String(r.runId)] });
       continue;

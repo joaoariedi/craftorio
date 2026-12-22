@@ -273,6 +273,50 @@ test('ai-development-local-hero (#151): code_review visits with different review
   assert.deepEqual(stalls.map((e) => e.message), []);
 });
 
+// #1078: the prompts the UI reviewer was sent in code_review, and the sessions opened for it
+function uiReviews(events) {
+  const sessions = sessionsOf(events, 'code_review').ui_reviewer || [];
+  const prompts = events.filter((e) => e.type === 'session.message_sent' && sessions.includes(e.session_id)).map((e) => e.prompt);
+  return { sessions: sessions.length, prompts };
+}
+const CARD = { name: '1078-card', caption: 'The card', args: ['--view', 'card'] };
+// the developer's 1st turn changes a screen, the next ones only the engine
+const UI_THEN_BACKEND = { screenshots: [[CARD], []], files_changed: [['web/card.html'], ['src/app.js']] };
+
+test('ai-development-local-hero (#1078): a UI change sent back by the docs check for a correction with no UI still gets its UI review, once', { timeout: 120000 }, async (t) => {
+  const { events, transitions, finished } = await runAiDev(t, {
+    inputs: { task: 'Change the card\n\n## Expected files\n\n- `docs/card.md`: the new card\n' },
+    mockSequences: { suite: { red_check: ['fail'], suite: ['pass'] }, ...UI_THEN_BACKEND },
+  });
+  assert.equal(finished.status, 'success', finished.error);
+  const from = transitions.indexOf('develop>developer_screenshots');
+  assert.deepEqual(transitions.slice(from, from + 8), [
+    'develop>developer_screenshots',
+    'developer_screenshots>docs_check',
+    'docs_check>develop',
+    'develop>docs_check',
+    'docs_check>secret_scan',
+    'secret_scan>commit_check',
+    'commit_check>dependency_check',
+    'dependency_check>code_review',
+  ]);
+  const { sessions, prompts } = uiReviews(events);
+  assert.deepEqual([sessions, prompts.length], [1, 1]);
+  assert.match(prompts[0], /Files changed: web\/card\.html/, 'it is given the change that was captured, not the correction');
+});
+
+test('ai-development-local-hero (#1078): a backend-only round after the UI review does not call the UI reviewer again', { timeout: 120000 }, async (t) => {
+  const { events, transitions, finished } = await runAiDev(t, {
+    mockSequences: { suite: { red_check: ['fail'], suite: ['pass'] }, verdict: ['changes_requested', 'approved'], ...UI_THEN_BACKEND },
+  });
+  assert.equal(finished.status, 'success', finished.error);
+  assert.equal(transitions.filter((x) => x === 'dependency_check>code_review').length, 2, 'two code reviews');
+  const { sessions, prompts } = uiReviews(events);
+  assert.deepEqual([sessions, prompts.length], [1, 1]);
+  const last = events.findLast((e) => e.type === 'step.finished' && e.step_id === 'code_review');
+  assert.deepEqual([last.output.succeeded, last.output.skipped.includes('ui_reviewer')], [['reviewer'], true]);
+});
+
 test('ai-development-local-hero (#151): a failed ui_reviewer does not block the run: the reviewer\'s approval goes on to the suite', { timeout: 120000 }, async (t) => {
   const { events, transitions, finished } = await runAiDev(t, { mockSequences: { suite: { red_check: ['fail'], suite: ['pass'] } }, failAgent: 'ui_reviewer' });
   assert.equal(finished.status, 'success', finished.error);

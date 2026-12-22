@@ -67,7 +67,6 @@
       roles[r].name = count[p] > 1 ? `${p} #${seen[p]}` : p;
     });
   }
-
   // ---------------------------------------------------------------- setup form
   function renderSetup() {
     const box = $a('#arena-contenders');
@@ -228,7 +227,6 @@
     box.scrollTop = 0;
   }
   window.openArenaForCard = openForCard;
-
   // ---------------------------------------------------------------- reference documents
   // Text files the user attaches: read here and sent as the `attachments` input, each one after
   // a "===== Attached file: <name> =====" line (the chat splits them back by that line).
@@ -270,7 +268,6 @@
     for (let i = 1; i < parts.length; i += 2) out.push({ name: parts[i], text: parts[i + 1].trim() });
     return out;
   }
-
   // ---------------------------------------------------------------- chat state
   const chat = { runId: null, live: false, running: false };
   function resetChat(runId, live) {
@@ -309,7 +306,6 @@
     else box.insertAdjacentHTML('beforeend', html);
     if (stick && chat.live) box.scrollTop = box.scrollHeight;
   }
-
   // ---------------------------------------------------------------- header
   function renderCast() {
     $a('#arena-cast').innerHTML = Object.keys(roles).map((r) =>
@@ -840,6 +836,9 @@
     const internal = INTERNAL();
     for (const k of ['synthesizer', 'verifier', 'supervisor']) $a(`[data-arena-robot="${k}"]`).innerHTML = robotSvg({ ...internal[k], side: 'left' });
     $a('#arena-run').onclick = startRun;
+    const overview = $a('#arena-overview');
+    overview.hidden = !window.ViewRegistry?.has('run');
+    overview.onclick = () => window.showRun(chat.runId, { workflow: 'ai-arena', running: chat.running, overview: true });
     $a('#arena-stop').onclick = () => api.stopRun(chat.runId);
     $a('#arena-logs').onclick = () => chat.runDir && api.openPath(chat.runDir);
     $a('#arena-back').onclick = () => {
@@ -962,6 +961,7 @@
               <div class="spacer"></div>
               <div id="arena-phases" class="ar-phases"></div>
               <button id="arena-help-open2" class="duo-help-btn sm" type="button" title="${t('arena.how_the_ai_arena_works')}" aria-label="${t('arena.how_the_ai_arena_works')}">${window.Icons.icon('help')}</button>
+              <button id="arena-overview" class="btn ghost sm" type="button" data-testid="arena-overview">${t('run_list.view_run')}</button>
               <button id="arena-logs" class="btn ghost sm" type="button" title="${t('arena.open_the_run_folder_events_proposals')}">${t('arena.run_folder')}</button>
               <button id="arena-stop" class="btn danger sm hidden" type="button">${t('arena.stop')}</button>
             </header>

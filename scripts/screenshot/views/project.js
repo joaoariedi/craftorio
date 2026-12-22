@@ -63,11 +63,18 @@
 // security-filed demo whose lodash package a later scan no longer reports: its package badge "Fixed"), security-large
 // (#255: a 230-finding code package folded to 20, "+ 2 folders", the split hint; open it: --click
 // "[data-testid=security-package-more]"). The Summary's Security card: --tab overview --mode security.
+// #608: --tab settings --mode how: the settings on How it works, a team's project whose import was finished (its
+// readings answered by a stub; one answer of its own, a branch that looks idle). A question open: --click
+// "[data-question=changes]". --mode how-changed: two answers given there, what they moved and the save bar;
+// --mode how-loading (the readings never come) and how-unread (they fail). A project with no readings: --tab settings.
+// #627: --tab probe is the Probe screen and --tab summary --mode offer | offer-pr the probe's offer; their modes:
+// ../probe-states.js.
 
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { largeProjectFixture } = require('../helpers');
+const probe = require('../probe-states');
 const { demoPerformanceRuns } = require('./analytics');
 const { demoConflictMap } = require('./backlog');
 const { demoFork } = require('./projects');
@@ -523,6 +530,54 @@ async function demoDocsRepo(ws, projects, project) {
   projects.updateProject(ws.projects, project.id, { docs: { mode: 'repo', project: docs.id, folder: 'intents', push: true } });
 }
 
+// #608: what the import read of the demo project, and the project as it saved it
+const HOW_MODES = ['how', 'how-changed', 'how-loading', 'how-unread'];
+const daysAgo = (n) => new Date(Date.now() - n * 24 * 3600e3).toISOString();
+const HOW_READINGS = {
+  history: [['history', 'yes'], ['people', 'many', { count: 4 }], ['landing', 'reviewed']],
+  branches: [['testBranch', 'yes'], ['testBranchPublishes', 'environment'], ['baseBranch', 'stage'], ['releaseBranch', 'main']],
+  ci: [['ci', 'pr+release'], ['mainPublishes', 'customers'], ['versions', 'manual'], ['tagPublishes', 'yes']],
+  tests: [['tests', 'unit']],
+  sensitive: [['sensitive', 'found', { path: 'src/billing.js' }]],
+};
+const HOW_BRANCHES = [['main', 1], ['stage', 95], ['release-2026-11-customer-portal-and-partner-billing', 12]].map(([name, days]) => ({ name, lastCommitAt: daysAgo(days) }));
+function seedHow(ws, projects, project) {
+  projects.updateProject(ws.projects, project.id, {
+    autoMerge: { enabled: false },
+    onboarding: { step: 'summary', finished: true, picks: { answers: { when_release: 'date' }, seen: ['changes'] } },
+    productionBranch: 'main',
+    runDefaults: { base_branch: 'stage', mode: 'remote' },
+    sensitivePaths: ['src/billing.js'],
+    workflowInputs: { feature: { test_order: 'code_first' } },
+  }, { workflowsOf: () => ({ feature: { inputs: { test_order: { project: true, type: 'string', enum: ['e2e_first', 'code_first'] } } } }) }); // without it the parameters are dropped
+}
+function stubHow(mode) {
+  const where = { branches: 'git', ci: '.github/workflows/release.yml', history: 'git log', sensitive: 'src/billing.js', tests: 'package.json' };
+  const readings = Object.fromEntries(Object.entries(HOW_READINGS).map(([id, facts]) => [id, { status: 'done', facts: facts.map(([key, value, more]) => ({ key, value, where: where[id], ...more })) }]));
+  stubChannel('onboarding:status', (_e, arg) => {
+    if (mode === 'how-loading') return new Promise(() => {});
+    if (mode === 'how-unread') throw new Error('The readings could not be opened');
+    return { projectId: arg?.projectId, status: 'ready', access: { push: true }, readings, wizard: null };
+  });
+  stubChannel('projects:inputHints', () => ({ branches: HOW_BRANCHES.map((b) => b.name), branchList: HOW_BRANCHES, defaultBranch: 'main', runDefaults: { base_branch: 'stage', test_command: 'npm test' } }));
+}
+async function answerHow(click) {
+  for (const [question, option] of [['test_environment', 'none'], ['changes', 'solo-pr']]) {
+    await click(`[data-testid="project-how-row"][data-question="${question}"]`);
+    await click(`[data-testid="project-how-card"] [data-option-id="${option}"]`);
+    await click('[data-testid="project-how-card"] [data-testid="question-main"]');
+  }
+}
+
+// The Settings tab's modes with a seed of their own. #290: docs-repo, the documents live in a second, public project
+// (craftorio-docs, folder intents) with "Commit and push automatically" on: the Documents section shows the switch
+// and its warning; #608: how…
+function seedSettings(mode, ws, projects, project) {
+  const own = mode === 'docs-repo' ? demoDocsRepo : HOW_MODES.includes(mode) ? seedHow : null;
+  if (own) own(ws, projects, project);
+  return Boolean(own);
+}
+
 function seed({ appDir, args, projects, ws, project }) {
   demoLocalMerge(ws, project.id);
   demoRoadmap(ws, project.id, args.live, args.budget, args.roadmap);
@@ -537,9 +592,7 @@ function seed({ appDir, args, projects, ws, project }) {
     demoFork(ws, projects, project, { behind: args.mode === 'fork' ? 3 : 0 });
     return;
   }
-  // #290: --tab settings --mode docs-repo: the documents live in a second, public project (craftorio-docs,
-  // folder intents) with "Commit and push automatically" on: the Documents section shows the switch and its warning
-  if (args.tab === 'settings' && args.mode === 'docs-repo') return demoDocsRepo(ws, projects, project);
+  if (args.tab === 'settings' && seedSettings(args.mode, ws, projects, project)) return;
   // #729: --mode workflows gives the Overview's Workflows block the wizard's picks as cards
   if (!args.tab && args.mode === 'workflows') {
     projects.updateProject(ws.projects, project.id, {
@@ -732,6 +785,7 @@ function stubSecurity(mode) {
 }
 
 async function afterOpen({ args, click, js, project }) {
+  if (await probe.showProbe({ args, click, js, project, stubChannel })) return;
   if (!args.tab && args.mode?.startsWith('next-steps-deps')) return showMissingDeps({ args, click, js });
   if (securityDemo) stubSecurity(args.mode);
   if (!args.tab) return;
@@ -740,6 +794,8 @@ async function afterOpen({ args, click, js, project }) {
     if (args.mode === 'security-running' || args.mode === 'security-not-updated') await click('[data-testid="security-run-all"]');
     return;
   }
+  const how = args.tab === 'settings' && HOW_MODES.includes(args.mode);
+  if (how) stubHow(args.mode);
   const tab = tabOf(args);
   // the tab's first read never ends: its loading state stays on screen
   if (tab === 'conflicts' && args.mode === 'loading') stubChannel('analytics:performance', () => new Promise(() => {}));
@@ -750,13 +806,14 @@ async function afterOpen({ args, click, js, project }) {
   const target = args.mode?.startsWith('seeds') ? 'reports' : tab;
   await js(`openProjectView(${JSON.stringify(project.id)}, { tab: ${JSON.stringify(target)} })`);
   if (architecture) await showArchitecture({ mode: args.mode, click, js, project, ...architecture });
+  if (how && args.mode === 'how-changed') await answerHow(click);
 }
 
 module.exports = {
   afterOpen,
-  modes: ['analyzing', 'security', 'security-empty', 'security-filed', 'security-first', 'security-fixed', 'security-large', 'security-missing', 'security-running', 'city', 'city-agents', 'city-issue', 'city-large', 'city-no-folder', 'city-release', 'city-stage', 'city-unmeasured', 'docs-repo', 'empty', 'error', 'facts-large', 'fork', 'fork-synced', 'large', 'lizard-hint', 'lizard-prompt', 'loading', 'map-refresh', 'never', 'next-steps', 'next-steps-deps', 'next-steps-deps-failed', 'next-steps-detected', 'next-steps-empty', 'next-steps-no-repo', 'no-folder', 'no-runs', 'not-git', 'po-queue', 'seeds', 'seeds-error', 'seeds-running', 'workflows'],
+  modes: ['analyzing', 'security', 'security-empty', 'security-filed', 'security-first', 'security-fixed', 'security-large', 'security-missing', 'security-running', 'city', 'city-agents', 'city-issue', 'city-large', 'city-no-folder', 'city-release', 'city-stage', 'city-unmeasured', 'docs-repo', 'empty', 'error', 'facts-large', 'fork', 'fork-synced', 'how', 'how-changed', 'how-loading', 'how-unread', 'large', 'lizard-hint', 'lizard-prompt', 'loading', 'map-refresh', 'never', 'next-steps', 'next-steps-deps', 'next-steps-deps-failed', 'next-steps-detected', 'next-steps-empty', 'next-steps-no-repo', 'no-folder', 'no-runs', 'not-git', 'po-queue', 'seeds', 'seeds-error', 'seeds-running', 'workflows', ...probe.MODES],
   open,
   run: true,
   seed,
-  tabs: ['overview', 'city', 'health', 'conflicts', 'architecture', 'refactor', 'security', 'settings'],
+  tabs: ['overview', 'city', 'health', 'conflicts', 'architecture', 'refactor', 'security', 'probe', 'summary', 'settings'],
 };

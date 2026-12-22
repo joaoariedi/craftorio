@@ -10,7 +10,7 @@
 //   starts; runs in progress go on" (each hint in the entry's markup: its title or a line under it).
 // - "Pause after this stage" calls window.api.pauseRoadmap(projectId, false, 'stage'); "Pause now"
 //   calls it as today (stop false, after not 'stage').
-// - The stage menu's entry ([data-rm-pause-stage]) and the Run screen's #btn-pause read
+// - The stage menu's entry ([data-rm-pause-stage]) reads
 //   "Pause after current step"; the tooltip keeps the rule (agents finish their current turn).
 // - RunProgress.pauseLabel of a paused stage reads "Paused after the current step".
 // The badge "Pausing after stage N" / "Cancel pause" is checked from a real roadmap file in
@@ -102,16 +102,9 @@ test('#391 stage menu: the stage\'s pause reads "Stop when finished" (#748); its
   assert.match(H.decode(entry.attrs.title || ''), /current turn/);
 });
 
-// #412: the pause button left the header for the Run screen's tab row (views/run/run.js, or
-// run-controls.js when it draws it); test/renderer-run-tabs-410.test.js checks where it shows
-test('#391 Run screen: the run\'s pause button reads "Pause after current step"', () => {
-  // the markup takes its text from the catalog (#330): read it with the English values in place
-  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'packages', 'shared', 'i18n', 'en.json'), 'utf8'));
-  const html = ['index.html', 'views/run/run.js', 'run-controls.js'].map((f) => fs.readFileSync(pageFileOf(f), 'utf8')).join('\n')
-    .replace(/\$\{t\('([\w.]+)'\)\}/g, (m, k) => (k in en ? en[k] : m));
-  const btn = H.findEl(html, (e) => e.name === 'button' && (e.attrs.id === 'btn-pause' || e.attrs['data-testid'] === 'run-pause'));
-  assert.ok(btn, 'the run\'s pause button (#btn-pause or data-testid="run-pause") is on the Run screen');
-  assert.equal(H.visibleText(btn.inner).trim(), 'Pause after current step');
+test('#391 the Run screen does not offer a deferred pause', () => {
+  const html = fs.readFileSync(pageFileOf('views/run/run.js'), 'utf8');
+  assert.doesNotMatch(html, /id="btn-pause"/);
 });
 
 test('#391 status line: a stage paused (#368) reads "Paused after the current step", not "turn"', () => {

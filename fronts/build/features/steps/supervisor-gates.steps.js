@@ -31,7 +31,7 @@
 //   then workflow.finished { status: 'failed' } (stop ends the run as failed; nothing merged).
 //
 // What the screens expose (NEW data-testids, the renderer's contract for these steps):
-// - data-testid="gate-supervisor-recommendation": on a waiting gate's card (run-chat-gate in the run
+// - data-testid="gate-supervisor-recommendation": on a waiting gate's card (run-gate in the run
 //   chat, run-gate on the Run screen; packages/ui-kit/gate-panel.js gateCardHtml), the Supervisor's
 //   recommendation: the answer's label and its reason (text or title), e.g. "Supervisor recommends:
 //   Continue to the build anyway — <reason>".
@@ -175,8 +175,8 @@ const seededRun = (e2e) => {
   expect(e2e.supervisorRun, 'a run was seeded in this scenario').toBeTruthy();
   return e2e.supervisorRun;
 };
-// the waiting gate's card in the visible run chat
-const chatGate = (e2e) => e2e.window.locator(`[data-testid="run-chat-gate"][data-gate="${seededRun(e2e).approvalId}"]`).filter({ visible: true }).first();
+// the single actionable gate above the Activity feed
+const chatGate = (e2e) => e2e.window.locator(`[data-testid="run-gate"][data-approval="${seededRun(e2e).approvalId}"]`).filter({ visible: true }).first();
 // what an element says: its text and its title (a reason may be a tooltip)
 const wordsOf = async (locator) => `${await locator.innerText()} ${(await locator.getAttribute('title')) || ''}`.replace(/\s+/g, ' ');
 

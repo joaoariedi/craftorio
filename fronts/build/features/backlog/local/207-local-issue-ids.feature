@@ -20,7 +20,7 @@ Feature: A local issue has its own id, "L-n", that no platform issue shares
     Then the finding "minimist 1.2.5" shows its issue with a local issue id
     And the finding "minimist 1.2.5" does not link to an issue on the platform
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     Then the roadmap item of the finding "minimist 1.2.5" shows the issue id the Security tab shows
 

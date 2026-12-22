@@ -8,25 +8,6 @@ Feature: Settings › Agents & CLIs manages the CLIs, outside the first-run Setu
   its output live in a console panel, and the row is checked again when it ends. The first-run Setup
   opens by itself only on a new workspace.
 
-  # Assumes a simulated machine can lack a CLI: CRAFTORIO_E2E_CLI_MISSING=glab (simulation only, like
-  # the other CRAFTORIO_E2E_* hooks) makes the engine's probes find no glab. The GitLab URL cannot be
-  # reached (the access error shows too); the CLI check runs anyway and warns that glab is missing.
-  @issue-740
-  Scenario: The wizard's CLI warning opens Agents & CLIs on the missing CLI, and closing it returns to the wizard's step
-    Given the app is open on a machine without the "GitLab CLI"
-    When I open the project wizard
-    And I choose to import a repository in the wizard
-    And I enter the repository "https://gitlab.com/craftorio-e2e/does-not-exist-740" and the project name "missing-740"
-    And I go to the next step of the wizard
-    Then the wizard warns that "glab" is not installed
-    When I open the Setup from the wizard's CLI warning
-    Then Agents & CLIs is open with the "GitLab CLI" row highlighted
-    And the first-run Setup is not shown
-    When I close Agents & CLIs
-    Then the wizard is on its "repository" step
-    And the wizard's project name reads "missing-740"
-    And the wizard warns that "glab" is not installed
-
   # Assumes the simulated machine's install of a CLI the hook made missing writes its output to the
   # console panel, never installs anything, and leaves that CLI installed (not signed in: GLAB_CONFIG_DIR
   # is empty) for the re-check that follows, so the row no longer reads "Not installed". The GitLab CLI

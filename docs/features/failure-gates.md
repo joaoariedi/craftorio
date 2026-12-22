@@ -10,7 +10,7 @@ can change the outcome:
 |---|---|
 | `test_failed`, `verify_failed` | continue anyway / stop (`failed`) |
 | `build_failed` (also reached at once by an `infra` build failure, e.g. a file locked by a running process) | continue to verification anyway / build again (after fixing the environment) / stop (`failed`) |
-| `ci_failed` | one more fix round by the developer / check CI again (stuck or flaky pipeline) / stop (`failed`) |
+| `ci_failed` | correct it like this (your text goes to the developer, and the step gets its five corrections back) / check again / stop (`failed`) |
 | `preview_failed` | publish the same commit again (infrastructure) / send it to the developer (then CI, PR check, preview) / stop (`failed`) |
 | `merge_failed` (a merge that failed for another reason than a conflict, a blocked developer, or 2 conflict rounds) | merge now (checked right before) / send it to the developer to resolve / stop (`failed`) |
 | `deploy_failed` (after the merge) | new development cycle / track the deploy again (after re-running it yourself) / stop (`failed`) |
@@ -18,6 +18,13 @@ can change the outcome:
 
 Once a fix loop reaches its limit the engine goes to the gate without asking for yet another fix,
 and a gate never re-runs the same failed thing as the only way forward.
+
+Waiting for a pull request's checks has no time limit (#646): while a check is queued or running, or a
+pushed correction waits for its own, the run goes on waiting without an agent, and the Run screen says
+what it waits for and since when. `ci_failed` opens for a red that five corrections did not fix (it
+says what each one did), for checks that never started and for checks the run could not read for an
+hour; only the first is called a CI that did not pass. Checks that stay queued for an hour with
+nothing moving are reported in the run with their link, and the wait goes on.
 
 A suite red only outside the change (#396): every counted failure of the suite says whether it is
 **in the change** (its test file is changed or reaches a changed file through the import graph) or

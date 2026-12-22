@@ -66,38 +66,9 @@
       const pill = StatusPill.statusPill(r.waiting ? 'waiting' : 'running');
       return `<button type="button" class="home-live" data-testid="home-live-run" data-home-run="${shown(r.runId)}"><span class="home-live-text"><b>${shown(r.title || r.workflow)}</b><span class="muted small">${shown(where)}</span></span>${pill}<span class="mono small muted">${r.startedAt ? elapsed(r.startedAt) : ''}</span></button>`;
     }).join('');
-    return { id: 'now', order: 10, html: `<div class="home-card-head"><h2 class="home-card-title">${t('dashboard.now')}</h2><span class="muted small">${shown(t('dashboard.n_runs_running', { count: live.length }))}</span><span class="spacer"></span><button type="button" class="link-btn small" data-stage="running">${t('dashboard.view_runs')}</button></div>${rows}` };
+    return { id: 'now', order: 10, html: `<div class="home-card-head"><h2 class="home-card-title">${t('dashboard.stage_running')}</h2><span class="muted small">${shown(t('dashboard.n_runs_running', { count: live.length }))}</span><span class="spacer"></span><button type="button" class="link-btn small" data-stage="running">${t('dashboard.all_runs')}</button></div>${rows}` };
   }
   // Roadmap: the stage with work left, its items as a bar (done, running, waiting for you, failed, to do)
-  function roadmapBlock(own) {
-    const stages = list(own.backlog?.roadmap?.stages);
-    const at = RoadmapModel.currentStage({ stages });
-    if (at < 0 || !list(stages[at].items).length) return null;
-    const its = list(stages[at].items);
-    const n = (f) => its.filter(f).length;
-    const parts = [
-      ['done', n((x) => ['done', 'merged', 'success', 'local', 'released'].includes(x.status))],
-      ['running', n((x) => x.status === 'running' && !x.waiting)],
-      ['waiting', n((x) => x.status === 'running' && x.waiting)],
-      ['failed', n((x) => x.status === 'failed')],
-    ];
-    const number = RoadmapModel.stageNumber({ stages }, at);
-    const name = stages[at].name || t('dashboard.stage_n', { n: number });
-    const bar = parts.filter(([, c]) => c).map(([k, c]) => `<span class="home-bar-${k}" style="flex: ${c}"></span>`).join('');
-    const rest = its.length - parts.reduce((a, [, c]) => a + c, 0);
-    const summary = t('dashboard.roadmap_summary', { done: parts[0][1], all: its.length, running: parts[1][1], waiting: parts[2][1], failed: parts[3][1] });
-    return { id: 'roadmap', order: 20, html: `<div class="home-card-head"><h2 class="home-card-title">${t('dashboard.roadmap')}</h2><span class="muted small">${shown(t('dashboard.stage_name', { n: number, name }))}</span><span class="spacer"></span><button type="button" class="link-btn small" data-home-roadmap="${number}">${t('dashboard.open')}</button></div>
-      <div class="home-bar" role="img" aria-label="${shown(summary)}">${bar}${rest > 0 ? `<span class="home-bar-todo" style="flex: ${rest}"></span>` : ''}</div><span class="muted small">${shown(summary)}</span>` };
-  }
-  // Next release: what merged locally and is not pushed yet, with the Releases screen's checks
-  function releaseBlock(own) {
-    const count = merged(own).size;
-    if (!count || !viewRegistry.has('releases')) return null;
-    return { id: 'release', order: 30, html: `<div class="home-card-head"><h2 class="home-card-title">${t('dashboard.next_release')}</h2></div>
-      <span class="small">${shown(t('dashboard.n_issues_merged_locally', { count }))}</span>
-      <div class="row"><button type="button" class="btn sm" data-home-release="checks">${t('dashboard.run_the_release_checks')}</button></div>` };
-  }
-
   window.HomeCards.register({
     id: 'build',
     order: 20,
@@ -110,11 +81,12 @@
       return { backlog: backlog || null, releases: releases || null, pulls: list(pulls) };
     },
     stages: [
-      { id: 'todo', order: 40, view: 'backlog', count: (own) => column(own, 'todo').length, open: openBoard },
+      { id: 'todo', order: 40, view: 'backlog', entries: (own) => column(own, 'todo'), count: (own) => column(own, 'todo').length, open: openBoard },
       {
         id: 'running',
         order: 50,
         view: 'workflows',
+        entries: (own, d) => [...running(own, d)].map((id) => d.active.find((r) => r.runId === id) || items(own).find((i) => i.runId === id) || {}),
         count: (own, d) => running(own, d).size,
         // the runs in progress of the header's project (the search matches its name), simulated ones included
         open: (own, d) => {
@@ -123,8 +95,8 @@
           showView('workflows');
         },
       },
-      { id: 'merged', order: 60, view: 'backlog', count: (own) => merged(own).size, open: openBoard },
-      { id: 'released', order: 70, view: 'releases', count: (own) => list(own.releases?.releases).length },
+      { id: 'merged', order: 60, view: 'backlog', entries: (own) => [...merged(own)].map((number) => list(own.backlog?.issues).find((i) => i.number === number) || { number }), count: (own) => merged(own).size, open: openBoard },
+      { id: 'released', order: 70, view: 'releases', entries: (own) => list(own.releases?.releases), count: (own) => list(own.releases?.releases).length },
     ],
     needs(own, d, shell) {
       const mine = new Set(shell?.gates || []);
@@ -137,22 +109,22 @@
       }));
       const failed = all.filter((x) => x.status === 'failed').map((x) => ({
         kind: 'failed-item', order: 50, title: itemTitle(x), detail: x.error || t('dashboard.roadmap_stagename', { stageName: x.stageName }),
-        button: { label: t('dashboard.open_roadmap'), attr: 'data-home-roadmap', value: String(x.stage) },
+        button: x.runId
+          ? { label: t('dashboard.open_run'), attr: 'data-home-run', value: x.runId }
+          : { label: t('dashboard.open_roadmap'), attr: 'data-home-roadmap', value: String(x.stage) },
       }));
       // the Home redesign: the PRs that need the owner, each opening the PRs screen (its Merge asks there)
       const pulls = list(own.pulls).map((p) => ({
         kind: 'pr', order: 25, since: p.updatedAt || null,
         title: `${p.number ? `#${p.number} ` : ''}${p.title || ''}`.trim() || t('dashboard.badge_pr'), detail: prWhy(p),
-        button: { label: t('dashboard.open_prs'), attr: 'data-home-pulls', value: String(p.number || ''), primary: true },
+        button: { label: p.url && window.PullsPreview ? t('dashboard.review_pr') : t('dashboard.open_prs'), attr: 'data-home-pulls', value: p.url || '', primary: true },
       }));
       return [...elsewhere, ...pulls, ...failed];
     },
-    // the Home redesign (2026-11-28): Now, Roadmap and Next release, each only while it has something to show
-    // (the roadmap's next stage left "Last 24 hours": the Roadmap block names it)
-    blocks: (own, d) => [nowBlock(d), roadmapBlock(own), releaseBlock(own)].filter(Boolean),
+    blocks: (own, d) => [nowBlock(d)].filter(Boolean),
     actions: {
       'data-home-roadmap': (stage) => window.BacklogActions?.openStage(Number(stage)),
-      'data-home-pulls': () => showView('pulls'),
+      'data-home-pulls': (url) => url && window.PullsPreview ? window.PullsPreview.open(url) : showView('pulls'),
       'data-home-release': () => showView('releases'),
     },
   });

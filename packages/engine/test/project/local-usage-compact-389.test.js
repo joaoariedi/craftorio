@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { decodeEntry, encodeEntry, scanLocalUsage } = require('../../domains/local/local-usage');
-const { workerClient } = require('../../domains/workspace/worker-client');
+const { workerClient } = require('../../domains/machine/worker-client');
 
 const jl = (...objs) => objs.map((o) => JSON.stringify(o)).join('\n') + '\n';
 const msg = (id, minute) => ({

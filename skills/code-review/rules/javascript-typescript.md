@@ -42,5 +42,6 @@ Apply together with the core checklist in SKILL.md.
 - Global mocks not restored (`afterEach`).
 - Playwright/E2E: a step that locates by CSS class, DOM position or text fragments instead of
   `getByRole`/`getByTestId`; a step with no `expect` (it only clicks or takes a screenshot).
-- UI: a new control without a `data-testid` or without an ARIA role/accessible name (an icon-only
-  `<div>` with a click handler instead of a `<button>` or `role="button"` with `aria-label`).
+- UI: a new control without an ARIA role/accessible name (an icon-only `<div>` with a click handler
+  instead of a `<button>` or `role="button"` with `aria-label`); without a `data-testid` only when
+  the project already uses test ids on its controls.

@@ -1,30 +1,4 @@
-// #255 Home: one overview of the flow from Inbox to Release, with Analytics as a tab. The first screen
-// (the menu's Home) opens on the flow strip of the header's project (Inbox → Discovery → Ready →
-// Backlog To do → Running → Merged locally → Released, a stage whose screen does not exist yet left
-// out), "What needs you" (gates waiting with their age, failed roadmap items, discovery cards), "Today"
-// (cost, runs finished and failed, the 24/7 occupancy, the next roadmap stage), an empty state for a
-// new workspace, and an Analytics tab that keeps Analytics' own tabs (Analytics leaves the menu). The
-// Oracle's dock and the Night watch morning summary stay on it.
-// The page is the real one (test/renderer-app-harness.js loads index.html's scripts in a vm sandbox
-// with a fake window.api; nothing is parsed, the tests read the markup strings the views produce).
-// The contract assumed here:
-// - Home is the view of the menu entry labelled "Home" (today id 'dashboard'); its section is
-//   #view-<def.section || id>.
-// - Tabs: role="tab", data-testid="home-tab-overview" / "home-tab-analytics", Overview selected
-//   (aria-selected="true") by default. A tab click reaches the tab element
-//   ([data-testid="home-tab-analytics"]) or a delegated listener on the Home section or the document.
-// - Flow strip: data-testid="home-flow-strip"; each stage data-testid="home-flow-stage" with
-//   data-stage (inbox, discovery, ready, todo, running, merged, released) and its count in a child
-//   data-testid="home-flow-count". A click on a stage element opens its screen.
-// - Needs you: data-testid="home-needs-you"; items data-testid="home-needs-item" with data-kind
-//   gate | failed-item | discovery, each with a <button>.
-// - Today: data-testid="home-today". Empty state: data-testid="home-empty" with the buttons
-//   home-empty-create-project, home-empty-capture-idea, home-empty-run-workflow.
-// The example data's sources (the api the screens already call): listDiscoveryCards(projectId,
-// column) for the Inbox; getBacklog(projectId).issues' `column` (todo, in_progress, local, done) and
-// .roadmap for the Backlog, the failed items and the next stage; listActiveRuns() for the runs in
-// progress and their gates (requested_at); listUnpushed() for merged locally; listReleases(projectId)
-// for the released. Each stage's count is the same whichever of these sources a stage is read from.
+// Dashboard's overview, stage counts and navigation, pending items, Analytics and empty workspace.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadApp, navEntries, text } = require('../renderer-app-harness');
@@ -110,14 +84,14 @@ const EXAMPLE_API = {
   nightWatchMorning: async () => MORNING,
 };
 
-const homeEntry = (app) => navEntries(app.defs).find((e) => text(e.label) === 'Home');
+const homeEntry = (app) => navEntries(app.defs).find((e) => text(e.label) === 'Dashboard');
 
 // Home shown for the header's project p1 (or with `api` / `storage` overrides)
 async function home({ api = {}, storage = { 'craftorio.currentProject': 'p1' } } = {}) {
   const app = loadApp({ storage, api: { ...EXAMPLE_API, ...api } });
   await app.boot();
   const entry = homeEntry(app);
-  assert.ok(entry, 'a menu entry labelled "Home"');
+  assert.ok(entry, 'a menu entry labelled "Dashboard"');
   app.run(`showView(${JSON.stringify(entry.id)})`);
   await app.settle(30);
   const def = app.defs.get(entry.id);
@@ -162,8 +136,8 @@ const attr = (tag, name) => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
 // the flow strip's stages in markup order: { stage: count }, a filled count winning over an empty one
 function flowStages(app) {
   const out = {};
-  for (const b of blocks(pageMarkup(app), 'home-flow-stage', 600)) {
-    const stage = attr(b.tag, 'data-stage');
+  for (const b of blocks(pageMarkup(app), 'home-stage-card', 1200)) {
+    const stage = attr(b.tag, 'data-home-phase');
     const at = b.html.search(/\bdata-testid="home-flow-count"/);
     const count = at < 0 ? '' : (/^\s*(\d+)/.exec(text(b.html.slice(b.html.indexOf('>', at) + 1))) || [])[1] || '';
     if (stage && (count || !(stage in out))) out[stage] = count;
@@ -183,7 +157,7 @@ test('Home is the first screen and Analytics leaves the menu (#255)', async () =
   const app = loadApp({ api: EXAMPLE_API });
   await app.boot();
   const labels = navEntries(app.defs).map((e) => text(e.label));
-  assert.ok(labels.includes('Home'), `a Home entry: ${labels.join(', ')}`);
+  assert.ok(labels.includes('Dashboard'), `a Home entry: ${labels.join(', ')}`);
   assert.ok(!labels.includes('Analytics'), `"Analytics" is still a menu entry: ${labels.join(', ')}`);
   assert.equal(app.state().view, homeEntry(app).id, 'the page opens on Home');
 });
@@ -249,16 +223,31 @@ test('the flow strip follows the header\'s project (#255)', async () => {
   assert.equal(stages.todo, '1', 'p2 has 1 issue to do');
 });
 
-test('a stage\'s count opens its screen: Inbox, Backlog To do, Released (#255)', async () => {
+test('a stage preview keeps the Dashboard open until its destination is activated', async () => {
+  const { app, section: homeSel } = await home();
   for (const [stage, view] of [['inbox', 'inbox'], ['todo', 'backlog'], ['released', 'releases']]) {
-    const { app, section: homeSel } = await home();
-    await clickIn(app, homeSel,'[data-testid="home-flow-stage"]', {
-      dataset: { testid: 'home-flow-stage', stage },
-      attrs: { 'data-testid': 'home-flow-stage', 'data-stage': stage },
-      within: ['[data-testid="home-flow-strip"]'],
-    });
-    assert.equal(app.state().view, view, `the ${stage} stage opens ${view}`);
+    await clickIn(app, homeSel, '[data-home-phase]', { dataset: { homePhase: stage } });
+    assert.equal(app.state().view, 'dashboard');
+    const markup = app.el('#home-body').innerHTML;
+    assert.match(markup, new RegExp('data-home-phase="' + stage + '"[^>]*aria-expanded="true"'));
+    await clickIn(app, homeSel, '[data-stage]', { dataset: { stage } });
+    assert.equal(app.state().view, view);
+    app.run("showView('dashboard')");
+    await app.settle(10);
   }
+});
+
+test('the expanded stage previews three entries and collapses when selected again', async () => {
+  const { app, section: homeSel } = await home();
+  const clickTodo = () => clickIn(app, homeSel, '[data-home-phase]', { dataset: { homePhase: 'todo' } });
+  await clickTodo();
+  const preview = () => app.el('#home-body').innerHTML.split('id="home-preview"')[1];
+  assert.match(text(preview()), /3 of 4/);
+  assert.match(text(preview()), /#11 · Issue 11/);
+  assert.match(text(preview()), /#13 · Issue 13/);
+  assert.doesNotMatch(text(preview()), /Issue 14/);
+  await clickTodo();
+  assert.match(preview(), /^\s+hidden/);
 });
 
 // ---- what needs you -----------------------------------------------------------------------------
@@ -276,25 +265,6 @@ test('"What needs you" lists the waiting gate with its age and the failed roadma
   assert.match(gate.html, /<button\b/, 'the gate item has a button');
   assert.match(text(failed.html), /#21|Refund a failed payment/, `the failed item names its issue: ${text(failed.html)}`);
   assert.match(failed.html, /<button\b/, 'the failed item has a button');
-});
-
-// ---- today --------------------------------------------------------------------------------------
-
-// the Home redesign (2026-11-28): "Last 24 hours" in place of "Today"; the roadmap's stage moved to the Roadmap block
-test('"Last 24 hours" shows the cost, the runs finished and failed and the 24/7 occupancy; the Roadmap block names the current stage', async () => {
-  const { app } = await home();
-  const page = pageMarkup(app);
-  const day = section(page, 'home-today');
-  assert.ok(day, 'a "Last 24 hours" block (data-testid="home-today")');
-  const t = text(day);
-  assert.match(t, /Last 24 hours/, t);
-  assert.match(t, /cost/i, `the cost: ${t}`);
-  assert.match(t, /finished/i, `the runs finished: ${t}`);
-  assert.match(t, /failed/i, `the runs failed: ${t}`);
-  assert.match(t, /24\/7|occupancy/i, `the 24/7 occupancy: ${t}`);
-  assert.doesNotMatch(t, /Next roadmap stage/, 'the next stage left the stats');
-  const roadmap = blocks(section(page, 'home-blocks') || '', 'home-block', 20000).find((b) => attr(b.tag, 'data-block') === 'roadmap');
-  assert.ok(roadmap && text(roadmap.html).includes('Payments'), `the Roadmap block names the stage: ${roadmap && text(roadmap.html)}`);
 });
 
 // ---- the empty state ----------------------------------------------------------------------------
@@ -346,10 +316,10 @@ test('the Oracle stays docked on Home (#255)', async () => {
   assert.match(inserted, /id="oracle-dock"/, 'the Oracle dock is in the Home section');
 });
 
-test('the Night watch morning summary still shows on Home (#255)', async () => {
+test('Dashboard does not load the former Last watch or Last 24 hours cards', async () => {
   const { app } = await home();
-  assert.ok(app.callsTo('nightWatchMorning').length > 0, 'Home asked for the morning summary');
-  const t = text(pageMarkup(app));
-  assert.ok(t.includes('Ran 3 runs overnight.'), 'the morning summary is shown');
-  assert.ok(t.includes('1 gate waits for you.'), 'the morning summary is shown whole');
+  assert.equal(app.callsTo('nightWatchMorning').length, 0);
+  const overview = app.el('#home-body').innerHTML;
+  assert.match(text(overview), /Today in this project/);
+  assert.doesNotMatch(text(overview), /Last 24 hours|Last watch|Next release/);
 });

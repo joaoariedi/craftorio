@@ -11,7 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { git } = require('../worktree');
-const { changedFiles } = require('../affected-tests');
+const { changedFiles } = require('../import-graph');
 const { buildCommitMessage } = require('../conventional-commits');
 const { formatOnly } = require('../format-only');
 const testPaths = require('../test-paths');
@@ -50,7 +50,7 @@ const methods = {
   async formatProof(dir, base) {
     const root = await git(['rev-parse', '--show-toplevel'], dir);
     const from = await git(['merge-base', base, 'HEAD'], root).catch(() => base);
-    const files = changedFiles(root, base);
+    const files = await changedFiles(root, base);
     if (!files.length) return { status: 'pass', files: [], reason: '', message: 'The formatter changed nothing.' };
     const changes = [];
     for (const file of files) {

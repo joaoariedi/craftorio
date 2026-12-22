@@ -117,6 +117,9 @@
     // #312: "You've reached your free Grok Build usage limit" (no reset time in either message)
     quotaPattern: /used all available credits|spending limit|free grok build usage limit/i,
     usageLimitMessage: 'Your team has either used all available credits or reached its monthly spending limit. To continue making API requests, please purchase more credits or raise your spending limit.',
+    // #900: "Your session has expired. Run `grok login`…", "You are not logged in" (assumed wording: no
+    // real message recorded yet, docs/agents/engine/providers.md)
+    signInPattern: /session has expired|not logged in|run `?grok login/i,
     quotaReset: () => null,
     // #312: no known variable for its config folder (always ~/.grok): one account only
     configDirEnv: null,

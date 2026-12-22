@@ -98,8 +98,8 @@ function overlays(page) {
   const doc = page.document;
   const open = Array.from(doc.querySelectorAll('.modal')).filter((m) => !m.classList.contains('hidden') && !m.hidden).map((m) => String(m.id));
   if (doc.getElementById('drawer')?.classList.contains('open')) open.push('drawer');
-  const wizard = doc.getElementById('project-wizard');
-  if (wizard && !wizard.hidden && !wizard.classList.contains('hidden')) open.push('project-wizard');
+  const wizard = doc.getElementById('project-import');
+  if (wizard && !wizard.hidden && !wizard.classList.contains('hidden')) open.push('project-import');
   return open;
 }
 
@@ -135,9 +135,9 @@ test('#389 New skill opened while the Start drawer is open leaves exactly one ov
 
 test('#389 New project opened while the Start drawer is open leaves exactly one overlay: the wizard', async () => {
   const page = await withDrawerOpen();
-  page.run('window.ProjectWizard.open()');
+  page.run('window.ProjectImport.open()');
   await settle(20);
-  assert.deepEqual(overlays(page), ['project-wizard']);
+  assert.deepEqual(overlays(page), ['project-import']);
 });
 
 test('#389 New skill opened over New agent closes the agent dialog first', async () => {

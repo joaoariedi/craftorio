@@ -41,6 +41,7 @@ const {
   DEFAULT_EXCLUDES,
   globRe,
   LIZARD_INSTALL,
+  LOG_ARGS,
   parseIgnoreRevs,
 } = require('@craftorio/shared/architecture-model');
 const { buildCity } = require('@craftorio/shared/city-model');
@@ -64,8 +65,6 @@ const PARSE_BATCH = 25;
 const MAX_BUFFER = 1 << 28;
 const CACHE_SIZE = 20;
 const DEFAULT_BRANCHES = ['main', 'master'];
-// `git log <commit> …`'s options (#140: the onboarding's analysis log shows the command as it runs)
-const LOG_ARGS = ['--no-merges', '-M', '--name-status', '--format=%x01%H %cI'];
 const CI_FILES = /^(\.github\/workflows\/[^/]+\.ya?ml|\.gitlab-ci\.yml|azure-pipelines\.yml|package\.json|Makefile)$/;
 const GATE_INPUTS = {
   complexity: /code-health|complexity|lizard|radon|gocyclo/i,

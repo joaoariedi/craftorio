@@ -24,6 +24,8 @@
     in_progress: ['running', 'In progress'],
     interrupted: ['interrupted', 'Interrupted'],
     local: ['success', 'Merged locally'],
+    // #822: a check or a CI that never ran, so it neither passed nor failed
+    not_run: ['interrupted', 'Not run'],
     // #395: a roadmap item moved past while its run waits at a human gate
     parked: ['cancelled', 'Parked at a gate'],
     paused: ['cancelled', 'Paused'],
@@ -41,6 +43,11 @@
     success: ['success', 'Succeeded'],
     todo: ['idle', 'To do'],
     waiting: ['cancelled', 'Waiting for you'],
+    // #926: a run's agent waits for an account of its provider (Accounts v2), not for a person
+    waiting_account: ['cancelled', 'Awaiting account'],
+    // #822: a review that asked for changes, and a CI round still without a result (nobody's to answer)
+    sent_back: ['cancelled', 'Sent back'],
+    waiting_ci: ['idle', 'Waiting for CI'],
     // #797: a roadmap item whose run ended well, its PR a person's to merge
     waiting_merge: ['cancelled', 'Waiting for PR merge'],
   };

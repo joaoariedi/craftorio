@@ -135,13 +135,19 @@
   // #750: a line of the header's activity band: a spinner while it runs (or waits), its name, "since HH:MM · <commit>"
   // (the commit in mono), then "View terminal" (the dock's read-only tab: what "Live terminal" did, termAction)
   let termMsg = null;
+  // #645: a wait for the machine's suite slot ({ holder, place, ahead }): the place in the line and who is ahead
+  function slotWaitText({ holder, place, ahead }) {
+    if (!place) return t('backlog_roadmap.base_check_waiting');
+    const names = (ahead || []).join(', ');
+    return t(1 < place ? 'backlog_roadmap.suite_slot_place' : 'backlog_roadmap.suite_slot_next', { holder: holder || '?', place, ahead: names });
+  }
   function baseCheckHtml(c, clock) {
     if (!c?.status) return '';
     const commit = String(c.commit || '').slice(0, 8);
     const busy = c.status === 'running' || c.status === 'waiting';
     const text = c.status === 'running' ? `${esc(t('backlog_roadmap.base_check_since', { time: clock(c.startedAt) }))}<code>${esc(commit)}</code>`
       // #527: another run's whole suite holds the machine's suite slot
-      : esc(c.status === 'waiting' ? t('backlog_roadmap.base_check_waiting')
+      : esc(c.status === 'waiting' ? slotWaitText(c)
         : c.status === 'green' ? t('backlog_roadmap.base_check_green', { commit })
           : c.status === 'red' ? t('backlog_roadmap.base_check_red', { count: c.failures ?? 0, commit })
             : c.status === 'no_tests' ? t('backlog_roadmap.base_check_no_tests', { commit }) // #71
@@ -234,6 +240,7 @@
     proposalButtonHtml,
     proposalDrawerHtml,
     readLight,
+    slotWaitText,
     statsHtml,
     testedHtml,
   };

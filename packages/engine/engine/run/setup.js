@@ -1,8 +1,9 @@
 // @ts-check
 // Run setup (#250, from packages/engine/engine/workflow.js): the inputs with their defaults and types
-// (`resolveInputs`, #148 the light path said at the start and given up in `decideAfterStep`, an input's `was:` old name #631, `resolveRunInput` for `type: run`), the project-level run settings whatever the workflow declares (`resolveRunSettings`, #439: auto_merge, #427: pr_footer), the images attached to inputs (#129:
-// `checkInputAttachments`, `copyAttachments`, `stepAttachments`), the per-run agent overrides
-// (`applyAgentOverrides`, #262), disabled agents (`dropDisabledAgents`), `persona: random`
+// (`resolveInputs`, #148 the light path said at the start and given up in `decideAfterStep`, an input's `was:` old name #631, `resolveRunInput` for `type: run`), the project-level run settings whatever the workflow declares (`resolveRunSettings`, #439: auto_merge, #427: pr_footer, #667: resolve_conflicts), the images attached to inputs (#129:
+// `checkInputAttachments`, `copyAttachments`, `stepAttachments`), what each agent runs on (`settleAgents`: the one
+// order, also for the forecast of first-agent.js, #916), with the per-run agent overrides
+// (`applyAgentOverrides`, #262) and the disabled agents (`dropDisabledAgents`), `persona: random`
 // (`pickPersonas`) and the agents' names for the screens (`agentNames`, `displayNames` #245).
 
 'use strict';
@@ -18,8 +19,13 @@ const {
 } = require('@craftorio/shared/run-inputs');
 const { evalExpr, inputsRead, render } = require('./templates');
 const { lightPath } = require('../light-path');
+const { changedUiFiles, visualImpact } = require('../project-pages');
 const { MACHINE_STEP_TYPES } = require('./load');
-const { parsePrFooter } = require('./pr-footer');
+const {
+  applyCodexFallback,
+  resolveAgentTemplates,
+} = require('./orchestrator-choice');
+const { parsePrEvidence, parsePrFooter } = require('./pr-footer');
 
 // `required_unless: <other input>` (#648, issue's request or spec): one of the two must be given
 function checkRequiredUnless(inputs, out) {
@@ -52,6 +58,17 @@ function inputValues(inputs, raw) {
 }
 
 const methods = {
+  /** @param {string} current */
+  async prepareFirstStep(current) {
+    await this.renewAccounts(); // #908 a recovered run is in progress again on its accounts (run/accounts.js)
+    if (current !== 'end' && current !== 'fail' && !await this.approveSensitivePaths(current)) return 'end';
+    await this.setupWorktree();
+    const next = this.restoreRunThrowawayCopy(current); // #598: a resumed or recovered probe's copy
+    if (await this.startResumed() === 'end') return 'end'; // #691 a resumed run whose change already landed
+    if (await this.checkIssueContract?.() === 'stop') return 'end'; // #609 the issue's design is a precondition
+    return next;
+  },
+
   resolveInputs(raw) {
     const out = {};
     const values = inputValues(this.wf.inputs || {}, raw);
@@ -93,6 +110,13 @@ const methods = {
     // (#612: the cost told is a difference too)
     const footer = raw?.pr_footer == null ? null : parsePrFooter(raw.pr_footer);
     if (footer && (!footer.enabled || footer.text || footer.cost)) out.pr_footer = footer;
+    // #613: the project's `close_issues_at: release` (delivered issues kept open until the version goes up)
+    if (raw?.close_issues_at === 'release') out.close_issues_at = 'release';
+    // #616: the project's evidence in the PR/MR body (on | text | off), only when it chose one
+    const evidence = parsePrEvidence(raw?.pr_evidence);
+    if (evidence) out.pr_evidence = evidence;
+    // #667: the project's switch off (run/pr-conflict.js reads `ctx.resolve_conflicts === false`); on is left out
+    if (raw?.resolve_conflicts === false) out.resolve_conflicts = false;
     return out;
   },
 
@@ -108,16 +132,35 @@ const methods = {
   },
 
   // After each agent step: the test command again (#81), and #148 the light path given up for good when
-  // the step's change touches a UI folder: `vars.light_path: full`, which the `light_path` filter reads
+  // the step's change touches a UI folder or (#576) a file a page loads: `vars.light_path: full`, which the filter reads
   // (recorded on the log event as `vars`, so a recovery's runStateFromEvents and a resume's spec restore it).
   decideAfterStep(stepId, output) {
     this.decideTestCommand(this.ctx.worktree_dir, undefined, stepId);
     if (!this.lightStart || this.ctx.vars.light_path === 'full' || !Array.isArray(output?.files_changed)) return;
-    const after = lightPath(this.inputs, this.ctx.vars, output.files_changed);
+    const after = lightPath(this.inputs, this.ctx.vars, output.files_changed, this.ctx.worktree_dir || undefined);
     if (after.light) return;
     const vars = { light_path: 'full' };
     Object.assign(this.ctx.vars, vars);
     this.emitEvent('log', { level: 'info', message: `back to the full path after step ${stepId}: ${after.reason.replace(/^full path: /, '')}`, vars });
+  },
+
+  // #576: the UI files of develop's change, read in the worktree, for result.md's "Screen not reviewed". #1100: without
+  // screens listed by develop, only those whose change is visual or uncertain: a non-visual one was never due a review
+  developUiFiles() {
+    const develop = this.ctx.steps?.develop?.output;
+    const ui = changedUiFiles(this.ctx.worktree_dir, develop?.files_changed, this.inputs?.ui_folders);
+    if (!ui.length || (Array.isArray(develop?.screenshots) && develop.screenshots.length)) return ui;
+    const impact = visualImpact(this.ctx.worktree_dir, this.inputs?.base_branch, ui, this.inputs?.ui_folders, { remote: this.worktree?.remote !== false });
+    return impact.filter((v) => v.verdict !== 'non-visual').map((v) => v.file);
+  },
+
+  // The end of the run's folder: the programs left in it stopped, #576 develop's UI files read while its pages
+  // are still there, then the folder removed or kept (run/checkout.js finishWorktree) → those UI files
+  async closeWorktree(status) {
+    await this.stopWorktreeProcesses('run end');
+    const uiFiles = this.developUiFiles();
+    await this.finishWorktree(status);
+    return uiFiles;
   },
 
   // The images attached to inputs (constructor's `attachments`): only the workflow's inputs, each
@@ -147,6 +190,18 @@ const methods = {
   stepAttachments(template) {
     const used = new Set(inputsRead(template));
     return Object.entries(this.attachments).filter(([k]) => used.has(k)).flatMap(([, files]) => files);
+  },
+
+  // The provider, model and effort each agent of this run works on, from this.wf and this.inputs: the templates over
+  // the inputs, the owner's workspace copy (#554), this run's overrides (#262), without the disabled agents
+  settleAgents({ onOrchestrator, ownerCopy, agentOverrides }) {
+    resolveAgentTemplates(this.wf, this.inputs, onOrchestrator);
+    this.applyOwnerCopy(ownerCopy);
+    this.applyAgentOverrides(agentOverrides);
+    this.dropDisabledAgents();
+    // #111: a Codex model the account does not offer runs on its fallback, noted in the log (any orchestrator);
+    // after dropDisabledAgents, so an agent left out of the run gets no note
+    for (const message of applyCodexFallback(this.wf)) this.notices.push({ level: 'warn', message });
   },
 
   // #262: this run's provider / model / effort of an agent (the constructor's agentOverrides), over the

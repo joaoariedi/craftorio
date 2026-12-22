@@ -56,7 +56,7 @@ module.exports = (ctx) => {
       },
       fn: async (arg) => {
         const opts = requireObject(arg, 'options');
-        const mock = simulated(opts);
+        const mock = !!opts.mock || simulation.oracleSimulated(); // #535: a drill's question reaches the model
         // #180: its progress is pushed on chat:progress; chat:cancel ('oracle') stops it
         const turn = ctx.chatTurns.start('oracle');
         let out;

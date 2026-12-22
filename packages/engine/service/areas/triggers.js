@@ -33,6 +33,7 @@ const simulation = require('../../engine/simulation');
 const { gitOut } = require('../common');
 const { withProjectDefaults } = require('../seed-runs');
 const triggers = require('../../domains/triggers');
+const { timedAs } = require('../../engine/blocking');
 
 // how often the watchers are looked at (each polls on its own interval)
 const TICK_MS = 30 * 1000;
@@ -248,7 +249,7 @@ module.exports = (ctx) => {
   // (Re)starts the watchers of the open workspace (setWorkspace calls it)
   function watchTriggers() {
     stopTriggers();
-    timer = setInterval(() => { tick().catch((e) => console.error('triggers:', e.message)); }, TICK_MS);
+    timer = setInterval(timedAs('triggers check', () => { tick().catch((e) => console.error('triggers:', e.message)); }), TICK_MS);
     timer.unref?.();
   }
 

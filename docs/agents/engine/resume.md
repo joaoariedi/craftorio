@@ -27,7 +27,8 @@ Resuming a run from a step: what the new run keeps, the service channels behind 
 - **Inputs** (#799): `inputs` holds the ones that change, over those the run recorded. Only
   `developer_model` and `developer_effort` may change (`RESUME_INPUTS`): an input like `validation`
   decides whether a run meets a human gate. The new run's
-  `workflow.started` records them and a notice says what changed; the run resumed from is only read. A
+  `workflow.started` records them and a notice says what changed; the run resumed from is only read
+  (except a paused one, #789: below). A
   value the workflow does not offer is refused as at a start. A recorded agent override (the run's
   choice or a fallback) gives way to the input that decides that field; a fallback's provider goes
   with its model, and the agent's conversation too: it starts from its handoff note.
@@ -40,13 +41,23 @@ Resuming a run from a step: what the new run keeps, the service channels behind 
 - **A paused run** (#368, status `paused`): `runs:resume` without a step continues where it paused
   (summary.json `paused.step`): every step it visited is seeded from its summary (`resume.paused`:
   seedResume seeds the resumed step's finished visits too), so no finished turn runs again and the
-  outputs end as an uninterrupted run's; the gates the owner answered before the pause are kept (it is
-  the same work going on), the gate it waited at asks again. A resumed run yields once before its
+  outputs end as an uninterrupted run's; the gates the owner answered before the pause and the run's
+  `vars` are kept (it is the same work going on; #1078: `resume.vars`, recorded on the new run's
+  `workflow.started` as `carried_vars`), the gate it waited at asks again. A resumed run yields once before its
   first step, so its starter hears that gate. `resumeOptions` gives `paused: { step, next, at, turns }`
   (turns: each agent's next turn, #320, a cold cache with its `cold_resume_usd`) for the confirmation.
   The roadmap's Start/Resume resumes its paused items first (areas/roadmap.js `resumePausedItems`). Only
   the owner resumes one: the Oracle's actions and `supervisor:resume` are refused
   (`refusePausedResume`), and the Night watch's `resume-paused` is never allowed.
+- **A paused run once resumed** (#789): the one exception to "the run resumed from is only read". Once
+  the new run started, `runs.markResumed` (`service/areas/resume.js` `markContinued`) appends
+  `workflow.resumed { resumed_by: { run_id, at } }` to the paused run's `events.jsonl` and rewrites its
+  `summary.json` with `status: 'resumed'` and the same `resumed_by`: the queue, the Home and the Runs
+  board list the run line once, the old run folded under the new one (`resumedFrom`). It keeps its
+  resume point (`resumeOptions` still offers its `paused`). The worktree cleanup keeps its folder while
+  the run in `resumed_by` is live, paused or itself resumed by such a run (`worktree.js` `runState`): the
+  whole chain works there. A failed or interrupted run stays as it is (#799); its resumer is derived as
+  it is listed (#384 `resumedBy`).
 - **Gates**: a resume never reuses a human gate's decision. A step after (in the workflow's order) a
   `human_approval` step the previous run decided is refused (`supervisor.skippedGate`): resume from
   the gate, which asks again. Gate outputs are dropped from the kept outputs
@@ -59,7 +70,7 @@ Resuming a run from a step: what the new run keeps, the service channels behind 
   `{ nextStep, visits, vars, sessions, handoffs, openGate }`, the same as the run held in memory:
   visits are the highest `step.started` visit per step, less the visit a cut or a pause left
   unfinished; `nextStep` is null once finished, else `summary.paused.step`, the gate left open, or
-  the step started or routed to last; `vars` come from `step.transition.set`; sessions are each
+  the step started or routed to last; `vars` come from `carried_vars` and `step.transition.set`; sessions are each
   agent's latest persistent one (never the orchestrator's); handoffs each agent's latest note; the
   open gate an `approval.requested` with no `approval.resolved`. It reduces the longest real run
   (4117 events, 5.4 MB) in under 1 ms (parsing the file takes ~30 ms), so the engine keeps its
@@ -83,7 +94,18 @@ Resuming a run from a step: what the new run keeps, the service channels behind 
   `cost_not_recorded`), its ephemeral session closes, and that agent's next turn of the step gets
   the `<previous_attempt>` block (factor 9) after its prompt. A persistent session continues on the
   account that opened it (#312); an account gone since leaves it behind and the agent starts from its
-  handoff note. A run that cannot start again (a busy slot, low
+  handoff note. With Accounts v2 (#908) the flag comes from the run's own `workflow.started` (`accounts_v2`; absent: off),
+  never from Settings, and the accounts from its sessions' `account_id`, found by id in `accounts/config.json`: a renamed
+  account and the CLI's default folder (`dir: null`) go on, a removed one is picked again. The run is recorded again in
+  `accounts/runs.json` under the new process (`renewAccounts`). A run closed while it waited for an account (#912,
+  `accountsFromEvents`) goes on waiting with the same `reason` and `next_attempt`, makes no call of that agent before
+  then, and chooses at once when the time already passed. A wait that came from exclusive use (`exclusive_use`, #917) keeps
+  its account's id, so it ends within a minute after exclusive use does, or at once when that happened with the app closed.
+  Its `next_attempt` can be the end of exclusive use, so the return of the limited account is read from `limited_until`. Its log also says which accounts it knew were out and which it
+  left: it never goes back to one of those without a new choice, and a run that had switched stays on its new account. *Resume from step* is a new run: it reads the current flag
+  and picks again, and continues a conversation only on the account that opened it, compared by id when both sides have
+  one (`sessionAccountIds`), else by name. A run that waited for the machine's suite slot keeps its place in the line (#645,
+  [machine-slot.md](machine-slot.md)). A run that cannot start again (a busy slot, low
   memory, the budget) gives `owner.json` back, stays `interrupted` and is reported at once. Never a second copy: a run another live
   process owns is left (#112; #7: a terminal run, `scripts/run.js`, owns its folder too; the engine's
   `refuseLiveWorktree`, `packages/engine/engine/run/checkout.js`, never reuses a resumed run's worktree
@@ -95,3 +117,30 @@ Resuming a run from a step: what the new run keeps, the service channels behind 
   start from zero, and a mock run's simulated answers count from the first again.
   *Resume from step* stays the owner's path: a new run with a new id, refused while the run is live
   (a recovered one included), working once it ended.
+- **An orderly stop** (#651: `service.shutdown`, i.e. a restart, an update or the app closed) leaves its runs as
+  a crash does, and the next start recovers them the same way. `run.stop({ restart: true })` records
+  `run.stopping { by: 'restart' }` first, then the run ends with no `workflow.finished` and no `summary.json`
+  (`leaveForRestart`: its worktree processes stopped, its files, commits and uncommitted changes untouched, the
+  active-run mark kept, `owner.json` given back). What comes back:
+  - **the cut turn**: the turns the stop ended (their `session.attempt_stopped` or `session.closed` after
+    `run.stopping`) are lost turns with `recorded: true` (the stop counted their cost; the recovery records no
+    second attempt). The agent's next turn of the step gets `<previous_attempt>` with what it was doing, the
+    commits since the step began (`git log --since` its `step.started`) and the files changed and not committed
+    (`git status`), read when that turn starts (`lostTurnNote`). A crash's lost turn gets the same block.
+  - **the conversation**, when it can be: the cut turn's stream named its provider conversation (the `session`
+    item); a new session of that agent at that step continues it (`continueCutConversation`) when its provider
+    resumes one by id (`resume_args`, e.g. `claude --resume <id>`), on the same provider and account, in a real
+    run. Never `--continue` (the folder's last conversation: several sessions share a machine). Otherwise the
+    agent starts from the block above.
+  - **a run with no step yet** (`notStartedYet`: no step started, routed to or recovered at) starts from its
+    first step (`startStepId`), by itself. Not a run of Resume from step (`resumedNotStarted`: its
+    `workflow.started` has `resumed_from`): its first step would redo the steps it carried in the same worktree,
+    and the owner's instruction, images, confirmed gate and conversations are not in its log. It stays
+    interrupted, reported, and Resume from step continues it.
+  - **the accounts out**: `<workspace>/accounts-out.json` (`{ "<provider>|<account>": "<ISO time it is back>" }`,
+    `accountsOutFile`, run/accounts.js) keeps which accounts are out and until when; every run reads it before
+    choosing an account, so the recovered run (or any other) begins on the next one. A simulation's entries are
+    its own (`simulation:` keys).
+  - **a stop asked by the person** (Stop on the run, or the engine's own stop: a limit, the Oracle) records
+    `run.stopping { by: 'owner' }`: such a run is never recovered (`stopOf`), even when the app closed before
+    that stop ended.

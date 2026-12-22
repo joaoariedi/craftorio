@@ -1,6 +1,6 @@
 // Backlog › Product Owner › settings (#189): the panel's markup (#po-settings, over the conversation),
 // drawn inside the drawer by backlog.js (PO_DRAWER) and driven by backlog-po-settings.js: the Speed ↔
-// Quality and Cost sliders' boxes, the model and the effort.
+// Quality and Cost sliders' boxes, the model and the effort, and the project's issue writing model and effort (#885).
 // Uses the catalog's t.
 (() => {
   const html = () => `
@@ -32,6 +32,15 @@
           <label>${t('backlog.effort')}</label>
           <div id="po-set-effort" class="seg sm" role="group" aria-label="${t('backlog.effort')}"></div>
         </div>
+      </div>
+      <div class="field">
+        <label for="po-set-issue-model">${t('backlog_po_settings.issue_model')} <span class="muted">${t('backlog_po_settings.this_project')}</span></label>
+        ${window.Select.markup('id="po-set-issue-model" data-testid="po-set-issue-model"')}
+        <p class="hint">${t('backlog_po_settings.issue_model_hint')}</p>
+      </div>
+      <div class="field">
+        <label>${t('backlog_po_settings.issue_effort')}</label>
+        <div id="po-set-issue-effort" class="seg sm" role="group" aria-label="${t('backlog_po_settings.issue_effort')}" data-testid="po-set-issue-effort"></div>
       </div>
       <p id="po-set-status" class="po-settings-status muted small">${t('backlog.applies_to_the_next_answer')}</p>
     </div>

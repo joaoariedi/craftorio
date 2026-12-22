@@ -1,9 +1,5 @@
-// packages/ui-kit/app.js: the sidebar's Run item and the runs listed under it (renderNavRuns,
-// navRunsList, navRunState) for #113 (list a run even when it's the only one) and #142 (the
-// Run item's dot/tooltip reflect what is in progress, not the run shown in the top bar). It
-// runs only inside the Electron renderer (document, window.api), so these pure/painting helpers
-// are pulled out of the source and evaluated in a sandbox with a minimal fake DOM, the way
-// test/artifacts-toggle.test.js checks views/artifacts/artifacts.js as a seam.
+// Sidebar queue and its activity summary (#113, #142). Use the real renderer in a small DOM fixture
+// so selection, localization and whether a redraw rewrites markup can be asserted directly.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -21,21 +17,6 @@ function extract(name, re) {
   return m[0];
 }
 
-// A status-dot badge (#nav-run-gates, #nav-run-count): classList.toggle('hidden', ...), textContent, title.
-function fakeBadge() {
-  const classes = new Set();
-  return {
-    classList: { toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) },
-    textContent: '',
-    title: '',
-  };
-}
-
-// #nav-run: a plain className/title string, as renderNavRuns writes it directly (no classList.toggle).
-function fakeNavRunItem() {
-  return { className: '', title: '' };
-}
-
 // #nav-runs: innerHTML kept as a plain string, counting writes to prove the dataset.html guard
 // skips a rewrite when the rendered markup did not change.
 function fakeRunsBox() {
@@ -44,6 +25,7 @@ function fakeRunsBox() {
   const classes = new Set();
   return {
     dataset: {},
+    setAttribute() {},
     classList: { toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) },
     get innerHTML() { return html; },
     set innerHTML(v) { html = v; writes += 1; },
@@ -52,13 +34,14 @@ function fakeRunsBox() {
   };
 }
 
-function load() {
+function load(extra = {}) {
   const body = [
     extract('$', /const \$ = \(sel\) => document\.querySelector\(sel\);/),
     extract('esc', /const esc = \(s\) => [^\n]+/),
     extract('issuesOfRun', /const issuesOfRun = [^\n]+/),
     extract('issueRefs', /const issueRefs = [^\n]+/),
     extract('runMetaOf', /const runMetaOf = [^\n]+/),
+    extract('workflowName', /const workflowName = [^\n]+/),
     extract('runTitle', /const runTitle = [^\n]+/),
     extract('runPr', /const runPr = [^\n]+/),
     extract('runLabel', /const runLabel = \(r\) => \{[\s\S]*?\n\};/),
@@ -68,14 +51,17 @@ function load() {
     extract('runSessionStatus', /const runSessionStatus = [^\n]+/),
     extract('statusLabel', /const statusLabel = [^\n]+/),
     extract('pendingGates', /const pendingGates = [^\n]+/),
+    extract('navRunIsDoc', /const navRunIsDoc = [^\n]+/),
     extract('navRunsList', /const navRunsList = [^\n]+/),
     extract('navRunState', /function navRunState\(list\) \{[\s\S]*?\n\}/),
     extract('renderNavRuns', /function renderNavRuns\(\) \{[\s\S]*?\n\}/),
   ].join('\n');
 
-  const gates = fakeBadge();
-  const item = fakeNavRunItem();
-  const count = fakeBadge();
+  const item = fakeRunsBox();
+  const panel = fakeRunsBox();
+  const list = fakeRunsBox();
+  panel.querySelector = (selector) => selector === '.rq-list' ? list : null;
+  panel.classList.toggle('hidden', true);
   const box = fakeRunsBox();
   const state = { runs: new Map(), runId: null, runMeta: new Map(), run: null, view: 'dashboard' };
   const sandbox = {
@@ -83,18 +69,19 @@ function load() {
     api: {},
     RunBadges,
     StatusPill: require('../../status-pill.js'), // the real readable statuses (#266)
+    agentLabel: (step) => step,
     document: {
-      querySelector: (sel) => ({
-        '#nav-run-gates': gates,
-        '#nav-run': item,
-        '#nav-run-count': count,
-        '#nav-runs': box,
-      }[sel] || null),
+      readyState: 'loading',
+      addEventListener() {},
+      getElementById: (id) => ({ 'nav-run-queue': item, 'nav-runs': box, 'run-queue-panel': panel }[id] || null),
     },
   };
+  Object.assign(sandbox, extra);
+  sandbox.window = sandbox;
   vm.createContext(withI18n(sandbox));
-  vm.runInContext(`${body}\nthis.helpers = { navRunsList, navRunState, renderNavRuns, statusLabel };`, sandbox);
-  return { ...sandbox.helpers, state, elements: { gates, item, count, box } };
+  vm.runInContext(`${body}\nthis.runTitle = runTitle; this.helpers = { navRunsList, navRunState, renderNavRuns, statusLabel, runLabel };`, sandbox);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', 'run-queue.js'), 'utf8'), sandbox);
+  return { ...sandbox.helpers, state, elements: { item, box, panel, list } };
 }
 
 // A run list item: the engine's run plus its gates/steps, as state.runs stores them.
@@ -160,21 +147,35 @@ test('renderNavRuns: one running run renders one row with its title, issues, wor
 
   renderNavRuns();
 
-  assert.equal(elements.box.classList.contains('hidden'), false);
-  assert.match(elements.box.innerHTML, /class="nav-run-item st-active" data-run="r1"/);
-  assert.match(elements.box.innerHTML, /nav-run-title">Fix the login bug</);
-  assert.match(elements.box.innerHTML, /nav-run-issues">#74, #84</);
-  assert.match(elements.box.innerHTML, /nav-run-wf">software-development</, 'the workflow label drops the .yaml extension');
-  assert.match(elements.box.innerHTML, /nav-run-at">build</);
-  assert.match(elements.item.className, /\bst-active\b/);
-  assert.equal(elements.count.classList.contains('hidden'), true, 'a single run: no count badge');
+
+  assert.match(elements.box.innerHTML, /data-rq="r1" data-kind="live"/);
+  assert.match(elements.box.innerHTML, /<b>Fix the login bug<\/b>/);
+  assert.match(elements.box.innerHTML, /<small>#74, #84 · build<\/small>/);
+  assert.match(elements.box.innerHTML, /title="Fix the login bug · software-development · #74, #84 · build"/);
+  state.runMeta.set('r1', { title: '#74 Fix the login bug' });
+  renderNavRuns();
+  assert.match(elements.box.innerHTML, /<small>#84 · build<\/small>/);
+  assert.match(elements.item.innerHTML, /^Running<span>1<\/span>/);
+});
+
+test('renderNavRuns: a failed run replayed from history names the step that failed', () => {
+  const { renderNavRuns, state, elements } = load();
+  const view = runView(makeRun({ status: 'failed' }), { steps: new Map([['test', { id: 'test', status: 'done' }]]) });
+  view.events = [
+    { type: 'step.finished', step_id: 'develop' },
+    { type: 'step.finished', step_id: 'test', error: 'a failed check' },
+    { type: 'workflow.finished', status: 'failed' },
+  ];
+  state.runs.set('r1', view);
+  renderNavRuns();
+  assert.match(elements.box.innerHTML, /Stopped at test/);
 });
 
 test('renderNavRuns: a running run with no step marked running yet shows "starting"', () => {
   const { renderNavRuns, state, elements } = load();
   state.runs.set('r1', runView(makeRun({ id: 'r1', status: 'running' })));
   renderNavRuns();
-  assert.match(elements.box.innerHTML, /nav-run-at">starting</);
+  assert.match(elements.box.innerHTML, /<small>starting</);
 });
 
 // #444: a run waiting in pr_monitor (its step is 'waiting', none 'running') read "starting", in English
@@ -184,62 +185,76 @@ test('#444 renderNavRuns: a running run waiting in pr_monitor reads "waiting for
   const I18n = require('@craftorio/shared/i18n.js');
   const before = I18n.getLanguage();
   t.after(() => I18n.setLanguage(before));
+  elements.panel.classList.toggle('hidden', false);
   const steps = new Map([['ci', { type: 'agent', status: 'done' }], ['pr_monitor', { type: 'pr_monitor', status: 'waiting' }]]);
   state.runs.set('r1', runView(makeRun({ id: 'r1', status: 'running' }), { steps }));
   I18n.setLanguage('en');
   renderNavRuns();
-  assert.match(elements.box.innerHTML, /nav-run-at">waiting for merge</);
+  assert.match(elements.list.innerHTML, /<small>waiting for merge</);
   I18n.setLanguage('pt-BR');
   renderNavRuns();
-  assert.match(elements.box.innerHTML, /nav-run-at">aguardando merge</);
+  assert.match(elements.list.innerHTML, /<small>aguardando merge</);
   // a run with no step running or waiting yet: "starting", translated too
   state.runs.set('r1', runView(makeRun({ id: 'r1', status: 'running' })));
   renderNavRuns();
-  assert.match(elements.box.innerHTML, /nav-run-at">iniciando</);
+  assert.match(elements.box.innerHTML, /<small>iniciando</);
 });
 
-test('renderNavRuns: zero runs hides and clears the list, and the Run item reads idle', () => {
+test('#806 runLabel: a write-doc run reads "Escrita de documento" in pt-BR, never the id; English and other workflows keep theirs', (t) => {
+  const { runLabel } = load();
+  const I18n = require('@craftorio/shared/i18n.js');
+  const before = I18n.getLanguage();
+  t.after(() => I18n.setLanguage(before));
+  const doc = makeRun({ workflow: 'write-doc', title: 'Carrinho salvo' });
+  const untitled = makeRun({ id: 'r2', workflow: 'write-doc' });
+  I18n.setLanguage('pt-BR');
+  assert.equal(runLabel(doc), 'Carrinho salvo · Escrita de documento · demo');
+  assert.doesNotMatch(runLabel(untitled), /write-doc/, runLabel(untitled));
+  assert.equal(runLabel(makeRun({ title: 'Login' })), 'Login · software-development.yaml · demo');
+  I18n.setLanguage('en');
+  assert.equal(runLabel(doc), 'Carrinho salvo · write-doc · demo');
+});
+
+test('renderNavRuns: zero runs leaves only the history and no count', () => {
   const { renderNavRuns, elements } = load();
   renderNavRuns();
-  assert.equal(elements.box.classList.contains('hidden'), true);
-  assert.equal(elements.box.innerHTML, '');
-  assert.match(elements.item.className, /\bst-idle\b/);
-  assert.equal(elements.item.title, 'No run in progress');
+  assert.doesNotMatch(elements.box.innerHTML, /data-rq=/);
+  assert.match(elements.box.innerHTML, /data-all>History/);
+  assert.equal(elements.item.title, 'Runs');
 });
 
-test('renderNavRuns: only a finished, successful run (even selected) also hides the list and reads idle', () => {
+test('renderNavRuns: a finished successful run is absent even when selected', () => {
   const { renderNavRuns, state, elements } = load();
   state.runs.set('r1', runView(makeRun({ id: 'r1', status: 'success' })));
   state.runId = 'r1';
   renderNavRuns();
-  assert.equal(elements.box.classList.contains('hidden'), true);
-  assert.equal(elements.item.title, 'No run in progress');
+  assert.doesNotMatch(elements.box.innerHTML, /data-rq=/);
+  assert.equal(elements.item.title, 'Runs');
 });
 
-test('renderNavRuns: a failed run stays listed with st-failed, and the Run item summarises it', () => {
+test('renderNavRuns: a failed run remains under failures requiring action', () => {
   const { renderNavRuns, state, elements } = load();
   state.runs.set('r1', runView(makeRun({ id: 'r1', status: 'failed' })));
   renderNavRuns();
-  assert.match(elements.box.innerHTML, /nav-run-item st-failed/);
-  assert.match(elements.box.innerHTML, /nav-run-at">Failed</);
-  assert.equal(elements.item.title, '1 run failed or interrupted: open it to resume');
+  assert.match(elements.box.innerHTML, /data-rq="r1" data-kind="failure"/);
+  assert.match(elements.box.innerHTML, /<small>Run failed</);
+  assert.match(elements.item.innerHTML, /^Failures requiring action<span>1</);
 });
 
-test('renderNavRuns: a run waiting at a gate shows "Waiting for you · <step>", turns the Run item st-waiting and fills the gates badge', () => {
+test('renderNavRuns: a run waiting at a gate shows "Waiting for you · <step>", increments the decision count', () => {
   const { renderNavRuns, state, elements } = load();
   state.runs.set('r1', runView(
     makeRun({ id: 'r1', status: 'running' }),
     { approvals: new Map([['a1', { run_id: 'r1', approval_id: 'a1', step_id: 'review' }]]) },
   ));
   renderNavRuns();
-  assert.match(elements.box.innerHTML, /nav-run-at">Waiting for you · review</);
-  assert.match(elements.item.className, /\bst-waiting\b/);
-  assert.equal(elements.gates.classList.contains('hidden'), false);
-  assert.equal(elements.gates.textContent, '1');
+  assert.match(elements.box.innerHTML, /<small>Waiting for you · review</);
+  assert.match(elements.box.innerHTML, /data-rq="r1" data-kind="decision"/);
+  assert.match(elements.item.innerHTML, /^Needs you<span>1</);
 });
 
 // #83 (b): the gate line goes through t(): pt-BR reads "Aguardando você · <step>", English stays "Waiting for you · <step>"
-for (const [lang, want] of [['en', /nav-run-at">Waiting for you · review</], ['pt-BR', /nav-run-at">(Aguardando você|Esperando por você) · review</i]]) {
+for (const [lang, want] of [['en', /<small>Waiting for you · review</], ['pt-BR', /<small>(Aguardando você|Esperando por você) · review</i]]) {
   test(`#83 renderNavRuns ${lang}: a run waiting at a gate reads ${lang === 'en' ? '"Waiting for you · review"' : '"Aguardando você · review"'}`, () => {
     const I18n = require('@craftorio/shared/i18n');
     I18n.setLanguage(lang);
@@ -250,7 +265,7 @@ for (const [lang, want] of [['en', /nav-run-at">Waiting for you · review</], ['
         { approvals: new Map([['a1', { run_id: 'r1', approval_id: 'a1', step_id: 'review' }]]) },
       ));
       renderNavRuns();
-      const at = (/nav-run-at">[^<]*</.exec(elements.box.innerHTML) || [''])[0];
+      const at = (/<small>[^<]*</.exec(elements.box.innerHTML) || [''])[0];
       assert.match(at, want);
       if (lang !== 'en') assert.doesNotMatch(at, /Waiting for you/);
     } finally {
@@ -259,16 +274,18 @@ for (const [lang, want] of [['en', /nav-run-at">Waiting for you · review</], ['
   });
 }
 
-test('renderNavRuns: several listed runs show a count badge, and the selected run is highlighted', () => {
+test('renderNavRuns: several listed states show counts, and the selected run is highlighted', () => {
   const { renderNavRuns, state, elements } = load();
   state.runs.set('r1', runView(makeRun({ id: 'r1', status: 'running' })));
   state.runs.set('r2', runView(makeRun({ id: 'r2', status: 'failed' })));
   state.runId = 'r2';
+  state.view = 'run';
   renderNavRuns();
-  assert.equal(elements.count.classList.contains('hidden'), false);
-  assert.equal(elements.count.textContent, '2');
-  assert.match(elements.box.innerHTML, /class="nav-run-item st-failed selected" data-run="r2"/);
-  assert.doesNotMatch(elements.box.innerHTML, /class="nav-run-item st-active selected"/, 'only the selected row carries it');
+  assert.match(elements.item.innerHTML, /^Failures requiring action<span>1</);
+  assert.match(elements.box.innerHTML, /1 running/);
+  assert.match(elements.box.innerHTML, /View 2 runs/);
+  assert.match(elements.box.innerHTML, /data-rq="r2"[^>]*\s[^>]*aria-current="true"/);
+  assert.equal(elements.box.innerHTML.match(/aria-current="true"/g)?.length, 1);
 });
 
 test('renderNavRuns: re-rendering unchanged content does not rewrite innerHTML (dataset.html guard)', () => {
@@ -294,6 +311,27 @@ test('statusLabel: a finished run still reads as ended, "Succeeded" (#266: the t
   state.runs.set('r1', runView(run));
   state.runId = 'r1';
   renderNavRuns();
-  assert.match(elements.item.className, /\bst-idle\b/);
-  assert.equal(elements.item.title, 'No run in progress');
+  assert.doesNotMatch(elements.box.innerHTML, /data-rq=/);
+  assert.equal(elements.item.title, 'Runs');
+});
+
+// #789: a paused run another run continued (its `resumed` status, workflow.resumed) is no queue entry of its
+// own: the run that resumed it (resumedFrom) is the one entry, the old one folded under it as an earlier attempt
+test('#789 renderNavRuns: a paused run and the run that resumed it make one queue entry; a paused run nobody resumed stays', () => {
+  const { navRunsList, renderNavRuns, state, elements } = load({ RunAttempts: require('@craftorio/shared/run-attempts'), fmtRelative: () => 'just now' });
+  elements.panel.classList.toggle('hidden', false); // the whole queue (the sidebar's box shows only what needs an action)
+  const at = Date.now();
+  state.runs.set('p1', runView(makeRun({ id: 'p1', status: 'resumed', startedAt: at - 60000, finishedAt: at - 30000 })));
+  state.runs.set('p2', runView(makeRun({ id: 'p2', status: 'running', startedAt: at, resumedFrom: 'p1' }), { approvals: new Map([['a1', { step_id: 'approve' }]]) }));
+  state.runs.set('q1', runView(makeRun({ id: 'q1', status: 'paused', startedAt: at - 90000, finishedAt: at - 80000 })));
+  assert.deepEqual(Array.from(navRunsList(), (v) => v.run.id), ['p2', 'q1'], 'the resumed run is not waiting for the person');
+  renderNavRuns();
+  const entries = () => (elements.list.innerHTML.match(/data-rq="[^"]+"/g) || []).sort();
+  assert.deepEqual(entries(), ['data-rq="p2"', 'data-rq="q1"']);
+  assert.match(elements.list.innerHTML, /data-rq-earlier="p1"/, 'the old run is reachable from the run that continued it');
+
+  // still paused in this window (its workflow.resumed not read yet): folded all the same, never a second entry
+  state.runs.get('p1').run.status = 'paused';
+  renderNavRuns();
+  assert.deepEqual(entries(), ['data-rq="p2"', 'data-rq="q1"']);
 });

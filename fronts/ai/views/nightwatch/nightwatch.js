@@ -302,7 +302,7 @@
         <span>${t('nightwatch.blocked_outside_permissions')} <b>${s.blockedOutsidePermissions}</b></span>
         <span>${t('nightwatch.content_instructions_refused')} <b>${s.contentRefused}</b></span>
       </div>
-      <div class="nw-morning muted small"><b>${t('nightwatch.morning_summary')}</b> ${m.summary.selfHealing ? `${esc(m.summary.selfHealing)} ` : ''}${esc(m.summary.ran)} ${esc(m.summary.did)} ${esc(m.summary.waits)}${supervisorGateLines(m.summary)}</div>
+      <div class="nw-morning muted small" data-testid="nightwatch-morning-summary"><b>${t('nightwatch.morning_summary')}</b> ${m.summary.selfHealing ? `${esc(m.summary.selfHealing)} ` : ''}${esc(m.summary.ran)} ${esc(m.summary.did)} ${esc(m.summary.waits)}${regressionLines(m.summary)}${limitLines(m.summary)}${supervisorGateLines(m.summary)}</div>
     </div>`;
   }
 
@@ -463,6 +463,7 @@
         await load();
       };
     });
+    document.querySelectorAll('#nw-body [data-testid="nw-regression-run"]').forEach((b) => { b.onclick = () => window.showRun(b.dataset.run); });
     document.querySelectorAll('[data-nw-night]').forEach((row) => {
       const pick = () => { nw.night = Number(row.dataset.nwNight); render(); };
       row.onclick = pick;
@@ -546,7 +547,7 @@
   registerView({
     id: 'nightwatch',
     // #634: in the Monitor group, after Errors
-    nav: { label: 'Night watch', group: 'monitor', order: 105, title: 'Night watch: what the Oracle may do while you are away, and how each night went', icon: window.Icons.icon('moon') },
+    nav: { label: 'Night watch', area: 'automation', title: 'Night watch: what the Oracle may do while you are away, and how each night went', icon: window.Icons.icon('moon') },
     markup: () => `
       <section id="view-nightwatch" class="view hidden">
         <div class="page-head">

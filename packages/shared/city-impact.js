@@ -6,6 +6,10 @@
 //   plain text (`path:line[:col]` and `path:line-line[:col]`, hyphen or en dash, give the path (#427),
 //   trailing punctuation dropped); globs, URLs, issue refs and folders are not paths; a root file name
 //   counts only in backticks (`README.md`).
+// - pathOf(token, quoted, { loose }) → one token as such a path, or null; #698 `loose` also takes a folder with its
+//   slash, a pattern with a folder and a root file name without backticks (the Roadmap's reader of an issue's files,
+//   packages/engine/engine/expected-files.js); linkText(body) → the text with links as their text and no URLs.
+// - withoutLine(path) → a path without the line it points at (`:12`, `:12-20`, `:12:5`), one such ending (#945).
 // - expectedSection(body) → the sorted paths of the body's `## Expected files` section (#429: one path
 //   per line, "- `src/x.js`: why", `(new)` for a file to create), or null when it has none.
 // - expectedFiles({ body, poFiles, changed, files, plan }) → { files: [{ path, sources }], newFiles:
@@ -59,25 +63,51 @@
   const ROOT_FILE_RE = new RegExp(`^${NAME}$`);
   const EXT_RE = /[^./]\.[A-Za-z][A-Za-z0-9]*$/;
 
-  // a token as a path, or null: `file:line:col`, `file:line-line[:col]` and the punctuation around it dropped
-  function pathOf(token, quoted) {
-    let t = token.replace(/^[("'<[]+/, '');
-    if (GLOB_RE.test(t.replace(/[)\]]+[.,;:]*$/, ''))) return null;
+  // #698 `loose` (the Roadmap's reader of an issue's files, packages/engine/engine/expected-files.js): a folder with its
+  // slash (`docs/`) and a pattern with a folder (`src/*.js`) are paths too, and a root file name counts without
+  // backticks when two characters at least come before its extension (`README.md`, never `e.g`)
+  const LOOSE_GLOB_RE = /[{}[\]]/;
+  const DIR_RE = new RegExp(`^${NAME}(?:/${NAME})*/$`);
+  const PATTERN_RE = /^[\w.@+*?-]+(?:\/[\w.@+*?-]+)*\/?$/;
+  const ROOT_WORD_RE = /[\w-]{2}\.[A-Za-z][A-Za-z0-9]*$/;
+
+  /** A path without the line it points at: `:12`, `:12-20` (hyphen or en dash), `:12:5`. */
+  function withoutLine(p) {
+    return String(p || '').replace(/:\d+(?:[-–]\d+)?(?::\d+)?$/, '');
+  }
+
+  /**
+   * A token as a path, or null: `file:line:col`, `file:line-line[:col]`, `#L12` and the punctuation around it dropped.
+   * @param {string} token
+   * @param {boolean} [quoted] the token was in backticks: a root file name counts
+   * @param {{ loose?: boolean }} [options]
+   */
+  function pathOf(token, quoted, { loose = false } = {}) {
+    let t = String(token || '').replace(/^[("'<[]+/, '');
+    if ((loose ? LOOSE_GLOB_RE : GLOB_RE).test(t.replace(/[)\]]+[.,;:]*$/, ''))) return null;
     t = t.replace(/#L?\d+(?:-L?\d+)?$/, '');
     for (let prev = ''; prev !== t;) {
       prev = t;
-      t = t.replace(/[.,;:)'">]+$/, '').replace(/:\d+(?:[-–]\d+)?(?::\d+)?$/, '');
+      t = withoutLine(t.replace(/[.,;:)'">]+$/, ''));
     }
     t = clean(t);
-    if (!t || !EXT_RE.test(t)) return null;
+    if (!t) return null;
+    if (loose && t.split('/').some((s) => /^\.+$/.test(s))) return null;
+    if (loose && (DIR_RE.test(t) || (/[*?]/.test(t) && t.includes('/') && PATTERN_RE.test(t)))) return t;
+    if (!EXT_RE.test(t)) return null;
     if (PATH_RE.test(t)) return t;
-    return quoted && ROOT_FILE_RE.test(t) ? t : null;
+    return (quoted || (loose && ROOT_WORD_RE.test(t))) && ROOT_FILE_RE.test(t) ? t : null;
+  }
+
+  /** The text with each markdown link replaced by its text and the URLs dropped (a URL is never a path). */
+  function linkText(body) {
+    return String(body || '').replace(LINK_RE, ' $1 ').replace(URL_RE, ' ');
   }
 
   /** The repository-relative paths an issue body cites, sorted and unique. */
   function citedPaths(body) {
     if (typeof body !== 'string' || !body) return [];
-    const text = body.replace(LINK_RE, ' $1 ').replace(URL_RE, ' ');
+    const text = linkText(body);
     const out = [];
     const take = (s, quoted) => {
       for (const token of s.split(/\s+/)) {
@@ -90,9 +120,9 @@
     return uniqueSorted(out);
   }
 
-  // the `## Expected files` heading (#429) and the next heading of its level or above, which ends the section
-  const SECTION_RE = /^##[ \t]+Expected files[ \t]*$/im;
-  const NEXT_HEADING_RE = /^#{1,2}[ \t]/m;
+  // the `## Expected files` heading (#429; #698 `###`, as the issue forms write their field) and the next heading of
+  // its level or above, which ends the section
+  const SECTION_RE = /^(#{2,3})[ \t]+Expected files[ \t]*$/im;
 
   /** The paths of the body's `## Expected files` section, sorted and unique; null when the body has no such section. */
   function expectedSection(body) {
@@ -100,7 +130,7 @@
     const m = SECTION_RE.exec(body);
     if (!m) return null;
     const rest = body.slice(m.index + m[0].length);
-    const end = rest.search(NEXT_HEADING_RE);
+    const end = rest.search(new RegExp(`^#{1,${m[1].length}}[ \\t]`, 'm'));
     return citedPaths(end < 0 ? rest : rest.slice(0, end));
   }
 
@@ -265,11 +295,14 @@
     expectedSection,
     hitRateBySection,
     impactHeader,
+    linkText,
     overlayOf,
+    pathOf,
     predictedVsActual,
     recordHitRate,
     SOURCE_COLOURS,
     stageFootprint,
+    withoutLine,
   };
   if (node) module.exports = api;
   else root.CityImpact = api;

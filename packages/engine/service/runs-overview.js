@@ -8,7 +8,7 @@
 // - ended: the last ENDED_SHOWN ended runs, newest first, interrupted ones included (the app closed in their middle:
 //   finishedAt null), read from the run folders (runs.js listRunsAsync, through the index) again only when a run
 //   starts, ends or is recovered, a run's meta changes, the workspace changes or after ENDED_TTL_MS, never at each
-//   reading;
+//   reading; #789: never a paused run another run continued (status resumed): the run line shows once;
 // - state, the gravest first: failed (one of `ended` failed or was interrupted and no run resumed it), waiting (a run
 //   waits for the person), normal.
 // Each run's PR is run-meta.js overviewPr ({ number, url, state }): its own cache, read in the background, so a
@@ -16,11 +16,13 @@
 // a run's meta, a PR read), at most once per PUSH_MS, never when only the elapsed times moved.
 // The run and project modules come from areas/runs.js (deps), which already requires them: no new deep import.
 
+const { timedAs } = require('../engine/blocking');
+
 const ENDED_SHOWN = 10;
 const ENDED_TTL_MS = 60 * 1000;
 const PUSH_MS = 250;
 // the run events that change the summary (the others, a turn's stream above all, never do)
-const CHANGES = new Set(['approval.requested', 'approval.resolved', 'run.recovered', 'step.finished', 'step.started', 'workflow.finished', 'workflow.started']);
+const CHANGES = new Set(['approval.requested', 'approval.resolved', 'run.recovered', 'step.finished', 'step.started', 'workflow.finished', 'workflow.resumed', 'workflow.started']);
 
 /**
  * @typedef {import('../../shared/types').RunsOverview} RunsOverview
@@ -84,7 +86,7 @@ function createRunsOverview({ active, runLabel, ctx, runs, projects }) {
     const read = {
       at: Date.now(),
       folder,
-      ended: rows.filter((r) => r.finishedAt || r.status === 'interrupted').sort((a, b) => endedAt(b) - endedAt(a)).slice(0, ENDED_SHOWN),
+      ended: rows.filter((r) => (r.finishedAt || r.status === 'interrupted') && r.status !== 'resumed').sort((a, b) => endedAt(b) - endedAt(a)).slice(0, ENDED_SHOWN),
       elsewhere: rows.filter((r) => !r.finishedAt && r.status === 'running' && r.runningElsewhere),
     };
     if (generation === endedGeneration) endedRead = read;
@@ -138,14 +140,14 @@ function createRunsOverview({ active, runLabel, ctx, runs, projects }) {
     pushTimer.unref?.();
   }
 
-  ctx.events.on('run:event', (/** @type {any} */ ev) => {
+  ctx.events.on('run:event', timedAs('runs overview', (/** @type {any} */ ev) => {
     if (!ev || !CHANGES.has(ev.type)) return;
     if (ev.type === 'step.started') steps.set(ev.run_id, ev.step_id);
     if (ev.type === 'workflow.finished') steps.delete(ev.run_id);
     // a run that ends joins `ended`; one that starts or is recovered may resume a failed one (its resumedBy)
-    if (['run.recovered', 'workflow.finished', 'workflow.started'].includes(ev.type)) forgetEnded();
+    if (['run.recovered', 'workflow.finished', 'workflow.resumed', 'workflow.started'].includes(ev.type)) forgetEnded();
     schedulePush();
-  });
+  }));
   // a run's PR read again in the lists' cache (run-meta.js refreshLivePr: its state changed): the summary's own
   // reading follows now, not after its cache's 5 minutes
   ctx.events.on('run:meta', (/** @type {any} */ m) => {

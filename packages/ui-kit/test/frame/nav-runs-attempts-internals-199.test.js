@@ -8,34 +8,15 @@ const { withRegistries } = require('../page-registries');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { withI18n } = require('@craftorio/shared/test/i18n-sandbox.js');
+const { loadApp } = require('../renderer-app-harness');
 
 const src = ['dom.js', 'page-state.js', 'view-registry.js', 'app.js', 'run-meta.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8')).join('\n');
 const take = (re) => { const m = re.exec(src); assert.ok(m, `${re} not found`); return m[0]; };
 
 function load() {
-  const body = [
-    /const \$ = \(sel\) => document\.querySelector\(sel\);/, /const esc = \(s\) => [^\n]+/, /const issuesOfRun = [^\n]+/,
-    /const issueRefs = [^\n]+/, /const runMetaOf = [^\n]+/, /const runTitle = [^\n]+/, /const runPr = [^\n]+/,
-    /const runLabel = \(r\) => \{[\s\S]*?\n\};/, /const prAsked = [^\n]+/, /function askPrStates\(list\) \{[\s\S]*?\n\}/,
-    /const prBadge = [^\n]+/, /const runSessionStatus = [^\n]+/, /const statusLabel = [^\n]+/, /const pendingGates = [^\n]+/,
-    /const navRunsList = [^\n]+/, /function navRunState\(list\) \{[\s\S]*?\n\}/, /function renderNavRuns\(\) \{[\s\S]*?\n\}/,
-    /^function fmtRelative\([^\n]*\{[\s\S]*?\n\}/m,
-  ].map(take).join('\n');
-  const badge = () => { const c = new Set(); return { textContent: '', title: '', classList: { toggle: (k, f) => (f ? c.add(k) : c.delete(k)), contains: (k) => c.has(k) } }; };
-  const box = { ...badge(), dataset: {}, innerHTML: '', querySelectorAll: () => [] };
-  const els = { '#nav-run-gates': badge(), '#nav-run': { className: '', title: '' }, '#nav-run-count': badge(), '#nav-runs': box };
-  const state = { runs: new Map(), runId: null, runMeta: new Map(), run: null, view: 'dashboard', projects: [] };
-  const RunAttempts = require('@craftorio/shared/run-attempts.js');
-  const sandbox = {
-    state, api: {}, RunAttempts, window: { RunAttempts }, RunBadges: require('../../run-badges'), StatusPill: require('../../status-pill.js'),
-    TimeZone: { current: () => 'UTC' }, uiLocale: () => 'en', selectRun() {}, openGateOf() {},
-    document: { querySelector: (sel) => els[sel] || null },
-  };
-  withRegistries(sandbox); // scripts register into PageBoot and Actions at load (#245)
-  vm.createContext(withI18n(sandbox));
-  vm.runInContext(`${body}\nthis.renderNavRuns = renderNavRuns;`, sandbox);
-  return { renderNavRuns: sandbox.renderNavRuns, state, box, item: els['#nav-run'] };
+  const app = loadApp();
+  return { state: app.state(), renderNavRuns: () => app.run('renderNavRuns()'),
+    box: app.el('#nav-runs'), item: app.el('#nav-run-queue') };
 }
 
 const T0 = Date.parse('2026-11-30T16:42:49Z');
@@ -46,8 +27,8 @@ test('#199 a Retry that ended with success still hides the failed run it replace
   state.runs.set('a', run('a', { status: 'failed', error: 'push preflight' }));
   state.runs.set('b', run('b', { status: 'success', startedAt: T0 + 60000, retryOf: 'a' }));
   renderNavRuns();
-  assert.doesNotMatch(box.innerHTML, /data-run="a"/, 'the replaced run is not a card of its own');
-  assert.doesNotMatch(item.className, /st-failed/, 'the Run item is not red for a run a Retry replaced');
+  assert.doesNotMatch(box.innerHTML, /data-rq="a"/, 'the replaced run is not a card of its own');
+  assert.match(item.innerHTML, /^Runs</, 'the run an attempt replaced leaves the indicator idle');
 });
 
 test('#199 the same, by hand (no retryOf): the success hides the failure of the same item', () => {
@@ -55,7 +36,7 @@ test('#199 the same, by hand (no retryOf): the success hides the failure of the 
   state.runs.set('a', run('a', { status: 'failed' }));
   state.runs.set('b', run('b', { status: 'success', startedAt: T0 + 60000 }));
   renderNavRuns();
-  assert.equal(box.innerHTML, '');
+  assert.doesNotMatch(box.innerHTML, /data-rq=/);
 });
 
 // runInfo (app.js) builds state.runs' run from workflow.started / runs:active: it keeps the run a
@@ -74,14 +55,14 @@ test('#199 runInfo keeps retryOf from runs:active (retryOf) and workflow.started
   assert.equal(runInfoOf({ run_id: 'b', workflow: 'security.yaml', project_id: 'ai-memory' }), null);
 });
 
-test('#199 a Retry that failed too keeps one card: the latest failure, attempt 2, the Run item red once', () => {
+test('#199 a Retry that failed too keeps one card: the latest failure, attempt 2, one failure in the queue indicator', () => {
   const { renderNavRuns, state, box, item } = load();
   state.runs.set('a', run('a', { status: 'failed' }));
   state.runs.set('b', run('b', { status: 'failed', startedAt: T0 + 60000, retryOf: 'a' }));
   renderNavRuns();
-  assert.equal((box.innerHTML.match(/class="nav-run-item[\s"]/g) || []).length, 1);
-  assert.match(box.innerHTML, /class="nav-run-item st-failed[\s"][^>]*data-run="b"/);
-  assert.match(item.title, /^1 run failed/);
+  assert.deepEqual([...box.innerHTML.matchAll(/data-rq="([^"]+)"/g)].map(m => m[1]), ['b']);
+  assert.match(box.innerHTML, /data-rq="b" data-kind="failure"/);
+  assert.match(item.innerHTML, /^Failures requiring action<span>1<\/span>/);
 });
 
 test('#199 the open run is a folded attempt: its folded list is drawn open', () => {

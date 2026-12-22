@@ -51,7 +51,8 @@ const API_DEFAULTS = {
 // location (#488): fields over the default file:///index.html one, e.g. { search: '?import=<url>' }
 // modules (#242): the modules of fronts/modules.json to run besides the base layers (renderer-app-harness.js
 // moduleScripts); default: the whole page
-async function loadPage({ api: overrides = {}, location = {}, modules } = {}) {
+// storage (#657): the initial localStorage; afterScript(src, page): runs after each script, before the next one loads
+async function loadPage({ api: overrides = {}, location = {}, modules, storage = {}, afterScript } = {}) {
   const scripts = moduleScripts(modules);
   const calls = [];
   const handlers = {};
@@ -68,7 +69,7 @@ async function loadPage({ api: overrides = {}, location = {}, modules } = {}) {
   const timer = (fn, ms, ...a) => { const t = setTimeout(() => { try { fn(...a); } catch (e) { errors.push(e); } }, ms); t.unref?.(); return t; };
   const sandbox = {
     console: { log() {}, info() {}, debug() {}, warn() {}, error() {} },
-    localStorage: makeStorage(),
+    localStorage: makeStorage(storage),
     sessionStorage: makeStorage(),
     api,
     setTimeout: timer,
@@ -127,6 +128,7 @@ async function loadPage({ api: overrides = {}, location = {}, modules } = {}) {
     } catch (e) {
       errors.push(Object.assign(e, { script: src }));
     }
+    afterScript?.(src, { document: dom.document, run: (code) => vm.runInContext(code, sandbox) });
   }
   dom.document.readyState = 'complete';
   dom.document.dispatchEvent(new dom.classes.Event('DOMContentLoaded'));

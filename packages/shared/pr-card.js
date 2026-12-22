@@ -2,11 +2,13 @@
 // the Run screen and the Roadmap item), from the engine's `pr.monitor` event (run/transitions.js
 // pollPrMonitor; its fields are run-pr.js fetchPrMonitor's). One text per line, from the i18n catalog:
 // - lines(pr, { fork }) → [{ key, label, text, tone (ok | bad | wait | warn | idle: its badge) }], keys in order ci, review, conflicts, comments, result;
+//   #621: led by a line state ("draft, testing" / "ready for review", and where it was tested) once the PR is a draft or ready;
 //   Result reads "Ready to merge" or what blocks the merge (the engine's words), and in Fork + PR it
 //   says the PR waits for the maintainers. [] when the PR was never read.
 // - lineHtml(line, testid) → one line's HTML, a label and its badge (TONE_PILL: the tone's pill class), the
 //   same on the run's card (fronts/build/views/runchat/pr-monitor-card.js) and the Roadmap's (backlog-roadmap-pr-card.js).
-// - title(state) → the card's title: waiting for the merge, merged or closed without merging.
+// - title(state, { release }) → the card's title: waiting for the merge (#613 `release`, a version's pull request:
+//   for the team to approve the version), merged or closed without merging.
 // - buttons(mergeOptions, { fork, state }), blocked(pr), actionsHtml(...) (#810): Merge, Merge ignoring
 //   protection and Close, what blocks the merge, a failed merge's message.
 // - requests(list), fixLimit(fixes), tokensText(n), FIX_ROUNDS (#811): the PR's requests on the card (only a
@@ -23,6 +25,19 @@
   const KEYS = ['ci', 'review', 'conflicts', 'comments', 'result'];
   const names = (list) => (Array.isArray(list) ? list.filter(Boolean).join(', ') : '');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+  // #621: the run's draft (the engine's `draft` { state: testing | ready | draft, note?, not_on_ci?, reason? }, engine/run/pr-draft.js),
+  // else the PR's own state when it is a draft; '' for any other (no State line: a card from before the draft rule)
+  function stateOf(pr) {
+    const d = pr?.draft;
+    if (d?.state) return d.state;
+    return pr?.state === 'draft' ? 'testing' : '';
+  }
+  const STATE_TEXTS = {
+    testing: () => t('pr_card.state.testing'),
+    ready: (d) => [t('pr_card.state.ready'), d?.note ? t('pr_card.state.tested_here') : d?.not_on_ci ? t('pr_card.state.not_on_ci') : ''].filter(Boolean).join(' · '),
+    draft: (d) => (d?.reason ? `${t('pr_card.state.draft')} · ${d.reason}` : t('pr_card.state.draft')),
+  };
 
   const TEXTS = {
     // no CI on a GitLab merge request (#230) speaks of merge requests, not of PRs; #447: failed checks with others
@@ -51,16 +66,19 @@
     conflicts: (c) => (c?.status === 'base' ? 'bad' : 'ok'),
     comments: (c) => (Number(c?.unanswered) ? 'warn' : 'ok'),
     result: (r) => (r?.ready ? 'ok' : 'wait'),
+    state: (s) => ({ ready: 'ok', testing: 'wait', draft: 'warn' })[s] || 'idle',
   };
 
   function lines(pr, { fork = false } = {}) {
     if (!pr?.ci && !pr?.result) return [];
-    return KEYS.map((key) => ({
+    const st = stateOf(pr);
+    const head = st && STATE_TEXTS[st] ? [{ key: 'state', label: t('pr_card.state'), text: STATE_TEXTS[st](pr.draft), tone: TONES.state(st) }] : [];
+    return [...head, ...KEYS.map((key) => ({
       key,
       label: t(`pr_card.${key}`),
       text: key === 'result' ? resultText(pr.result, fork) : pr[key] ? TEXTS[key](pr[key], pr) : '',
       tone: TONES[key](pr[key]),
-    }));
+    }))];
   }
 
   const TONE_PILL = { ok: 'pill-success', bad: 'pill-failed', wait: 'pill-running', warn: 'pill-paused', idle: 'pill-idle' };
@@ -69,7 +87,7 @@
     return `<div class="pr-monitor-line" data-testid="${esc(testid)}" data-line="${esc(l.key)}"><span class="pr-monitor-label">${esc(l.label)}</span><span class="pill ${TONE_PILL[l.tone] || 'pill-idle'} pr-monitor-value" title="${esc(l.text)}">${esc(l.text)}</span></div>`;
   }
 
-  const title = (state) => t(state === 'merged' ? 'pr_card.title_merged' : state === 'closed' ? 'pr_card.title_closed' : 'pr_card.title');
+  const title = (state, { release = false } = {}) => t(state === 'merged' ? 'pr_card.title_merged' : state === 'closed' ? 'pr_card.title_closed' : release ? 'pr_card.title_release' : 'pr_card.title');
 
   // #810: the card's merge choices (the engine's merge_options, run-pr.js mergeOptions) → its buttons, in order
   // Merge (a merge commit, no question), Merge ignoring protection (names what it ignores, asks first), Close

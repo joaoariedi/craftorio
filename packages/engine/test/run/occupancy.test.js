@@ -133,3 +133,18 @@ test('costFigures: cost per active hour, per delivered issue and per 100 lines; 
   assert.deepEqual(costFigures({ costUsd: 30, activeHours: 12, issues: 3, lines: 600 }), { perActiveHour: 2.5, perIssue: 10, per100Lines: 5 });
   assert.deepEqual(costFigures({ costUsd: 30, activeHours: 0, issues: 0, lines: 0 }), { perActiveHour: null, perIssue: null, per100Lines: null });
 });
+
+test('occupancyOf: the header uses 24 rolling hour buckets ending at the sample time', () => {
+  const start = 25;
+  const end = start + 24 * H;
+  const runs = [
+    run('first', start - 10, start + 90),
+    run('overlap', start + 45, start + 75),
+    run('gate', end - 60, end, { gate: [end - 45, end - 15] }),
+    run('simulation', start + 120, start + 180, { mock: true }),
+  ];
+  const result = occupancyOf({ runs, from: iso(start), to: iso(end), now: minute(end) });
+  assert.deepEqual(result.rollingHours, [1, 0.5, ...Array(21).fill(0), 0.5]);
+  assert.equal(result.rollingHours.reduce((a, b) => a + b), result.activeHours);
+  assert.equal(occupancyOf(base).rollingHours, undefined);
+});

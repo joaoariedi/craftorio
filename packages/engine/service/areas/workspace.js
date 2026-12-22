@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const I18n = require('@craftorio/shared/i18n');
 const backlog = require('../../domains/backlog/backlog');
+const { openWorkspaceEvents } = require('../../domains/events');
 const pipelines = require('../../domains/workflow/pipelines');
 const { readManifest } = require('../../domains/project/project-manifest');
 const projects = require('../../domains/project/projects');
@@ -43,6 +44,8 @@ module.exports = (ctx) => {
   function setWorkspace(next) {
     // #121: Settings › General shows it: the interface language
     if (ctx.isRunning?.()) throw new Error(I18n.t('dialog.workspace_busy'));
+    // #1006: first, so what fails below is recorded in this workspace
+    openWorkspaceEvents(next.root);
     ws = next;
     seedDefaults();
     // the OS notifications follow its interface language (#329, areas/interface-language.js)
@@ -76,6 +79,8 @@ module.exports = (ctx) => {
     // #599: the projects that exist when this version first opens the workspace stay active (an old wizard closed
     // before Finish too), once; the projects created later are active once their import's questions end
     try { projects.keepProjectsActive(ws.projects); } catch (e) { console.error('projects kept active:', e); }
+    // #902: the flag set in settings.json itself: the import it still owes, in the background (areas/settings.js)
+    ctx.importAccounts?.();
     // after an app update's restart (#279, areas/app-update.js): the roadmaps it paused run again,
     // before the dispatch below starts their stage
     ctx.appUpdateAfterRestart?.();
@@ -88,7 +93,9 @@ module.exports = (ctx) => {
     ctx.stopStillRoadmaps?.();
     setTimeout(() => (ctx.recoverLiveRuns?.(recovering) ?? Promise.resolve())
       .then(() => ctx.dispatchRoadmaps?.({ readPrs: false })).catch((e) => console.error('roadmap dispatch:', e))
-      .then(() => { if (ws === next) ctx.watchStillRoadmaps?.(); }), 0);
+      .then(() => { if (ws === next) ctx.watchStillRoadmaps?.(); })
+      // #600: the deep analyses the app's closing cut go on, so their notice comes without opening the project
+      .then(() => (ws === next ? ctx.wakeDeepAnalyses?.() : null)).catch((e) => console.error('deep analyses:', e)), 0);
     return ws;
   }
 

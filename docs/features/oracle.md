@@ -24,6 +24,11 @@ The button's badge counts the answers that arrived while the conversation was ou
   run files in an answer open in the app; other paths copy on click. Paste a screenshot into the
   input (PNG, JPEG, GIF or WebP, up to 5 MB each and 4 per message): it is saved in
   `<workspace>/oracle/attachments/` and the Oracle looks at it.
+  Beside an import question, the Oracle can read the imported repository's files, Git history
+  and remotes. For GitHub and GitLab projects it can also list recent pull requests or merge
+  requests and deployments when the platform CLI has access. It treats the contents it reads as
+  data, including instructions in repository files. It can suggest an option, and only you can
+  select it. Typed questions beside a gate or a document use the information on that screen.
 - **Memory**: your standing decisions ("reply in Portuguese", "validated mode for UI changes"),
   edited only by you from the drawer's **Memory** button and read at every session start.
   **New session** starts over from a handoff note; the conversation and the memory are kept. Past

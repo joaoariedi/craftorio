@@ -166,7 +166,7 @@ test('onRunGateClick: a click outside any gate button answers nothing', () => {
 
 function loadGateToolsHtml() {
   const esc = /const esc = \(s\) => [^\n]+/.exec(src)[0];
-  const gateToolsHtml = /function gateToolsHtml\(g, \{ disabled = false, runId = g\.run_id \|\| g\.runId \|\| '' \} = \{\}\) \{[\s\S]*?\n\}/.exec(gateSrc)[0];
+  const gateToolsHtml = /function gateToolsHtml\(g, \{ previewOnly = false, disabled = false, runId = g\.run_id \|\| g\.runId \|\| '' \} = \{\}\) \{[\s\S]*?\n\}/.exec(gateSrc)[0];
   const runAppLabel = /const runAppLabel = [^\n]+/.exec(gateSrc)[0];
   for (const [name, code] of Object.entries({ gateToolsHtml, runAppLabel })) {
     assert.ok(code, `${name} not found in gate-panel.js: the source moved`);
@@ -199,6 +199,11 @@ test('gateToolsHtml: Show the diff only with a diff_base and a work dir; Run App
   const runAppOnly = gateToolsHtml({ approval_id: 'a1', run_app: true, work_dir: '/wt' });
   assert.match(runAppOnly, /data-gate-tool="preview"/);
   assert.match(runAppOnly, /Run App…/);
+
+  const validation = gateToolsHtml({ approval_id: 'a1', run_app: true, work_dir: '/wt', diff_base: 'origin/main' }, { previewOnly: true });
+  assert.match(validation, /data-gate-tool="preview"/);
+  assert.doesNotMatch(validation, /data-gate-real|data-gate-tool="(?:diff|folder|shell)"/);
+  assert.equal(gateToolsHtml({ work_dir: '/wt' }, { previewOnly: true }), '');
 
   // the run chat's own event shape (camelCase) works the same way
   const camel = gateToolsHtml({ approvalId: 'a1', workDir: '/wt', diffBase: 'origin/main', localPreview: { command: 'npm start' } });
@@ -455,7 +460,7 @@ function loadMountGateSides() {
     errMsg: (e) => String(e?.message || e),
     // mountGateSides checks window.ArtifactsPanel, but calls the bare global ArtifactsPanel.mount
     ArtifactsPanel: artifactsPanel,
-    window: { ArtifactsPanel: artifactsPanel },
+    window: { ArtifactsPanel: artifactsPanel, DiffViewerModel: require('@craftorio/ui-kit/diff-viewer-model') },
     DiffViewer: { open: (opts) => diffViewerCalls.push(opts) },
   };
   vm.createContext(withI18n(sandbox));
@@ -472,7 +477,10 @@ test('mountGateSides: a simulated run (run.mock) never calls gate:changes, even 
   const { mountGateSides, sandbox, mounted } = loadMountGateSides();
   sandbox.state.runs.set('r1', {
     run: { mock: true },
-    events: [{ type: 'step.finished', output: { files_changed: [{ file: 'src/a.js' }, 'src/b.js'] } }],
+    events: [
+      { type: 'step.finished', output: { files_changed: ['obsolete.js'] } },
+      { type: 'step.finished', output: { files_changed: [{ file: 'src/a.js' }, { path: 'src/b.js' }] } },
+    ],
   });
   const root = { querySelectorAll: () => [fakeSide({ run: 'r1' })] };
   mountGateSides(root);
@@ -847,7 +855,7 @@ function loadGateCard() {
   };
   vm.createContext(withI18n(sandbox));
   sandbox.I18n = sandbox.I18n || { translated: (_k, d) => d };
-  vm.runInContext(`${esc}\n${facts}\n${keyOf}\n${fn('gateShapeRecommend')}\n${fn('gateShapeOf')}\n${fn('gateCardHtml')}\n${fn('gateFooterHtml')}\nthis.wholeCard = (runId, g) => gateCardHtml(runId, g) + gateFooterHtml(g);`, sandbox);
+  vm.runInContext(`${esc}\n${facts}\n${keyOf}\n${fn('gateShapeRecommend')}\n${fn('gateShapeOf')}\n${fn('gateRecommendationHtml')}\n${fn('gateCardHtml')}\n${fn('gateFooterHtml')}\nthis.wholeCard = (runId, g) => gateCardHtml(runId, g) + gateFooterHtml(g);`, sandbox);
   return sandbox.wholeCard;
 }
 

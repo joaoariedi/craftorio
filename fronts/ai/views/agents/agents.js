@@ -621,7 +621,7 @@
 
   registerView({
     id: 'agents',
-    nav: { label: 'Agents', order: 70, group: 'ai', icon: window.Icons.icon('bot') },
+    nav: { label: 'Agents', area: 'automation', icon: window.Icons.icon('bot') },
     markup: () => `
       <section id="view-agents" class="view hidden">
         <div class="page-head">

@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const I18n = require('@craftorio/shared/i18n');
 const { textOf } = require('@craftorio/ui-kit/test/mini-dom');
-const { loadPage, settle } = require('@craftorio/ui-kit/test/agent-chat-page-harness');
+const { activity } = require('./run-chat-harness');
 
 const RUN = 'r-110-scan';
 const T0 = Date.parse('2026-11-27T10:00:00.000Z');
@@ -42,12 +42,7 @@ async function chatText(lang, outputOf = scanOutput) {
     ev(1, 'step.started', { step_id: 'secret_scan', visit: 1, step_type: 'secret_scan', agent: null }),
     ev(2, 'step.finished', { step_id: 'secret_scan', visit: 1, output: JSON.parse(JSON.stringify(output)) }),
   ];
-  const page = await loadPage({ api: { runEvents: async () => events } });
-  page.sandbox.__lang = lang;
-  page.run('I18n.setLanguage(__lang)');
-  page.sandbox.openRunChat({ runId: RUN, workflow: 'fix', running: false });
-  await settle(20);
-  return textOf(page.$('#rc-messages')).replace(/\s+/g, ' ').trim();
+  return textOf(activity(events, lang).box).replace(/\s+/g, ' ').trim();
 }
 
 test.afterEach(() => I18n.setLanguage('en'));

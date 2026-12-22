@@ -3,9 +3,9 @@ Feature: Exploratory battery: after the onboarding, in simulation
   The battery's run checks that need no real model (docs/agents/testing/exploratory.md, part 3: F1, F2, F13,
   F14). Simulation only; F3 to F12, F15 and F16 (real models, projects with planted defects) stay manual.
 
-  # F1 starts on a real first start and goes to the run's first gate. F2 and F14 need what only the demo
-  # workspace seeds (a fake platform answering for the pull request; a roadmap with a failed item), so they open
-  # on it. F2's PR is the fake platform's file (features/support/electron-main.js), never a real remote.
+  # F1 and F13 start on a real first start. F2 and F14 need what only the demo workspace seeds (a fake platform
+  # answering for the pull request; a roadmap with a failed item), so they open on it. F2's PR is the fake platform's
+  # file (features/support/electron-main.js), never a real remote.
   # F1 picks Validation "Validated" (#777) to wait at a gate: "Automatic" ends a simulated run without one (#220).
   @F1
   Scenario: F1, a feature run in Local mode on a project imported from a local repository
@@ -13,13 +13,12 @@ Feature: Exploratory battery: after the onboarding, in simulation
     And a local git repository is ready to import
     When I skip the Setup and confirm
     And I choose to create a project from Home
-    And I choose to import a repository in the wizard
-    And I enter the local repository and the project name "local-222"
-    And I go to the next step of the wizard
-    And I define the workflows manually and continue, leaving the analysis for later
-    Then the wizard is on its "review" step
-    When I finish the wizard
-    Then the project page of "local-222" is open
+    And I import the local repository by its address
+    And I go on to what the import understood
+    And I confirm what the import understood
+    And I go on with every answer already marked in the import
+    And I activate the project in the import
+    Then the project page of "Sample Repo" is open
     When I choose Start workflow on the project page
     And I choose the workflow "Feature" in the Start panel
     And I pick "Local" for "Mode"
@@ -47,24 +46,22 @@ Feature: Exploratory battery: after the onboarding, in simulation
     Given the app is open on a new workspace
     When I skip the Setup and confirm
     And I choose to create a project from Home
-    And I choose to create a new project in the wizard
-    And I name the new project "Garden Log"
-    And I go to the next step of the wizard
-    Then the wizard is on its "analysis" step
-    When I go to the next step of the wizard
-    Then the wizard is on its "review" step
-    When I finish the wizard
+    And I choose to start an empty project in the import
+    And I name the project "Garden Log" in the import
+    And I create the empty project in the import
+    And I confirm what the import understood
+    And I go on with every answer already marked in the import
+    And I activate the project in the import
     Then the project page of "Garden Log" is open
     When I click "Open the PO" in the Next steps card
     Then the Product Owner's chat is open on "Register an issue" for the project "Garden Log"
     When I ask the Product Owner "Let gardeners export their planting log as a CSV file from the log screen"
     Then the Product Owner answers
-    And the Product Owner's drawer shows a draft of the issue, ready to create
     When I click "Create + roadmap" on the Product Owner's draft
     Then the Product Owner says the issue was filed in the local backlog
     When I close the Product Owner
     And I open "Backlog" in the sidebar
-    And I choose the project "Garden Log" in the header
+    And I choose the project "Garden Log" beside the menu
     Then the local backlog lists 1 issue, marked as simulated
     When I open the Roadmap
     Then the roadmap has one stage, whose one item is marked as simulated

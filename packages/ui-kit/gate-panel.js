@@ -59,8 +59,7 @@ function mountGateSides(root) {
     if (diff) {
       // the files the developer reported: a simulated run's only changes (#115), whatever git says
       // of its folder, and a real run's fallback when its worktree cannot be listed
-      const reported = (lastOutput(runId, (o) => Array.isArray(o.files_changed))?.files_changed || [])
-        .map((f) => String(typeof f === 'object' && f ? f.file || f.path || '' : f)).filter(Boolean);
+      const reported = window.DiffViewerModel.reportedFiles(state.runs.get(runId)?.events);
       const simulated = !!state.runs.get(runId)?.run?.mock;
       const showReported = () => panel.setExtras({ ...panel.extras, changes: reported.map((file) => ({ file, added: null, deleted: null })), changesReported: simulated ? 'simulated' : 'reported' });
       if (simulated) showReported(); // even empty: git's diff of the folder is not the simulation's
@@ -199,20 +198,42 @@ window.supervisorAnswerHtml = supervisorAnswerHtml;
 // the change, its E2E scenarios. The options, Confirm and the collapsed Details follow (gateOptionsHtml,
 // gateFooterHtml). No ✖ / ✔ in the text: the card's border colour says the status (gateStatusClass).
 // g: the gate record, its event or a run chat gate (shape, brief).
-function gateCardHtml(runId, g) {
-  const s = gateShapeOf(g);
-  const turns = gateNextTurnsHtml(runId, g);
+// The card's recommendation block: the option and who recommends it (#767: the Oracle, when its advice is the
+// gate's recommendation, run.js runGateAdvised), or why there is none; '' with neither.
+function gateRecommendationHtml(g, shape) {
+  const s = shape || gateShapeOf(g);
   const bySup = !g.shape && g.brief?.recommendation?.source === 'supervisor' || (!!g.supervisor && g.supervisor.answered !== false && !!g.supervisor.recommend);
+  const byOracle = s.recommend?.by === 'oracle';
   const label = s.recommend ? s.options.find((o) => o.key === s.recommend.key)?.label || s.recommend.key : '';
-  const recHtml = s.recommend
-    ? `<div class="gate-card-rec gate-recommendation" data-testid="gate-recommendation"><span${bySup ? ' data-testid="gate-supervisor-recommendation"' : ''}${s.recommend.reason ? ` title="${esc(s.recommend.reason)}"` : ''}><b>${bySup ? t('gate_panel.recommended_by_supervisor') : t('gate_panel.recommended')}</b> <b>${esc(label)}</b></span></div>`
+  const who = byOracle ? t('gate_panel.recommended_by_oracle') : bySup ? t('gate_panel.recommended_by_supervisor') : t('gate_panel.recommended');
+  return s.recommend
+    ? `<div class="gate-card-rec gate-recommendation" data-testid="gate-recommendation"${byOracle ? ' data-by="oracle"' : ''}><span${bySup && !byOracle ? ' data-testid="gate-supervisor-recommendation"' : ''}${s.recommend.reason ? ` title="${esc(s.recommend.reason)}"` : ''}><b>${who}</b> <b>${esc(label)}</b></span></div>`
     : s.noRecommendation ? `<div class="gate-card-rec gate-recommendation muted" data-testid="gate-recommendation"><b>${t('gate_panel.no_recommendation')}</b> ${esc(s.noRecommendation)}</div>` : '';
+}
+window.gateRecommendationHtml = gateRecommendationHtml;
+
+function gateCardHtml(runId, g, { decisionOnly = false, deferTurns = false } = {}) {
+  const s = gateShapeOf(g);
+  const turns = decisionOnly || deferTurns ? '' : gateNextTurnsHtml(runId, g);
+  const recHtml = gateRecommendationHtml(g, s);
   const supHtml = g.supervisor ? heldSupervisorAnswerHtml(g) : '';
   const before = s.before ? `<p class="gate-card-action small" data-testid="gate-before-answering"><b>${t('gate_panel.before_answering')}</b> ${esc(s.before)}</p>` : '';
-  const scenarios = gateTriesChange(g) ? gateScenariosHtml(runId, g) : '';
-  return `<div class="gate-card"><p class="gate-card-what" data-testid="gate-what" title="${esc(s.what)}">${esc(s.what)}</p>${recHtml}${supHtml}${before}${turns}${scenarios}</div>`;
+  const scenarios = !decisionOnly && gateTriesChange(g) ? gateScenariosHtml(runId, g) : '';
+  return `<div class="gate-card"><p class="gate-card-what" data-testid="gate-what" title="${esc(s.what)}">${esc(s.what)}</p>${decisionOnly && s.recommend ? '' : recHtml}${supHtml}${before}${turns}${scenarios}</div>`;
 }
 window.gateCardHtml = gateCardHtml;
+
+// Paint analyses in place to preserve the gate's selected choice and feedback in progress (#714).
+window.paintGateAnalyses = function paintGateAnalyses(box, analyses) {
+  for (const panel of box.querySelectorAll('[data-gate-analysis]')) {
+    const text = analyses.get(panel.dataset.gateAnalysis)?.text;
+    const body = panel.querySelector('[data-testid="gate-oracle-analysis"]');
+    if (text && body.textContent !== text) {
+      body.textContent = text;
+      panel.classList.remove('hidden');
+    }
+  }
+};
 
 // #320: what Continue will re-read, one entry per agent with an open session (session-cache.js
 // agentNextTurns: a handoff agent's closed session with its note counts as fresh): "Continue:
@@ -242,7 +263,10 @@ function gateReportParts(g) {
   const report = String(g.report || '');
   // #588: the Ship gate says to which branch the version goes and what goes up, by the branch's real name
   const shipHtml = g.ship?.target ? `<div class="gate-ship small" data-testid="gate-ship"><p><b>${esc(t('gate_panel.ship_goes_to'))}</b> <span class="badge mono" data-testid="ship-target-branch">${esc(g.ship.target)}</span></p>`
-    + `<pre class="gate-ship-commits" data-testid="ship-goes-up">${esc(g.ship.goes_up || '')}</pre></div>` : '';
+    + `<pre class="gate-ship-commits" data-testid="ship-goes-up">${esc(g.ship.goes_up || '')}</pre>`
+    // #613: what origin's work branch got while the suites ran (its own line, then the new changes)
+    + (g.ship.remote_moved ? `<pre class="gate-ship-commits" data-testid="release-remote-moved">${esc(g.ship.remote_moved)}</pre>` : '')
+    + '</div>' : '';
   if (!report) return { reportHtml: shipHtml, message };
   const html = typeof markdownHtml === 'function' ? markdownHtml(report) : `<pre>${esc(report)}</pre>`;
   return {
@@ -309,9 +333,10 @@ window.gateKeyOf = gateKeyOf;
 // The recommended option's key and reason, from the recorded shape or an older record's brief; null when it names
 // none of the options
 function gateShapeRecommend(s, b, options) {
-  const rec = s ? s.recommend && { key: gateKeyOf(s.recommend.option), reason: s.recommend.reason }
+  const rec = s ? s.recommend && { key: gateKeyOf(s.recommend.option), reason: s.recommend.reason, by: s.recommend.by }
     : b.recommendation?.answer && { key: b.recommendation.answer, reason: b.recommendation.reason };
-  return rec && options.some((o) => o.key === rec.key) ? { key: rec.key, reason: rec.reason || '' } : null;
+  // #767 by: 'oracle' when the Oracle's advice is the recommendation (run.js runGateAdvised)
+  return rec && options.some((o) => o.key === rec.key) ? { key: rec.key, reason: rec.reason || '', ...(rec.by ? { by: rec.by } : {}) } : null;
 }
 function gateShapeOf(g) {
   const s = g?.shape && typeof g.shape === 'object' ? g.shape : null;
@@ -366,8 +391,9 @@ function gateOptionsHtml(g, rows, attrsOf, { answered = false, chosenOf = () => 
   const name = `gate-pick-${String(g.approval_id || g.approvalId || '').replace(/\W/g, '')}-${++gateChoiceSeq}`;
   const row = (c, key, label, help) => {
     const on = !!rec && rec.key === key && !c.intent;
-    // the Recommended badge right after the label, inside the row's line (as in the mockups); the button's name stays the label
-    const badge = on ? ` <span class="badge gate-recommended-badge" data-testid="gate-recommended-badge">${esc(t('gate_panel.recommended_badge'))}</span>` : '';
+    // the Recommended badge right after the label, inside the row's line (as in the mockups); the button's name stays the label.
+    // #767 the Oracle's recommendation wears the Oracle's own badge (run-header.js renderRunOracle), never a second one
+    const badge = on && rec.by !== 'oracle' ? ` <span class="badge gate-recommended-badge" data-testid="gate-recommended-badge">${esc(t('gate_panel.recommended_badge'))}</span>` : '';
     return `<div class="gate-option${on ? ' recommended' : ''}" data-testid="gate-option"${on ? ' data-recommended="true"' : ''}><input type="radio" class="gate-option-radio" name="${name}" aria-label="${esc(label)}"${on ? ' checked' : ''}${answered ? ' disabled' : ''}>`
       + gateChoiceButtonHtml({ label, help, primary: on, chosen: chosenOf(c), badgeHtml: badge, helpTestId: 'gate-option-consequence', attrs: `${attrsOf(c)} aria-checked="${on}"${on ? ' data-recommended="true"' : ''}` })
       + `${on && rec.reason ? `<p class="gate-option-why small"><b>${esc(t('gate_panel.why_recommended'))}</b> ${esc(rec.reason)}</p>` : ''}</div>`;
@@ -381,7 +407,7 @@ window.gateOptionsHtml = gateOptionsHtml;
 // collapsed Details: the gate's report and release notes (#290, #224) first when it has them (extraHtml: the
 // release summary leads the Ship gate, #481), then one fact per item and its whole message folded once more
 // (fullHtml, "Full message").
-function gateFooterHtml(g, extraHtml = '', { answered = false, fullHtml = '' } = {}) {
+function gateFooterHtml(g, extraHtml = '', { answered = false, fullHtml = '', tools = '' } = {}) {
   const shape = gateShapeOf(g), facts = shape.details;
   // the row stays when the gate is answered: the run chat's in-place redraw is positional (#206), so the
   // Details the owner opened keeps its place and stays open. Confirm names the selected option ("Confirm: Stop the
@@ -389,7 +415,7 @@ function gateFooterHtml(g, extraHtml = '', { answered = false, fullHtml = '' } =
   const picked = shape.recommend ? shape.options.find((o) => o.key === shape.recommend.key)?.label || '' : '';
   // disabled until an option is selected (a gate without a recommendation pre-selects none; gatePickOption enables it)
   const confirm = answered ? '' : `<button type="button" class="btn primary gate-confirm" data-gate-confirm data-testid="gate-confirm" aria-label="${esc(t('gate_panel.confirm'))}"${picked ? '' : ' disabled'}>${esc(picked ? `${t('gate_panel.confirm')}: ${picked}` : t('gate_panel.confirm'))}</button>`;
-  return `<div class="gate-confirm-row">${confirm}</div><details class="run-gate-full gate-details" data-testid="gate-details"><summary class="small">${esc(facts.length ? t('gate_panel.details_count', { count: facts.length }) : t('gate_panel.details'))}</summary>`
+  return `<div class="gate-confirm-row">${confirm}${tools}</div><details class="run-gate-full gate-details" data-testid="gate-details"><summary class="small">${esc(facts.length ? t('gate_panel.details_count', { count: facts.length }) : t('gate_panel.details'))}</summary>`
     + `${extraHtml}${facts.length ? `<ul class="gate-details-list small">${facts.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : ''}`
     + `${fullHtml ? `<details class="gate-full-message"><summary class="small muted">${esc(t('gate_panel.full_message'))}</summary>${fullHtml}</details>` : ''}</details>`;
 }
@@ -585,7 +611,7 @@ function gateChoices(gate) {
 // Run App (#108) shows on every gate with `local_preview: true`, configured or not: without a
 // config it opens a setup prefilled from the worktree. Its state (running / stopped / failed),
 // Stop, the terminal toggle and Open URL are painted by paintGateApps from the run's events.
-function gateToolsHtml(g, { disabled = false, runId = g.run_id || g.runId || '' } = {}) {
+function gateToolsHtml(g, { previewOnly = false, disabled = false, runId = g.run_id || g.runId || '' } = {}) {
   const lp = g.local_preview || g.localPreview || null;
   const dir = g.work_dir || g.workDir || null;
   const base = dir ? g.diff_base || g.diffBase || null : null;
@@ -593,15 +619,19 @@ function gateToolsHtml(g, { disabled = false, runId = g.run_id || g.runId || '' 
   const off = disabled ? ' disabled' : '';
   const how = lp ? `${lp.install ? t('gate_panel.install_then', { install: lp.install }) : ''}${lp.command}` : '';
   const runApp = !!lp || (!!(g.run_app || g.runApp) && !!dir);
-  const run = runApp ? `<button type="button" class="btn sm" data-gate-tool="preview" title="${esc(lp ? t('gate_panel.how_in_dir_runs_in_simulation', { how, dir }) : t('gate_panel.asks_once_the_command_the_repository'))}"${off}>${esc(runAppLabel(lp))}</button>
+  if (previewOnly && !runApp) return '';
+  function previewControls() {
+    return `<button type="button" class="btn sm" data-gate-tool="preview" title="${esc(lp ? t('gate_panel.how_in_dir_runs_in_simulation', { how, dir }) : t('gate_panel.asks_once_the_command_the_repository'))}"${off}>${esc(runAppLabel(lp))}</button>
     <span class="gate-app-state" data-gate-app-state></span>
     <button type="button" class="btn sm ghost hidden" data-gate-tool="stop" title="${t('gate_panel.stop_this_run_s_app')}"${off}>${t('gate_panel.stop')}</button>
     <button type="button" class="btn sm ghost hidden" data-gate-tool="app-term" title="${t('gate_panel.show_or_hide_the_app_s')}"${off}>${t('gate_panel.terminal')}</button>
     <a class="small${lp?.url ? '' : ' hidden'}" data-gate-app-url href="${esc(lp?.url || '#')}" target="_blank" rel="noopener">${t('gate_panel.open')} ${esc(lp?.url || t('gate_panel.url'))}</a>
-    <label class="muted small" title="${t('gate_panel.the_copy_uses_your_real_workspace')}"><input type="checkbox" data-gate-real${off}> ${t('gate_panel.real_workspace')}</label>` : '';
-  const open = dir ? `<button type="button" class="btn sm ghost" data-gate-tool="folder" title="${esc(dir)}"${off}>${t('gate_panel.open_the_worktree')}</button>
+    ${previewOnly ? '' : `<label class="muted small" title="${t('gate_panel.the_copy_uses_your_real_workspace')}"><input type="checkbox" data-gate-real${off}> ${t('gate_panel.real_workspace')}</label>`}`;
+  }
+  const run = runApp ? previewControls() : '';
+  const open = !previewOnly && dir ? `<button type="button" class="btn sm ghost" data-gate-tool="folder" title="${esc(dir)}"${off}>${t('gate_panel.open_the_worktree')}</button>
     <button type="button" class="btn sm ghost" data-gate-tool="shell" title="${t('gate_panel.a_terminal_in_dir', { dir: esc(dir) })}"${off}>${t('gate_panel.terminal_there')}</button>` : '';
-  const diff = base ? `<button type="button" class="btn sm ghost" data-gate-tool="diff" title="${esc(t('gate_panel.review_the_branch_s_changes_since', { base, base2: base }))}"${off}>${t('gate_panel.show_the_diff')}</button>` : '';
+  const diff = !previewOnly && base ? `<button type="button" class="btn sm ghost" data-gate-tool="diff" title="${esc(t('gate_panel.review_the_branch_s_changes_since', { base, base2: base }))}"${off}>${t('gate_panel.show_the_diff')}</button>` : '';
   const more = runApp ? '<div class="gate-app-error error small hidden" data-gate-app-error></div><div class="gate-app-setup hidden" data-gate-setup></div>' : '';
   return `<div class="row gate-tools" data-dir="${esc(dir || '')}" data-approval="${esc(g.approval_id || g.approvalId)}" data-run="${esc(runId)}">${run}${diff}${open}${more}</div>`;
 }
@@ -698,6 +728,7 @@ function showRunAppSetup(setup, info, cfg, mode) {
   setup.dataset.project = info?.project?.id || '';
   setup.innerHTML = mode === 'confirm' ? runAppConfirmHtml(info, cfg) : runAppSetupHtml(info, cfg);
   setup.classList.remove('hidden');
+  if (setup.closest?.('.run-validation')) setup.scrollIntoView({ block: 'nearest' });
   const app = setup.querySelector('[data-setup-app]');
   if (app) app.onchange = () => showRunAppSetup(setup, info, info.suggestion.apps[+app.value], 'confirm');
   setup.onkeydown = (ev) => { if (ev.key === 'Escape') { setup.classList.add('hidden'); setup.closest('.gate-tools')?.querySelector('[data-gate-tool="preview"]')?.focus({ preventScroll: true }); } };
@@ -725,6 +756,10 @@ function toggleGateTerminal(runId, approval) {
   else { showDock(); activateTab(tab); }
 }
 
+function openWorktreeTerminal(runId, dir) {
+  return openTerminal({ kind: 'shell', runId, sessionId: dir, label: t('gate_panel.worktree'), open: (cols, rows) => api.termOpen({ kind: 'shell', folder: dir, cols, rows }) });
+}
+
 async function onGateTool(e, runId) {
   const b = e.target.closest('[data-gate-tool]');
   const box = b?.closest('.gate-tools');
@@ -734,7 +769,7 @@ async function onGateTool(e, runId) {
   try {
     if (b.dataset.gateTool === 'folder') await api.openPath(dir);
     else if (b.dataset.gateTool === 'shell') {
-      await openTerminal({ kind: 'shell', runId, sessionId: dir, label: t('gate_panel.worktree'), open: (cols, rows) => api.termOpen({ kind: 'shell', folder: dir, cols, rows }) });
+      await openWorktreeTerminal(runId, dir);
     } else if (b.dataset.gateTool === 'diff') {
       DiffViewer.open({ runId, approvalId: approval });
     } else if (b.dataset.gateTool === 'stop') {

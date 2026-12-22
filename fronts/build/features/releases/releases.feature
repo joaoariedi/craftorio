@@ -22,9 +22,9 @@ Feature: Releases
     And the project shipped the release "v0.9" with the issue "Export a run report as Markdown"
     When I open "Releases" in the sidebar
     Then the sidebar reads, top to bottom:
-      | entry        | items                                     |
-      | Code & Build | Backlog, Roadmap, PRs, Releases, Sessions |
-    And "Releases" comes right after "PRs" in the sidebar
+      | entry | items                                    |
+      | Build | Backlog, Roadmap, Pull requests, Releases |
+    And "Releases" comes right after "Pull requests" in the sidebar
     And the Releases list shows the release "v0.9" with its issues, cost and test results
     And the next release lists the issue "Crash when the workspace folder is renamed"
     When I write "Fixes the rename crash." in the next release's notes
@@ -38,14 +38,50 @@ Feature: Releases
   # raised 96 -> 97 for #588, the suite was at its limit: +1 phrase no existing one says (what goes up and the
   # target branch, one definition for both). The scenarios budget (23) is unchanged and the suite still has 22: this
   # scenario was extended, none added.
-  @issue-260 @issue-588
+  # #613: extended. A team release in Remote mode: the project works on develop and releases to main, with no
+  # version yet; develop holds #21 and #22, and origin/develop has 2 team changes (#31, #32) the local develop does
+  # not have. Before the first version the Releases screen counts what develop holds (never "0 commits" nor
+  # "0 issues"); the version is made from what the team has, so the Ship gate lists the team's #32 next to #21
+  # (production to the version); Ship opens the version's pull request to main, and waiting for its approval is a
+  # wait, not a failure. The seed replaces #588's one-branch demo (the base-as-production fallback is unit-tested).
+  # Budget (build/releases): see the scenario after this one.
+  @issue-260 @issue-588 @issue-613
   Scenario: A release run waits at the Ship gate offering Ship and Hold
     Given the app is open
+    And the demo project releases develop to main in "remote" mode with no version yet, develop holds the issues "#21" and "#22" main lacks, and origin/develop has 2 team changes not here
+    When I open "Releases" in the sidebar
+    Then the Releases screen counts the changes of the first version, not "0 commits" nor "0 issues"
     When I start a simulated run of the workflow "release.yaml"
     Then the run is running
     And a gate card waits for my approval
     And the gate card offers "Ship" and "Hold"
     And the gate card says what goes up since the last version and that it goes to the branch "main"
+    And the Ship gate lists what goes up to main with the issues "#21" and "#32"
+    When I choose "Ship" on the gate card
+    Then the run says "waiting for the team to approve the version" with the link to the version's pull request, not "The release was not shipped completely" nor "Try again"
+
+  # #613: a Local release whose origin is ahead asks first (a new path: a question before the suites). The person
+  # tests the local one: at Ship the gate lists what goes up (the local develop's #21 and #22 since main), says what
+  # the version leaves out (the team's 2 changes) and offers to test again or ship what was tested. A simulated run
+  # skips every transition `action:` (machine-actions.js runAction), so the scenario never depends on "Bring them"'s
+  # merge nor on the fetch before Ship: what origin got while the suites ran (remote_moved) is unit-tested
+  # (release-ship-gate-613). Budget (build/releases): scenarios 23 -> 24 (this scenario: no scenario walks a question
+  # before the suites); stepDefinitions 97 -> 103: the 5 #613 phrases of releases.steps.js (the team seed, the
+  # overview's counts, the question before the suites, what goes up with its issues, the approval wait) say what no
+  # definition of the suite says, and "the gate card says {string}" (features/steps/run-environment.steps.js) is
+  # reused for the first time.
+  @issue-613
+  Scenario: A Local release whose origin is ahead asks to bring the team's changes first, and Ship says what the version leaves out
+    Given the app is open
+    And the demo project releases develop to main in "local" mode with no version yet, develop holds the issues "#21" and "#22" main lacks, and origin/develop has 2 team changes not here
+    When I open "Releases" in the sidebar
+    And I click "Run the release checks" on the Releases screen
+    Then the run asks before any suite runs, recommending "Bring them"
+    And the gate card says "the team has 2 changes you do not have here"
+    When I choose "Test the local one" on the gate card
+    Then the Ship gate lists what goes up to main with the issues "#21" and "#22"
+    And the gate card offers "Test again" and "Ship"
+    And the gate card says "2 changes are not in this version"
 
   # #290: a release run that needed a fix gets a "Release summary" step before the Ship gate. The
   # simulated run is started with its unit suite red on the first round (the fix, then both suites
@@ -64,7 +100,7 @@ Feature: Releases
     Given the app is open
     And a simulated release run "v1.0" whose unit suite was red once is open
     And a gate card waits for my approval
-    When I open the run's Artifacts tab
+    When I open the run's artifact list in Deliveries and comparison
     And I filter the artifacts by "Reports"
     Then the artifacts list "release-summary.md"
 
@@ -87,7 +123,7 @@ Feature: Releases
     Given the app is open
     And the workspace has a git project "shop" tagged "1.1.0", "1.1.1" and "1.1.2" that shipped the release "1.1.2" with the issues "#12" and "#13"
     When I open "Releases" in the sidebar
-    And I choose the project "shop" in the header
+    And I choose the project "shop" beside the menu
     And I click "Show on the map" on the release "1.1.2"
     Then the city opens in a modal over the "Releases" screen
     And the city release header compares "1.1.1" to "1.1.2"
@@ -103,7 +139,7 @@ Feature: Releases
     Given the app is open
     And the workspace has a git project "shop" tagged "1.1.0", "1.1.1" and "1.1.2" that shipped the release "1.1.2" with the issues "#12" and "#13"
     When I open "Releases" in the sidebar
-    And I choose the project "shop" in the header
+    And I choose the project "shop" beside the menu
     And I click "Show on the map" on the release "1.1.2"
     And I pick the issue "#12" in the release's issue filter
     Then the city release header compares "1.1.1" to "1.1.2"
@@ -114,7 +150,7 @@ Feature: Releases
     Given the app is open
     And the workspace has a git project "shop" tagged "1.1.0", "1.1.1" and "1.1.2" that shipped the release "1.1.2" with the issues "#12" and "#13"
     When I open "Releases" in the sidebar
-    And I choose the project "shop" in the header
+    And I choose the project "shop" beside the menu
     And I click "Show on the map" on the release "1.1.2"
     And I pick "1.1.0" as the earlier tag of the release comparison
     Then the city release header compares "1.1.0" to "1.1.2"

@@ -181,7 +181,7 @@ test('#804 channel roadmap:item names keepPaused after confirmed, a flag', () =>
   const stub = new Proxy(function stub() {}, { get: () => stub, apply: () => undefined });
   const ctx = new Proxy({}, { get: (target, key) => (key === 'ws' ? null : stub) });
   const entry = require('@craftorio/engine/service/channels/roadmap')(ctx).find((e) => e.channel === 'roadmap:item');
-  assert.deepEqual([entry.method, entry.params], ['roadmapItem', ['projectId', 'itemId', 'action', 'confirmed', 'keepPaused']]);
+  assert.deepEqual([entry.method, entry.params], ['roadmapItem', ['projectId', 'itemId', 'action', 'confirmed', 'keepPaused', 'answer']]);
   assert.deepEqual(entry.schema.params.properties.keepPaused, { type: ['boolean', 'null'] });
 });
 

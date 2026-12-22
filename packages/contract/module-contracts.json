@@ -1,14 +1,15 @@
 {
  "modules": {
   "chat": "9b3e305dd79ffcd3",
+  "events": "42a5fa9998de28cb",
   "monitor": "98fe26320cdd72dc",
   "platform": "1e898debbcdaa959",
-  "project": "9e8ba389ecaad006",
-  "providers": "8f37db65193a811e",
-  "releases": "ddcdbd85d8277caa",
-  "run": "839f9f73cc59cd97",
+  "project": "9adcf2b86c25aa39",
+  "providers": "64c2d79c127183e5",
+  "releases": "62554b7411d4b050",
+  "run": "c1df08a4312d1b4f",
   "security": "e43acf83eac9abd1",
   "triggers": "981f17e052625f33",
-  "workspace": "de920eccdeb60a7e"
+  "workspace": "e8056a96fd3d4089"
  }
 }

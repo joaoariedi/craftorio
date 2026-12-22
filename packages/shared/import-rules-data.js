@@ -15,16 +15,21 @@
 //   { <ours>: [<theirs>, { <our option>: <theirs> }] }, names { <ours>: <theirs> } (the {name}s of the texts).
 // - IMPOSSIBLE: regras.json's `impossivel`, the fact combinations that do not happen (the check skips them).
 // - DATA: the names a text shows when the facts do not give them: the branches ({main}, {test}).
-// - EXAMPLE_NAMES: the names only the project can give (a file, a day, the platform, the repository, ...): a reason
-//   that names one the facts did not give is said by its `general` text instead.
+// - EXAMPLE_NAMES: the names only the project can give (a file, a day, the platform, the repository, the publications
+//   the platform counted and its name, #720 ...): a reason that names one the facts did not give is said by its
+//   `general` text instead.
+// - FROM_CORRECTION (#720): the reason of a recommendation whose rules read a fact the person corrected.
 // - QUESTIONS: in the order they are asked (regras.json's `perguntas`, the owner's and the settings' ones in between),
-//   each { id, title, short?, name?, variants?, options, asked?, appear?, notAskedWhen?, recommend, discouraged?,
-//   setting?, answersOf? }; title, short, name and every text below are catalog keys, their {name} filled from the
-//   facts' names and a plural one ({ one, other }) said for one person or for a team (the `changes` answer);
+//   each { id, title, short?, name?, variants?, options, asked, appear?, proof, recommend, discouraged?, setting?,
+//   answersOf? }; title, short, name and every text below are catalog keys, their {name} filled from the facts' names
+//   and a plural one ({ one, other }) said for one person or for a team (the `changes` answer);
 //   - a `when` (regras.json's `se`): { <fact>: [values], '@<question>': [options] }, all must hold; null in a list
 //     stands for an unknown fact; an '@' answer is the person's own, else the recommended option;
-//   - appear (`aparece`): when the question exists for the project, else hidden; asked (`pergunta`): it has its own
-//     screen, notAskedWhen (`menosSe`) when not;
+//   - appear (`aparece`): when the question exists for the project, else hidden; asked: true on every question (#720,
+//     owner 2026-12-12: every question that exists for the project has its own screen, none is filled in silently,
+//     and no fact skips one: regras.json's `pergunta` and `menosSe` are no longer followed);
+//   - proof (#720): the facts that prove the recommendation when its winning rule reads none (its last rule, with no
+//     `when`): the reading's proof shown with the recommended option;
 //   - options: [{ id, icon?, title, line?, name?, now?, appear?, variants? }] (`agora` is `now`: "Changed because now
 //     <now>"); an option's appear says when it exists for the project; variants (`variantes`): [{ when, <field>: key
 //     or null }], the first that holds replaces those fields (a question's own variants do the same for its title);
@@ -47,10 +52,15 @@
     ci: { from: 'PROFILE.ci' },
     folder: { values: ['none', 'with-remote', 'local-only'] },
     history: { values: ['yes', 'empty'] },
-    landing: { values: ['direct', 'reviewed'] },
+    landing: { values: ['direct', 'reviewed', 'fork'] },
     mainPublishes: { values: ['nothing', 'test', 'customers'] },
+    manifestMode: { values: ['local', 'remote', 'fork'] },
+    mergeHistory: { values: ['maintainer', 'bot', 'none'] },
+    mergePolicy: { values: ['maintainer', 'none'] },
     online: { values: [false, true] },
     people: { values: ['one', 'many'] },
+    platformCadence: { values: ['per-merge', 'unknown'] },
+    platformPublishes: { values: ['yes', 'no'] },
     previews: { values: ['no', 'yes'] },
     rc: { values: ['no', 'yes'] },
     releaseBranch: { values: ['main', 'production'], data: true },
@@ -143,20 +153,25 @@
     'next',
     'platform',
     'previewFile',
+    'provider',
+    'publications',
     'repo',
     'testFile',
   ];
 
-  const ALONE_OR_TEAM = ['local', 'remote'];
+  const DIRECT = ['local', 'team-direct'];
+  const REVIEWED = ['remote', 'solo-pr'];
+  const ALONE_OR_TEAM = [...DIRECT, ...REVIEWED];
   const TESTS = ['unit', 'unit+e2e'];
   const WITH_TEST_BRANCH = { '@test_environment': ['branch'], testBranch: ['yes'] };
 
   const QUESTIONS = [
     {
       id: 'source',
+      asked: true,
+      proof: ['folder'],
       title: `${K}source_title`,
       short: `${K}source_short`,
-      asked: true,
       appear: { folder: ['with-remote'] },
       options: [
         { id: 'repository', icon: 'mark-github', title: `${K}source_repository_title`, line: `${K}source_repository_line`, now: `${K}source_repository_now` },
@@ -170,6 +185,8 @@
     },
     {
       id: 'tasks',
+      asked: true,
+      proof: ['remote'],
       title: `${K}tasks_title`,
       short: `${K}tasks_short`,
       options: [
@@ -184,12 +201,15 @@
     {
       // the values of onboarding-model.js PROFILE.mode
       id: 'changes',
+      asked: true,
+      proof: ['people', 'landing'],
       title: `${K}changes_title`,
       short: `${K}changes_short`,
-      asked: true,
       setting: 'mode',
       options: [
         { id: 'local', icon: 'user', title: `${K}changes_local_title`, line: `${K}changes_local_line`, now: `${K}changes_local_now` },
+        { id: 'solo-pr', icon: 'pull-request', title: `${K}changes_solo-pr_title`, line: `${K}changes_solo-pr_line`, now: `${K}changes_solo-pr_now` },
+        { id: 'team-direct', icon: 'users', title: `${K}changes_team-direct_title`, line: `${K}changes_team-direct_line`, now: `${K}changes_team-direct_now` },
         { id: 'remote', icon: 'users', title: `${K}changes_remote_title`, line: `${K}changes_remote_line`, now: `${K}changes_remote_now` },
         {
           id: 'fork',
@@ -199,14 +219,19 @@
           name: `${K}changes_fork_name`,
           now: `${K}changes_fork_now`,
           appear: { canPush: ['no'] },
+          appearAlso: [{ landing: ['fork'] }, { manifestMode: ['fork'] }],
         },
       ],
       recommend: [
-        { when: { remote: ['platform'], canPush: ['no'], '@source': ['repository'] }, option: 'fork', unavailable: ['remote'], reason: `${K}changes_why_cannot_push`, general: `${K}changes_why_cannot_push_general` },
-        { when: { folder: ['with-remote'], '@source': ['folder'] }, option: 'local', unavailable: ['remote', 'fork'], reason: `${K}changes_why_only_folder`, general: `${K}changes_why_only_folder_general` },
-        { when: { remote: ['none'] }, option: 'local', unavailable: ['remote', 'fork'], reason: `${K}changes_why_only_here` },
-        { when: { remote: ['other'] }, option: 'local', unavailable: ['remote', 'fork'], reason: `${K}changes_why_other_server` },
+        { when: { landing: ['fork'] }, option: 'fork', reason: `${K}changes_why_upstream` },
+        { when: { remote: ['platform'], canPush: ['no'], '@source': ['repository'] }, option: 'fork', unavailable: [...REVIEWED, 'team-direct'], reason: `${K}changes_why_cannot_push`, general: `${K}changes_why_cannot_push_general` },
+        { when: { folder: ['with-remote'], '@source': ['folder'] }, option: 'local', unavailable: [...REVIEWED, 'fork'], reason: `${K}changes_why_only_folder`, general: `${K}changes_why_only_folder_general` },
+        { when: { remote: ['none', 'other'], people: ['many'], landing: ['direct'] }, option: 'team-direct', unavailable: [...REVIEWED, 'fork'], reason: `${K}changes_why_team-direct` },
+        { when: { remote: ['none'] }, option: 'local', unavailable: [...REVIEWED, 'fork'], reason: `${K}changes_why_only_here` },
+        { when: { remote: ['other'] }, option: 'local', unavailable: [...REVIEWED, 'fork'], reason: `${K}changes_why_other_server` },
         { when: { history: ['empty'] }, option: 'local', reason: `${K}changes_why_no_history` },
+        { when: { people: ['one'], landing: ['reviewed'] }, option: 'solo-pr', reason: `${K}changes_why_solo-pr` },
+        { when: { people: ['many'], landing: ['direct'] }, option: 'team-direct', reason: `${K}changes_why_team-direct` },
         { when: { people: ['many'], landing: ['reviewed'] }, option: 'remote', reason: `${K}changes_why_many_reviewed`, general: `${K}changes_why_many_reviewed_general` },
         { when: { people: ['many'] }, option: 'remote', reason: `${K}changes_why_many`, general: `${K}changes_why_many_general` },
         { option: 'local', reason: `${K}changes_why_one` },
@@ -214,9 +239,10 @@
     },
     {
       id: 'test_environment',
+      asked: true,
+      proof: ['testBranch', 'mainPublishes', 'previews'],
       title: `${K}test_environment_title`,
       short: `${K}test_environment_short`,
-      asked: true,
       // #595 (owner): a project that is not online is asked how people receive a new version instead (delivery)
       appear: { '@changes': ALONE_OR_TEAM, online: [true, null] },
       options: [
@@ -249,7 +275,7 @@
       ],
       recommend: [
         { when: { testBranch: ['yes'], testBranchPublishes: ['environment'] }, option: 'branch', reason: `${K}test_environment_why_test_branch`, general: `${K}test_environment_why_test_branch_general` },
-        { when: { previews: ['yes'], '@source': ['repository'] }, option: 'preview', reason: `${K}test_environment_why_preview`, general: `${K}test_environment_why_preview_general` },
+        { when: { remote: ['platform'], previews: ['yes'], '@source': ['repository'] }, option: 'preview', reason: `${K}test_environment_why_preview`, general: `${K}test_environment_why_preview_general` },
         { when: { testBranch: ['no'], mainPublishes: ['test'] }, option: 'branch', reason: `${K}test_environment_why_main_test`, general: `${K}test_environment_why_main_test_general` },
         { when: { testBranch: ['yes'] }, option: 'local', reason: `${K}test_environment_why_nothing_publishes` },
         { when: { mainPublishes: ['customers'] }, option: 'none', reason: `${K}test_environment_why_customers`, general: `${K}test_environment_why_customers_general` },
@@ -260,9 +286,10 @@
       // #595 (owner), not in regras.json: asked in place of the test environment; its options are a proposal the
       // owner has not seen, and no fact tells them apart yet (engine-gaps 1.19)
       id: 'delivery',
+      asked: true,
+      proof: ['online'],
       title: `${K}delivery_title`,
       short: `${K}delivery_short`,
-      asked: true,
       // an unknown `online` counts as online: the test environment is asked, not this
       appear: { '@changes': ALONE_OR_TEAM, online: [false] },
       options: [
@@ -275,9 +302,13 @@
     {
       // regras.json {main}: the production branch, by its real name
       id: 'production_branch',
+      asked: true,
+      proof: ['releaseBranch'],
       title: `${K}production_branch_title`,
       setting: 'releaseBranch',
       recommend: [
+        // #776: one story with "What I understood": the production branch found that publishes nothing yet says so
+        { when: { mainPublishes: ['nothing'] }, fromFact: 'releaseBranch', reason: `${K}production_branch_why_found_unpublished` },
         { fromFact: 'releaseBranch', reason: `${K}production_branch_why_found` },
         { fromData: 'main', reason: `${K}production_branch_why_default` },
       ],
@@ -285,6 +316,8 @@
     {
       // regras.json {cai}: where a ready change lands, the test branch after "Sim" from it or "testo no computador"
       id: 'work_branch',
+      asked: true,
+      proof: ['baseBranch'],
       title: `${K}work_branch_title`,
       setting: 'baseBranch',
       recommend: [
@@ -296,11 +329,11 @@
     },
     {
       id: 'when_release',
+      asked: true,
+      proof: ['mainPublishes', 'versions'],
       title: `${K}when_release_title`,
       short: `${K}when_release_short`,
       variants: [{ when: WITH_TEST_BRANCH, title: `${K}when_release_title_test`, short: `${K}when_release_short_test` }],
-      asked: true,
-      notAskedWhen: [{ versions: ['none'], mainPublishes: ['nothing'] }, { '@test_environment': ['local'] }],
       appear: { '@changes': ALONE_OR_TEAM },
       options: [
         { id: 'decide', icon: 'tag', title: `${K}when_release_decide_title`, line: `${K}when_release_decide_line`, name: `${K}when_release_decide_name`, now: `${K}when_release_decide_now` },
@@ -321,7 +354,10 @@
           name: `${K}when_release_each_name`,
           now: `${K}when_release_each_now`,
           appear: { '@test_environment': ['branch', 'preview', 'none'] },
-          variants: [{ when: WITH_TEST_BRANCH, title: `${K}when_release_each_title_test`, line: `${K}when_release_each_line_test`, now: `${K}when_release_each_now_test` }],
+          variants: [
+            { when: WITH_TEST_BRANCH, title: `${K}when_release_each_title_test`, line: `${K}when_release_each_line_test`, now: `${K}when_release_each_now_test` },
+            { when: { platformCadence: ['per-merge'] }, title: `${K}when_release_each_title_test` },
+          ],
         },
         {
           id: 'date',
@@ -334,6 +370,7 @@
         },
       ],
       recommend: [
+        { when: { platformCadence: ['per-merge'], versions: ['none', null], tests: [...TESTS, 'few', null], '@test_environment': ['branch', 'preview', 'none'] }, option: 'each', reason: `${K}when_release_why_each_proof`, general: `${K}when_release_why_each` },
         { when: { versions: ['per-merge'], tests: ['none'] }, option: 'decide', reason: `${K}when_release_why_each_no_tests` },
         { when: { versions: ['per-merge'], '@test_environment': ['local'] }, option: 'decide', reason: `${K}when_release_why_each_local` },
         { when: { versions: ['per-merge'] }, option: 'each', reason: `${K}when_release_why_each` },
@@ -344,9 +381,11 @@
     },
     {
       id: 'promote',
+      asked: true,
+      proof: ['releaseBranches'],
       title: `${K}promote_title`,
       short: `${K}promote_short`,
-      appear: { '@changes': ['remote'], '@test_environment': ['branch', 'local'], testBranch: ['yes'] },
+      appear: { '@changes': REVIEWED, '@test_environment': ['branch', 'local'], testBranch: ['yes'] },
       options: [
         { id: 'direct', icon: 'arrow-up', title: `${K}promote_direct_title`, line: `${K}promote_direct_line`, name: `${K}promote_direct_name`, now: `${K}promote_direct_now` },
         {
@@ -359,12 +398,14 @@
         },
       ],
       recommend: [
-        { when: { releaseBranches: ['yes'], '@changes': ['remote'], '@test_environment': ['branch', 'local'] }, option: 'release-branch', reason: `${K}promote_why_release_branches` },
+        { when: { releaseBranches: ['yes'], '@changes': REVIEWED, '@test_environment': ['branch', 'local'] }, option: 'release-branch', reason: `${K}promote_why_release_branches` },
         { option: 'direct', reason: `${K}promote_why_direct` },
       ],
     },
     {
       id: 'release_candidate',
+      asked: true,
+      proof: ['rc'],
       title: `${K}release_candidate_title`,
       short: `${K}release_candidate_short`,
       name: `${K}release_candidate_name`,
@@ -384,6 +425,8 @@
       // not in regras.json as a question: the project's release style (onboarding-model.js CHOICES.release, its
       // labels), said in one line from the answers above ("its path is not asked, it follows from the answers")
       id: 'release',
+      asked: true,
+      proof: ['versions'],
       title: `${K}release_title`,
       setting: 'release',
       answersOf: {
@@ -398,6 +441,7 @@
         { id: 'rc-stable', title: 'onboarding.choice_release_rc_stable' },
       ],
       recommend: [
+        { when: { versions: ['train'], '@when_release': ['date'] }, option: 'train', reason: `${K}release_why_date` },
         { when: { '@release_candidate': ['on'] }, option: 'rc-stable', reason: `${K}release_why_rc` },
         { when: { '@when_release': ['each'] }, option: 'per-merge', reason: `${K}release_why_each` },
         { when: { '@when_release': ['date'] }, option: 'train', reason: `${K}release_why_date` },
@@ -406,6 +450,8 @@
     },
     {
       id: 'publisher',
+      asked: true,
+      proof: ['tagPublishes'],
       title: `${K}publisher_title`,
       short: `${K}publisher_short`,
       appear: { tagPublishes: ['yes'], '@changes': ALONE_OR_TEAM },
@@ -420,6 +466,8 @@
     },
     {
       id: 'test_order',
+      asked: true,
+      proof: ['tests'],
       title: `${K}test_order_title`,
       short: `${K}test_order_short`,
       options: [
@@ -436,6 +484,8 @@
     },
     {
       id: 'ask_first',
+      asked: true,
+      proof: ['sensitive'],
       title: `${K}ask_first_title`,
       short: `${K}ask_first_short`,
       setting: 'ask_first',
@@ -450,14 +500,24 @@
       ],
     },
     {
-      // the option ids are the push_after_merge setting's values (a Local project only)
+      // the option ids are the push_after_merge setting's values (a Local project only); #865: a repository the person
+      // cannot push to (worked on locally, the fork offer's "Work locally") never pushes: "yes" does not exist for it
       id: 'push',
+      asked: true,
+      proof: ['tests', 'mainPublishes'],
       title: `${K}push_title`,
       short: `${K}push_short`,
       setting: 'push_after_merge',
-      appear: { '@changes': ['local'], remote: ['platform', 'other'], '@source': ['repository'] },
+      appear: { '@changes': DIRECT, remote: ['platform', 'other'], '@source': ['repository'] },
       options: [
-        { id: 'no', icon: 'desktop', title: `${K}push_no_title`, line: `${K}push_no_line`, now: `${K}push_no_now` },
+        {
+          id: 'no',
+          icon: 'desktop',
+          title: `${K}push_no_title`,
+          line: `${K}push_no_line`,
+          now: `${K}push_no_now`,
+          variants: [{ when: { canPush: ['no'] }, line: `${K}push_no_line_cannot_push` }],
+        },
         {
           id: 'yes',
           icon: 'arrow-up',
@@ -468,6 +528,7 @@
         },
       ],
       recommend: [
+        { when: { canPush: ['no'] }, option: 'no', unavailable: ['yes'], reason: `${K}push_why_cannot_push`, general: `${K}push_why_cannot_push_general` },
         { when: { tests: ['none'] }, option: 'no', reason: `${K}push_why_no_tests` },
         { when: { '@test_environment': ['branch', 'local'], testBranch: ['yes'] }, option: 'yes', reason: `${K}push_why_test_branch` },
         { when: { mainPublishes: ['customers'] }, option: 'no', reason: `${K}push_why_customers` },
@@ -478,9 +539,10 @@
     {
       // the setting only has on and off (auto_merge.enabled, engine-gaps 2.3): both "yes" options turn it on
       id: 'ai_merge',
+      asked: true,
+      proof: ['tests', 'ci'],
       title: `${K}ai_merge_title`,
       short: `${K}ai_merge_short`,
-      asked: true,
       setting: 'auto_merge.enabled',
       options: [
         { id: 'see_first', icon: 'eye', title: `${K}ai_merge_see_first_title`, line: `${K}ai_merge_see_first_line`, now: `${K}ai_merge_see_first_now` },
@@ -495,12 +557,18 @@
         { id: 'always', icon: 'play', title: `${K}ai_merge_always_title`, line: `${K}ai_merge_always_line`, now: `${K}ai_merge_always_now`, appear: { '@changes': ALONE_OR_TEAM } },
       ],
       recommend: [
+        { when: { landing: ['fork'] }, option: 'see_first', unavailable: ['ask_when_unsure', 'always'], reason: `${K}ai_merge_why_fork` },
         { when: { '@changes': ['fork'] }, option: 'see_first', reason: `${K}ai_merge_why_fork` },
+        { when: { mergePolicy: ['maintainer'] }, option: 'see_first', reason: `${K}ai_merge_why_merge_policy` },
+        { when: { mergeHistory: ['maintainer'] }, option: 'see_first', reason: `${K}ai_merge_why_merge_history` },
         { when: { tests: ['none'] }, option: 'see_first', reason: `${K}ai_merge_why_no_tests` },
         { when: { '@test_environment': ['none'], mainPublishes: ['customers'] }, option: 'see_first', reason: `${K}ai_merge_why_customers` },
         { when: { tests: ['few'] }, option: 'see_first', reason: `${K}ai_merge_why_few` },
-        { when: { '@changes': ['remote'], ci: ['pr+release'], tests: TESTS }, option: 'ask_when_unsure', reason: `${K}ai_merge_why_team_ci` },
-        { when: { '@changes': ['local'], '@test_environment': ['branch', 'local'], testBranch: ['yes'], tests: TESTS }, option: 'ask_when_unsure', reason: `${K}ai_merge_why_test_branch` },
+        // #772: "Yes" needs positive evidence (robots merge in the history; a manifest's auto_merge is decided before the
+        // rules); tests and CI with no sign of who merges is the safe default, a person looks first
+        { when: { '@changes': ['remote'], ci: ['pr+release'], tests: TESTS, mergeHistory: ['bot'] }, option: 'ask_when_unsure', reason: `${K}ai_merge_why_merge_bot` },
+        { when: { '@changes': ['remote'], ci: ['pr+release'], tests: TESTS }, option: 'see_first', reason: `${K}ai_merge_why_merger_unknown` },
+        { when: { '@changes': DIRECT, '@test_environment': ['branch', 'local'], testBranch: ['yes'], tests: TESTS }, option: 'ask_when_unsure', reason: `${K}ai_merge_why_test_branch` },
         { option: 'see_first', reason: `${K}ai_merge_why_start` },
       ],
       // #595 (owner): with no tests the AI may still merge alone when the person chooses it, said in one sentence
@@ -513,6 +581,7 @@
 
   const WAYS = [
     { when: { '@changes': ['fork'] }, name: `${K}way_fork` },
+    { when: { '@changes': ['solo-pr'] }, name: `${K}way_github_flow` },
     { when: { '@changes': ['remote'], '@test_environment': ['branch', 'local'], '@promote': ['release-branch'] }, name: `${K}way_git_flow` },
     { when: WITH_TEST_BRANCH, name: `${K}way_environment_branches` },
     { when: { '@test_environment': ['local'] }, name: `${K}way_test_and_main` },
@@ -531,9 +600,12 @@
     DATA,
     EXAMPLE_NAMES,
     FACT_VALUES,
+    FROM_CORRECTION: `${K}why_from_correction`,
     IMPOSSIBLE,
     QUESTIONS,
     SAFE,
+    modeOfChanges: (option) => ({ 'solo-pr': 'remote', 'team-direct': 'local' })[option] || option,
+    teamOfChanges: (option) => option === 'remote' || option === 'team-direct',
     WAYS,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;

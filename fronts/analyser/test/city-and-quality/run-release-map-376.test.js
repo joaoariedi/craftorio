@@ -31,6 +31,7 @@ function renderSummary(run, { releases = async () => ({ releases: [] }), cityRel
   };
   const ProjectCityRelease = { showRelease: (projectId, req) => shown.push(JSON.parse(JSON.stringify({ projectId, req }))) };
   const window = cityRelease ? { ProjectCityRelease } : {};
+  window.Icons = require('@craftorio/ui-kit/icons');
   const sandbox = {
     window,
     ProjectCityRelease: window.ProjectCityRelease,
@@ -72,7 +73,7 @@ function renderSummary(run, { releases = async () => ({ releases: [] }), cityRel
   vm.createContext(sandbox);
   // the tab row's actions (redesign 2026-11-28, views/run/run-header.js): at most two buttons, the rest in its ⋮ menu
   const headerSrc = fs.readFileSync(pageFileOf('views/run/run-header.js'), 'utf8');
-  const helpers = ['runActionsHtml', 'runActionPlan', 'runActionButton', 'runActionsMenuHtml', 'replayMap', 'releaseMap']
+  const helpers = ['setRunActions', 'runActionsHtml', 'runActionPlan', 'runActionButton', 'runActionsMenuHtml', 'runTerminalFolder', 'canAskRunOracle', 'replayMap', 'releaseMap']
     .map((name) => new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`).exec(headerSrc)?.[0] || assert.fail(`${name} not found in views/run/run-header.js`));
   vm.runInContext(`${helpers.join('\n')}\n${fn[0]}\nrenderRunSummary();`, sandbox);
   return { ids: [...buttons.keys()], click: (id) => buttons.get(id).onclick(), shown };

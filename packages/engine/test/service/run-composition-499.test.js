@@ -97,7 +97,8 @@ const DEPS_OUTPUT = {
 };
 const NOTES_OUTPUT = {
   kind: 'release_notes', status: 'skipped', notes: '', files: [], written: false, commit: null,
-  message: "No product release: no release notes are written (they are the products' changelogs).",
+  // #685: a project with no products is a single one; this one has no CHANGELOG.md, so none is written nor created
+  message: 'The project has no CHANGELOG.md: no release notes are written (none is created). Add a CHANGELOG.md to get a ## [3.2.0] section with each release.',
 };
 
 test('#499 a run the service starts runs the security and release steps and renders their filters', LIMIT, async (t) => {

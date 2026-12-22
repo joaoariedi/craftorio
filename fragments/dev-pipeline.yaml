@@ -4,7 +4,8 @@
 # (the wiring the interview's answers choose), which win over the body's (packages/engine/engine/run/load.js,
 # expandFragments). The project's facts (test command, languages, skills) are in the composed
 # workflow's agents, not here. The bodies read only the inputs task, issue and base_branch and the
-# steps develop, code_review, suite, e2e, verify_change, validate and secret_scan (#49, fix.yaml only).
+# steps develop, code_review, build (#578, chore.yaml's `type: check`), suite, e2e, verify_change, validate and
+# secret_scan (#49, fix.yaml only).
 
 steps:
   develop:
@@ -20,7 +21,8 @@ steps:
       {% for f in steps.code_review.output.findings %}- {{ f }}
       {% endfor %}{% endif %}{% set sec_blockers = steps | review_security_findings | security_blockers %}{% if sec_blockers | length %}The security review found these blocking security findings (#203: critical or high, high confidence, a concrete exploit):
       {% for f in sec_blockers %}- {{ f.cwe }} ({{ f.severity }}) {{ f.file }}{% if f.line %}:{{ f.line }}{% endif %}: {{ f.exploit }}. Fix: {{ f.fix }}
-      {% endfor %}{% endif %}{% if steps.suite.output and steps.suite.output.status not in ['pass', 'not_run'] %}The test suite failed: {{ steps.suite.output.message }}
+      {% endfor %}{% endif %}{% if steps.build.output and steps.build.output.status == 'fail' %}The build failed: {{ steps.build.output.message }}
+      {% endif %}{% if steps.suite.output and steps.suite.output.status not in ['pass', 'not_run'] %}The test suite failed: {{ steps.suite.output.message }}
       {% endif %}{% if steps.e2e.output and steps.e2e.output.status != 'pass' %}The E2E suite failed: {{ steps.e2e.output.message }}
       {% endif %}{% if steps.verify_change.output and steps.verify_change.output.verdict == 'not_verified' %}The verifier could not confirm the change: {{ steps.verify_change.output.evidence }}
       {% endif %}{% if steps.validate.output and steps.validate.output.feedback %}The owner's note: {{ steps.validate.output.feedback }}
@@ -28,6 +30,7 @@ steps:
       Write or update the tests the change needs, run the focused tests (not the whole suite: the
       run's suite step runs it), commit on the branch and answer with the branch, a short summary and
       the files you changed. Never push.
+      {{ worktree_dir | check_before_answer(inputs.check_command) }}
     output_schema:
       type: object
       required: [branch, summary, files_changed]
@@ -80,11 +83,19 @@ steps:
     display: Test suite
     scope: module
 
-  # #630: the project's E2E command after the unit suite (tests unit+e2e; the composition writes the command)
+  # #630: the project's E2E command after the unit suite (tests unit+e2e; the composition writes the command).
+  # #619 (owner 2026-12-11): every workflow that changes code runs it, entered from its green unit suite when
+  # `inputs | e2e_due(worktree_dir)` holds (packages/engine/engine/e2e-wide.js). Its command is feature.yaml's:
+  # e2e_selection full (the default) the project's E2E command with no filter; changed adds --changed <base>
+  # and the issue/@smoke grep; smoke the grep only. A scenario red on the base too is pre-existing (the suite
+  # step's base check, #211) and never counts; a red only outside the change (in_change 0) takes no round of fixes.
+  # #580: `--` and `--changed` only for a package script; a framework's own command takes --grep as is
   e2e:
     type: suite
     display: E2E suite
     scope: full
+    command: '{% set e2e = inputs.e2e_command or "npm run test:e2e" %}{% set args = e2e | script_args %}{% if inputs.e2e_selection == "full" or not inputs.e2e_selection %}{{ e2e }}{% else %}{{ e2e }} {{ args }}{% if args and inputs.e2e_selection != "smoke" %}--changed "{{ inputs.base_branch or "main" }}" {% endif %}--grep "{% for n in inputs | issue_numbers %}@issue-{{ n }}(?![0-9])|{% endfor %}@smoke"{% endif %}'
+    scenario_selection: "{{ inputs.e2e_selection }}"
 
   verify_change:
     display: Final verification
@@ -125,19 +136,23 @@ steps:
   verify_failed:
     type: human_approval
     kind: escalation   # the supervisor on call tries first
+    lands_red: approve   # #729: the Oracle names it only when the red is on the base
     display: Verification failed
     # #71: a suite that could not run, or had nothing to run, is not a failed round of fixes. A run
     # resumed at this gate has no previous_step: the steps with rounds of their own are the ones named,
     # as in fix's route. #573: test files with no known command (`no_command`) ask too, by default
-    recommend: "{% if steps.suite.output.status == 'blocked' and previous_step not in ['code_review', 'verify_change'] %}reject: {% filter translated('engine.verify_failed_recommend_blocked', { reason: steps.suite.output.reason | one_line(120) }) %}fix what kept the suite from running ({{ steps.suite.output.reason | one_line(160) }}), then resume the run.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['code_review', 'verify_change'] %}{% filter translated('engine.verify_failed_recommend_no_tests') %}only the owner answers (they set no_tests to ask). The project has no tests, so nothing was tested; Approve goes on without tests.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and previous_step not in ['code_review', 'verify_change'] %}{% filter translated('engine.verify_failed_recommend_no_command') %}only the owner answers (they set no_tests to ask). No known command runs the project's test files, so nothing was tested.{% endfilter %}{% endif %}"
+    recommend: "{% if steps.suite.output.status == 'blocked' and previous_step not in ['code_review', 'verify_change'] %}reject: {% filter translated('engine.verify_failed_recommend_blocked', { reason: steps.suite.output.reason | one_line(120) }) %}fix what kept the suite from running ({{ steps.suite.output.reason | one_line(160) }}), then resume the run.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran and previous_step not in ['code_review', 'verify_change'] %}{% filter translated('engine.verify_failed_recommend_none_ran') %}only the owner answers (no_tests is set to ask). No test ran, so nothing was tested; Approve goes on without tests.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['code_review', 'verify_change'] %}{% filter translated('engine.verify_failed_recommend_no_tests') %}only the owner answers (they set no_tests to ask). The project has no tests, so nothing was tested; Approve goes on without tests.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and previous_step not in ['code_review', 'verify_change'] %}{% filter translated('engine.verify_failed_recommend_no_command') %}only the owner answers (they set no_tests to ask). No known command runs the project's test files, so nothing was tested.{% endfilter %}{% elif previous_step == 'e2e' and steps.e2e.output.status == 'fail' and steps.e2e.output.in_change == 0 %}approve: {% filter translated('engine.verify_failed_recommend_e2e_outside') %}the E2E scenarios that fail are not this run's (red or hung on the base too); the change lands reported as not tested green.{% endfilter %}{% endif %}"
     message: |
       {% if steps.suite.output.status == 'blocked' and previous_step not in ['code_review', 'verify_change'] %}{% filter translated('engine.verify_failed_could_not_run', { reason: steps.suite.output.reason }) %}The project's test suite could not run, so the change is not tested: {{ steps.suite.output.reason }}{% endfilter %}
+      {% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran and previous_step not in ['code_review', 'verify_change'] %}{{ steps.suite.output.message }}
       {% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['code_review', 'verify_change'] %}{% filter translated('engine.verify_failed_no_tests') %}The project has no tests, so nothing was tested (the input `no_tests: ask` asks you before the run goes on).{% endfilter %}
       {% elif steps.suite.output.status == 'not_run' and previous_step not in ['code_review', 'verify_change'] %}{% filter translated('engine.verify_failed_no_command') %}The project has test files but no known command to run them, so nothing was tested (the input `no_tests: ask` asks you before the run goes on). Set the workflow's `test_command` input to run them.{% endfilter %}
+      {% elif previous_step == 'e2e' and steps.e2e.output.status == 'fail' and steps.e2e.output.in_change == 0 %}{% filter translated('engine.verify_failed_e2e_outside', { failed: steps.e2e.output.failed }) %}The E2E suite is red only outside the change: its {{ steps.e2e.output.failed }} failing scenario(s) fail or hang on the base too. They are not this run's red, so no round of fixes was spent on them.{% endfilter %}
       {% else %}{% filter translated('engine.verify_failed_red') %}The change still does not pass its checks after the rounds of fixes.{% endfilter %}
       {% endif %}
       {% if steps.verify_change.output %}{% filter translated('engine.verify_failed_claim', { claim: steps.verify_change.output.claim }) %}Claim: {{ steps.verify_change.output.claim }}{% endfilter %}
       {% filter translated('engine.verify_failed_observed', { evidence: steps.verify_change.output.evidence }) %}Observed: {{ steps.verify_change.output.evidence }}{% endfilter %}{% endif %}
+      {% if steps.build.output and steps.build.output.status == 'fail' %}{% filter translated('engine.verify_failed_build', { message: steps.build.output.message }) %}Build: {{ steps.build.output.message }}{% endfilter %}{% endif %}
       {% if steps.suite.output %}{% filter translated('engine.verify_failed_tests', { message: steps.suite.output.message }) %}Tests: {{ steps.suite.output.message }}{% endfilter %}{% endif %}
       {% if steps.e2e.output %}E2E: {{ steps.e2e.output.message }}{% endif %}
       {% if steps.suite.output.status == 'not_run' and previous_step not in ['code_review', 'verify_change'] %}{% filter translated('engine.verify_failed_answers_no_tests') %}Approve to go on without tests; reject to stop the run as failed (its branch keeps the work).{% endfilter %}{% else %}{% filter translated('engine.verify_failed_answers') %}Approve to let it land anyway; reject to stop the run as failed (its branch keeps the work).{% endfilter %}{% endif %}

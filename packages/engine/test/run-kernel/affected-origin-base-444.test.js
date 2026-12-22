@@ -35,9 +35,9 @@ function repoWithOriginOnlyBase(t) {
   return repo;
 }
 
-test('#444 the affected round lists the changed files through origin/<base> when the base exists only on origin', (t) => {
+test('#444 the affected round lists the changed files through origin/<base> when the base exists only on origin', async (t) => {
   const repo = repoWithOriginOnlyBase(t);
-  const sel = load().real().affectedTests({ root: repo, base: 'ci-explore' });
+  const sel = await load().real().affectedTests({ root: repo, base: 'ci-explore' });
   assert.doesNotMatch(sel.why, /could not be listed/, sel.why);
   assert.equal(sel.mode, 'affected', sel.why);
   assert.deepEqual(sel.changed, ['src/a.js']);

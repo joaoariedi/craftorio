@@ -10,7 +10,7 @@
 // Locators are roles and data-testid only (skills/ui-conventions).
 //
 // What the screens expose (the renderer's contract for these steps; NEW for #161, the developer adds them):
-// - on the Quality and Security tabs (inside the visible tab panel of data-testid="project-page"):
+// - on the Quality and Security tabs (inside the visible panel of data-testid="project-page"):
 //   - data-testid="po-queue": the "prioritized, waiting for the Product Owner" box, its text saying "waiting for the
 //     Product Owner", with data-testid="po-queue-count" (the number of waiting issues of that tab);
 //   - data-testid="po-queue-plan": the button "Plan with the Product Owner (n)" (its accessible name starts so);
@@ -32,6 +32,7 @@ const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
+const { expectProjectScreen, projectPage } = require('../../../../features/support/project-page');
 
 Given('prioritizing uses the quick rule', async ({ e2e }) => {
   const file = path.join(e2e.scratch, 'workspace', 'settings.json');
@@ -44,15 +45,9 @@ const WAITING = /waiting for the Product Owner/i;
 const ESTIMATE = /≈\s*(US\$\s*\d|[\d.,]+\s*[kKMB]?\s*tokens)|no estimate yet/i;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const visible = (locator) => locator.filter({ visible: true });
-const projectPage = (page) => visible(page.getByTestId('project-page')).first();
 const queue = (page) => visible(projectPage(page).getByTestId('po-queue')).first();
 const planButton = (page) => visible(projectPage(page).getByTestId('po-queue-plan')).first();
 const poDrawer = (page) => page.getByRole('complementary', { name: 'Product Owner', exact: true });
-
-async function expectTabSelected(page, tab) {
-  const button = projectPage(page).getByRole('tablist').getByRole('tab', { name: new RegExp(`^\\s*${escapeRe(tab)}\\b`, 'i') });
-  await expect(button).toHaveAttribute('aria-selected', 'true', { timeout: LOAD_TIMEOUT });
-}
 
 Then('the Health finding {string} says it is waiting for the Product Owner', async ({ e2e }, title) => {
   const row = visible(projectPage(e2e.window).locator('#project-panel-health')).first()
@@ -62,7 +57,7 @@ Then('the Health finding {string} says it is waiting for the Product Owner', asy
 });
 
 Then('the {string} project tab shows {int} issue(s) waiting for the Product Owner', async ({ e2e }, tab, n) => {
-  await expectTabSelected(e2e.window, tab);
+  await expectProjectScreen(e2e.window, tab);
   const box = queue(e2e.window);
   await expect(box).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect(box).toContainText(WAITING);
@@ -70,7 +65,7 @@ Then('the {string} project tab shows {int} issue(s) waiting for the Product Owne
 });
 
 Then('the {string} project tab offers {string}', async ({ e2e }, tab, label) => {
-  await expectTabSelected(e2e.window, tab);
+  await expectProjectScreen(e2e.window, tab);
   const button = planButton(e2e.window);
   await expect(button).toHaveRole('button', { timeout: LOAD_TIMEOUT });
   await expect(button).toHaveAccessibleName(new RegExp(`^\\s*${escapeRe(label)}`, 'i'), { timeout: LOAD_TIMEOUT });
@@ -85,7 +80,7 @@ Then('planning with the Product Owner shows its cost estimate or says there is n
 });
 
 When('I click {string} on the {string} project tab', async ({ e2e }, label, tab) => {
-  await expectTabSelected(e2e.window, tab);
+  await expectProjectScreen(e2e.window, tab);
   const button = planButton(e2e.window);
   await expect(button).toHaveAccessibleName(new RegExp(`^\\s*${escapeRe(label)}`, 'i'), { timeout: LOAD_TIMEOUT });
   await button.click();

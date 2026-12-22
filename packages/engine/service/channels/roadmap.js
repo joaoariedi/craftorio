@@ -120,7 +120,7 @@ module.exports = (ctx) => {
     return withEdit(projectId, edit);
   };
   return [
-    { channel: 'roadmap:get', method: 'getRoadmap', params: ['projectId'], schema: { params: ON_PROJECT, result: OBJECT }, fn: ({ projectId }) => ctx.roadmapView(project(projectId)) },
+    { channel: 'roadmap:get', method: 'getRoadmap', params: ['projectId'], schema: { params: ON_PROJECT, result: OBJECT }, fn: ({ projectId }) => ctx.whenRoadmapRead(projectId, () => ctx.roadmapView(project(projectId))) },
     // the edited stages ([{ id?, name, note, items: [{ id?, workflow, inputs, mock, issues }] }]); runs are kept by item id;
     // label: what the edit did, in the roadmap's words (the history's line and the toast's title).
     // #287 base: the roadmap's updatedAt the screen read. When the roadmap was written since, only what
@@ -245,7 +245,7 @@ module.exports = (ctx) => {
         if (after != null && !['stage', 'now'].includes(after)) throw new Error(`Unknown pause: ${after} (stage or now).`);
         if (!stop && after === 'stage') roadmaps.pauseAfterStage(ctx.ws.backlog, project(projectId));
         else roadmaps.setState(ctx.ws.backlog, project(projectId), stop ? 'planned' : 'paused');
-        return current(projectId);
+        return ctx.whenRoadmapRead(projectId, () => current(projectId));
       },
     },
     // #391: Cancel pause takes back a "Pause after this stage": the whole roadmap runs again
@@ -370,12 +370,17 @@ module.exports = (ctx) => {
     {
       channel: 'roadmap:item',
       method: 'roadmapItem',
-      params: ['projectId', 'itemId', 'action', 'confirmed', 'keepPaused'],
-      schema: { params: args({ projectId: PROJECT_ID, itemId: ITEM_ID, action: ACTION, confirmed: FLAG, keepPaused: FLAG }, ['projectId']), result: BACKLOG },
-      fn: async ({ projectId, itemId, action, confirmed, keepPaused }) => {
+      params: ['projectId', 'itemId', 'action', 'confirmed', 'keepPaused', 'answer'],
+      schema: { params: args({ projectId: PROJECT_ID, itemId: ITEM_ID, action: ACTION, confirmed: FLAG, keepPaused: FLAG, answer: text(4000) }, ['projectId']), result: BACKLOG },
+      fn: async ({ projectId, itemId, action, confirmed, keepPaused, answer }) => {
         requireText(action, 'roadmap item action', 40);
         const id = project(projectId);
         const item = roadmaps.findItem(roadmaps.readRoadmap(ctx.ws.backlog, id), String(itemId));
+        if (action.startsWith('refresh_')) {
+          require('../issue-refresh').resolve(ctx.ws.backlog, id, item, action, answer);
+          await ctx.dispatchRoadmaps();
+          return current(projectId);
+        }
         // #702 Start Test: the sdlc-test workflow on a built work item (areas/roadmap.js startTest)
         if (action === 'start_test') {
           await ctx.startTest(id, String(itemId));

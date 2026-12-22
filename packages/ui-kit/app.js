@@ -27,16 +27,16 @@ const CATEGORIES = {
 };
 
 // Makes a run the selected one and, with `open`, opens it in the remembered run view (showRun).
-// Another run opens on its Artifacts tab (#410; renderRunScreen syncs the tabs to state.tab).
+// Another run opens on its Overview tab (#410; renderRunScreen syncs the tabs to state.tab).
 function selectRun(runId, { open = true } = {}) {
   if (!state.runs.has(runId)) return;
-  if (runId !== state.runId) state.tab = 'artifacts';
+  if (runId !== state.runId) state.tab = 'summary';
   state.runId = runId;
   if (open) showRun(runId);
   scheduleRender();
 }
 
-// The Chat / Details choice, global and saved per window: set by the toggles and "Open chat".
+// Compatibility with saved preferences. Chat now opens the Activity tab.
 function setRunView(view) {
   state.runView = view === 'chat' ? 'chat' : 'details';
   try { localStorage.setItem(RUN_VIEW_KEY, state.runView); } catch { /* storage unavailable */ }
@@ -46,14 +46,23 @@ function setRunView(view) {
 // own chat screens), or its Run screen; a past run this window does not follow is loaded from disk
 // into the Run screen (openPastRun). `running`: a run just started (resumed) whose first event may
 // not be here yet.
-function showRun(runId, { workflow, running } = {}) {
+function showRun(runId, { workflow, running, overview } = {}) {
   const v = state.runs.get(runId);
-  if (v && runId !== state.runId) state.tab = 'artifacts';
+  if (overview || (v && runId !== state.runId)) state.tab = 'summary';
   if (v) state.runId = runId;
   const live = running ?? isRunLive(runId);
-  if (state.runView === 'chat' && window.openRunChat) {
-    window.openRunChat({ runId, workflow: workflow || v?.run?.workflow, running: live });
+  const name = workflow || v?.run?.workflow;
+  // Arena and Write & Review have dedicated readers, independent of the generic Run tab.
+  const dedicated = name === 'ai-arena' ? window.openArenaRun : name === 'writer-reviewer' ? window.openDuoRun : null;
+  if (!overview && dedicated) {
+    dedicated(runId, { running: live });
+  } else if (!overview && state.runView === 'chat' && window.openRunChat) {
+    window.openRunChat({ runId, workflow: name, running: live });
   } else if (v || live) {
+    if (!v && overview) {
+      followRunActivity(runId, name);
+      state.runId = runId;
+    }
     showView('run');
   } else {
     openPastRun(runId);
@@ -72,7 +81,7 @@ async function openPastRun(runId) {
     v.run = { id: runId, status: 'loading', startedAt: Date.now(), workflow: null, inputs: {} };
     state.runs.set(runId, v);
   }
-  if (runId !== state.runId) state.tab = 'artifacts';
+  if (runId !== state.runId) state.tab = 'summary';
   state.runId = runId;
   showView('run');
   await hydrateRun(runId);
@@ -86,23 +95,33 @@ async function openPastRun(runId) {
 }
 window.openPastRun = openPastRun;
 
+function followRunActivity(runId, workflow) {
+  if (state.runs.has(runId)) return;
+  const view = newRunView();
+  view.run = { id: runId, status: 'running', workflow, startedAt: Date.now(), inputs: {} };
+  state.runs.set(runId, view);
+  void hydrateRun(runId);
+}
+
 // ---------------------------------------------------------------------------
 // Initialization
 // ---------------------------------------------------------------------------
 async function init() {
   // #412: Stop and Pause sit on the Run screen's tab row (run.js mount)
-  $('#nav-run-gates').onclick = (e) => { e.stopPropagation(); openNextGate(); };
+  window.ViewRegistry.settle(); // #657: every screen of this page is in
 
   // navigation (delegated: one listener for the static entries and those views/ added with registerView)
   $('nav.sidebar').addEventListener('click', (e) => {
     const b = e.target.closest('.nav-item');
     if (!b) return;
+    // #622 an item of the area's menu: its screen, on its tab and section
+    if (b._navItem) { window.ViewRegistry.openNavItem(b._navItem); return; }
     // a Workflows entry opens its tab (#254: Definitions, Runs, Builder, Pipelines)
     if (b.dataset.view === 'workflows') state.workflowsTab = b.dataset.tab || 'runs';
     // the Run item opens the run shown in the top bar in the remembered view
     if (b.dataset.view === 'run' && state.runs.has(state.runId)) { selectRun(state.runId); return; }
     viewRegistry.get(b.dataset.view)?.fromMenu?.();
-    showView(b.dataset.view);
+    showView(b.dataset.view, b.dataset.tab ? { tab: b.dataset.tab } : undefined);
   });
   refreshUnpushed();
   refreshWorkflowsAcceptance();
@@ -159,9 +178,14 @@ async function init() {
   $('#sim-only-badge').classList.toggle('hidden', !state.simulationOnly);
   applySimulationMode();
   applyDeveloperMode();
+  // #657: the projects as the last window knew them, until the engine's list arrives
+  state.projects = window.LastState.read('projects') || state.projects;
+  if (state.projects.length) window.CurrentProject.refresh(state.projects, { recalled: true });
   [state.workflows, state.projects, state.skills] = await Promise.all([api.listWorkflows(), api.listProjects(), api.listSkills()]);
+  window.LastState.save('projects', state.projects);
   window.CurrentProject.refresh(); // #794: reads the workflows waiting for acceptance too
   renderWorkspacePaths();
+  const asked = window.ViewRegistry.ready(); // #657: an item clicked since the menu was drawn opens now
   await loadActiveRuns();
   PageBoot.run('runs'); // the code banner (code-banner.js), once the runs in progress are known
   initKeepAwake();
@@ -169,7 +193,8 @@ async function init() {
   PageBoot.run('home'); // #389: the usage widget's slow reads, once Home is drawn
   // a Run App copy opens on the screen the change is about (#119)
   // (#215, #388: a lab screen while Developer mode is off shows its lab panel, showView)
-  if (viewRegistry.has(appInfo.startView)) showView(appInfo.startView);
+  if (!asked && viewRegistry.has(appInfo.startView)) showView(appInfo.startView);
+  else paintNav(); // #622: the open screen's area and item, before the first click
   PageBoot.run('opened'); // #319: the first-run Setup (setup.js)
   PageBoot.run('ready'); // the Start drawer's CLI status (start-drawer.js loadCliStatus)
 }
@@ -197,12 +222,16 @@ async function loadActiveRuns() {
       hydrateRun(a.runId);
     }
     if (Array.isArray(a.gates)) {
-      v.approvals = new Map(a.gates.map((g) => [g.approval_id, { type: 'approval.requested', ...g, run_id: a.runId }]));
+      // #729: a gate keeps the Oracle's advice a push already brought when the engine's list has none yet
+      const advised = (g) => g.oracleAdvice || v.approvals?.get(g.approval_id)?.oracleAdvice;
+      v.approvals = new Map(a.gates.map((g) => [g.approval_id, { type: 'approval.requested', ...g, run_id: a.runId, ...(advised(g) ? { oracleAdvice: advised(g) } : {}) }]));
       // an answered card goes once the engine no longer lists its gate, its push lost or not (#603)
       for (const id of [...(v.answered?.keys() || [])]) if (!v.approvals.has(id)) v.answered.delete(id);
     }
     // #368: pausing after the current turn, as the engine says (a reloaded window included)
     if (v.run && a.pause !== undefined) v.run.pause = a.pause;
+    // #729: the Oracle's advice on the run's wait (runs.js activeRuns), null once the wait ended
+    if (v.run && a.oracleAdvice !== undefined) v.run.waitAdvice = a.oracleAdvice;
     // #443: whether it holds a run slot (#423: one that only waits does not), the Start drawer's rule
     if (v.run && typeof a.holdsSlot === 'boolean') v.run.holdsSlot = a.holdsSlot;
   }
@@ -212,6 +241,7 @@ async function loadActiveRuns() {
     v.approvals.clear();
     v.answered?.clear();
   }
+  window.RunQueue?.activeRead?.(); // #657
   scheduleRender();
 }
 // after run events: one read for a burst of them
@@ -231,7 +261,6 @@ function scheduleActiveSync() {
 // ---------------------------------------------------------------------------
 function shownRunId() {
   if (state.view === 'run') return state.run?.id || null;
-  if (state.view === 'runchat') return window.runChatShownRunId?.() || null;
   if (state.view === 'duo') return window.duoShownRunId?.() || null;
   if (state.view === 'arena') return window.arenaShownRunId?.() || null;
   return null;
@@ -251,6 +280,8 @@ function reportNotifyContext() {
       terminalId: state.view === 'sessions' ? window.SessionsView?.shownTerminalId() || null : null,
       // #149: the Product Owner's answers are not notified while its drawer shows them
       poProjectId: ['backlog', 'roadmap'].includes(state.view) ? window.BacklogPO?.openProjectId() || null : null,
+      // #741: the write-doc run whose interview the Documents screen shows (leaving it nudges once)
+      docRunId: state.view === 'docs' ? window.DocsInterview?.shownRunId?.() || null : null,
     });
   }, 0);
 }
@@ -357,14 +388,10 @@ function openNextGate() {
 }
 window.openNextGate = openNextGate;
 
-// Opens a run's gate inside the run, in the remembered run view: its chat asks the question inline
-// (answered with the run's id, so it works after a reload); Details (or no chat screen), the Run
-// screen's gate card.
+// A gate always lives above the tabs, including when the previous visit opened Activity.
 function openGateOf(runId) {
-  const v = state.runs.get(runId);
-  if (!v) return;
+  if (!state.runs.has(runId)) return;
   selectRun(runId, { open: false });
-  if (state.runView === 'chat' && window.openRunChat) { window.openRunChat({ runId, workflow: v.run?.workflow, running: isRunLive(runId) }); return; }
   showView('run');
   window.focusRunGate?.();
 }
@@ -404,6 +431,8 @@ const hydrating = new Map(); // run id -> live events held back while hydrateRun
 function reduceEvent(ev, live) {
   if (ev.type === 'workflow.started' || ev.type === 'workflow.finished') reportNotifyContext();
   if (live) scheduleActiveSync();
+  // #789: the mark of an ended run this window does not hold: nothing to update (its row reads it from disk)
+  if (ev.type === 'workflow.resumed' && !state.runs.has(ev.run_id)) return null;
   const v = viewOf(ev);
   if (live && hydrating.has(ev.run_id)) { hydrating.get(ev.run_id).push(ev); return null; }
   const effects = applyRunEvent(v, ev);
@@ -491,6 +520,13 @@ const RUN_EVENT_REDUCERS = {
     if (v.saveToIssue) effects.push({ openSaveToIssue: true });
     effects.push({ loadUsage: true });
   },
+  // #789: a later run continued this paused one: it no longer waits for the person, so the sidebar's
+  // queue drops it; the run that continued it lists it as an earlier attempt
+  'workflow.resumed': (v, ev) => {
+    if (!v.run || !ev.resumed_by?.run_id) return;
+    if (v.run.status === 'paused') Object.assign(v.run, { status: 'resumed', pause: null });
+    v.run.resumedBy = { runId: ev.resumed_by.run_id, status: state.runs.get(ev.resumed_by.run_id)?.run?.status || 'running' };
+  },
   'session.opened': (v, ev) => {
     v.sessions.set(ev.session_id, { ...ev.session, turnLog: new Map(), localOpenedAt: Date.parse(ev.ts) });
     if (!v.selected) v.selected = ev.session_id;
@@ -558,6 +594,17 @@ const RUN_EVENT_REDUCERS = {
     else orch(ev, `approval ${ev.approved ? 'granted' : 'denied'} (${ev.by})`, ev.approved ? 'transition' : 'warn');
   },
   'action.executed': (v, ev) => orch(ev, `$ ${ev.command} ${ev.skipped ? '(not executed — simulation)' : `→ exit ${ev.exit_code}`}`),
+  'oracle.gate_analysis': (v, ev) => {
+    (v.gateAnalyses ||= new Map()).set(ev.approvalId, ev);
+  },
+  // #729: the Oracle's latest advice: on its gate (approval_id), else the run's, one field per key (a wait's
+  // advice goes when the wait ends, `cleared`; the failure banner keeps its own)
+  'oracle.advice': (v, ev) => {
+    const gate = ev.approval_id && v.approvals.get(ev.approval_id);
+    if (gate) v.approvals.set(ev.approval_id, { ...gate, oracleAdvice: ev.oracleAdvice });
+    else if (!ev.approval_id && v.run && ev.key === 'wait') v.run.waitAdvice = ev.cleared ? null : ev.oracleAdvice;
+    else if (!ev.approval_id && v.run) v.run.bannerAdvice = ev.oracleAdvice;
+  },
   'pr.monitor': (v, ev) => { v.prMonitor = ev; }, // #809: the PR monitor's last read (pr-monitor-card.js)
   'pr.merge': (v, ev) => { v.prMerge = ev; }, // #810: the last merge tried from the card (pr-monitor-card.js)
   'pr.fix': (v, ev) => { v.prFixes = [...(v.prFixes || []), ev]; }, // #811: the fix rounds' events (pr-monitor-card.js)
@@ -602,6 +649,8 @@ function runEventEffects(v, ev, effects) {
     if (fx.renderRunLists) Actions.call('renderRunListsSoon');
   }
   if (PROJECT_REFRESH_EVENTS.has(ev.type)) { window.loadProjectRunsThrottled?.(); window.loadWorkflowRunsThrottled?.(); }
+  // Only a live completion on the run in view may invite the person to its result.
+  if (ev.type === 'workflow.finished' && state.view === 'run' && state.runId === ev.run_id) Actions.call('showRunResult', v.run);
   if (RUN_ROW_EVENTS.has(ev.type)) Actions.call('refreshRunRow', ev.run_id);
   if (ev.type === 'workflow.finished' || ev.type === 'file.saved') window.loadArtifactsThrottled?.();
   if (ARTIFACT_EVENTS.has(ev.type)) window.ArtifactsPanel?.refreshRun(ev.run_id);
@@ -615,7 +664,7 @@ function runEventEffects(v, ev, effects) {
 // badge, a toast and the pending approvals list say it waits: nothing covers the screen
 function showGateToast(v, ev) {
   const shown = state.view === 'run' && state.runId === ev.run_id;
-  if (shown || window.duoShowsRun?.(ev.run_id) || window.arenaShowsRun?.(ev.run_id) || window.runChatShowsRun?.(ev.run_id)) return;
+  if (shown || window.duoShowsRun?.(ev.run_id) || window.arenaShowsRun?.(ev.run_id)) return;
   // the gate's "What happened" line (#213)
   showToast(t('app.approval_waiting_run', { run: Actions.call('runLabel', v.run) }), t('app.gate_toast_click_to_open', { what: ev.shape?.what || ev.brief?.headline || t('app.step_id', { step: ev.step_id }) }), ev.run_id, ev);
 }
@@ -644,17 +693,18 @@ async function hydrateRun(runId) {
     v.run = run; // runs:active details until workflow.started is replayed
     v.past = past;
   }
-  for (const ev of replay) reduceEvent(ev, false);
+  // Older records identify the run only on workflow.started.
+  for (const ev of replay) reduceEvent(ev.run_id ? ev : { ...ev, run_id: runId }, false);
   // a past run still "running" after its events: in progress in the engine after all (followed
   // from now on), alive in another app window or a terminal (its row's runningElsewhere, #112, #209:
   // read-only here, still running), or it ended with the app (interrupted, no gate)
   if (v.past && v.run?.status === 'running') {
     let active = [];
     try { active = (await api.listActiveRuns?.()) || []; } catch { /* treated as not active */ }
-    if (active.some((a) => a.runId === runId)) { v.past = false; loadActiveRuns(); } else if (!(await runningElsewhere(runId))) { v.run.status = 'interrupted'; v.approvals.clear(); }
+    if (active.some((a) => a.runId === runId)) { v.past = false; loadActiveRuns(); } else if (!(v.run.runningElsewhere = await runningElsewhere(runId))) { v.run.status = 'interrupted'; v.approvals.clear(); }
   }
   // the gates it still waits at say so, as when they were asked (the badge and gate card read v.approvals)
-  const shown = (state.view === 'run' && state.runId === runId) || window.duoShowsRun?.(runId) || window.arenaShowsRun?.(runId) || window.runChatShowsRun?.(runId);
+  const shown = (state.view === 'run' && state.runId === runId) || window.duoShowsRun?.(runId) || window.arenaShowsRun?.(runId);
   if (!v.past && !shown) {
     for (const g of v.approvals.values()) showToast(t('app.approval_waiting_run', { run: Actions.call('runLabel', v.run) }), t('app.step_step_id_click_to_open', { step_id: agentLabel(g.step_id, runStepNames(v.run)) }), runId, g);
   }
@@ -677,6 +727,9 @@ function runInfo(x) {
   const project = state.projects.find((p) => p.id === (x.project_id || x.projectId)) || state.projects.find((p) => Object.values(inputs).includes(p.folder));
   return {
     id: x.run_id || x.runId, startedAt: Date.parse(x.ts || x.startedAt) || Date.now(), mock: !!x.mock, workflow: x.workflow,
+    document: !!x.document, // #741: a document run (write-doc), on hold without an attention badge
+    // #785: started by Night watch (its trigger recorded in workflow.started): a failure is a quiet note
+    ...(x.retrospective_trigger || x.automaticRetrospective ? { automaticRetrospective: true } : {}),
     version: x.version, inputs, issues: Actions.call('issuesOfRun', x), project: project?.name || null, projectId: project?.id || null,
     // agent key → name: the YAML's display (#245), the Agents menu's own names winning
     agentNames: x.display?.agents || x.agent_names ? { ...x.display?.agents, ...x.agent_names } : null,
@@ -687,6 +740,8 @@ function runInfo(x) {
     parentRun: x.parent_run || x.parentRun || null, childRuns: [...(x.childRuns || [])],
     // the run a roadmap Retry replaced (#112), when the source carries it (#199, RunAttempts)
     retryOf: x.retryOf || x.retry_of || null,
+    // #789: the run this one resumes (workflow.started resumed_from): RunAttempts folds it under this one
+    resumedFrom: x.resumed_from?.run_id || x.resumedFrom || null,
     breaking: !!x.breaking, // a breaking change (#288): the run title's badge
     contract: x.contract || null, // a Refactor run's move or change kind (#495): the run title's badge
   };
@@ -776,7 +831,11 @@ function render() {
 
 function renderTicking() {
   if (liveRuns().length) renderHeader();
-  if (state.run?.status === 'running' && state.view === 'run') window.renderSessions?.();
+  if (state.run?.status === 'running' && state.view === 'run') {
+    window.renderSessions?.();
+    if (state.tab === 'summary') window.RunOverview?.tick(state.run);
+    if (state.tab === 'activity') window.RunActivity?.tick();
+  }
 }
 
 function totals(sessions = state.sessions) {
@@ -819,5 +878,7 @@ document.addEventListener('drop', (e) => { if (navigatingDrop(e)) e.preventDefau
 
 // The screens of views/ load after this script and register their markup as they load; the page may
 // yield between scripts (an IPC reply can run then), so init starts once every screen is in place.
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
-else init();
+// #657: a start that failed half way still lets the menu open its screens, as they can.
+const start = () => init().catch((err) => console.error('the start failed', err)).finally(() => window.ViewRegistry.ready());
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+else start();

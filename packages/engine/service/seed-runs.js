@@ -15,6 +15,9 @@
 // that layer alone, for the starts whose inputs already hold the run defaults (roadmap, release, Monitor, PR fix,
 // platform trigger); projectKindWorkflows
 // (#267): the project's workflow of each Settings kind, what projects:update cleans `workflowInputs` against.
+// projectRunMode (#687): the mode the project's runs take (its Feature / Fix parameters, the repository's kinds, then
+// the run defaults), which its release takes too.
+// A hotfix run's start (#787, hotfixLaneNotice) logs what its lane runs and postpones, and a missing smoke test.
 // productOwnerWorkflows (#790, #791): what the Product Owner may plan on for a project (the channel
 // po:ask, the chains, the live roadmap and the Oracle give it the same).
 
@@ -31,11 +34,14 @@ const oracleSeeds = require('../domains/oracle/oracle-seeds');
 const projects = require('../domains/project/projects');
 const {
   projectAutoMerge,
+  projectPrEvidence,
   projectPrFooter,
+  projectResolveConflicts,
   readManifest,
 } = require('../domains/project/project-manifest');
 const runDefaults = require('../domains/project/project-run-defaults');
 const { samePath } = require('../domains/machine/platform-paths');
+const { once } = require('../engine/read-once');
 const simulation = require('../engine/simulation');
 const { loadWorkflow } = require('../engine/workflow');
 const {
@@ -182,16 +188,58 @@ async function runSeed(ctx, { project: p, seed, mock, onItem: follow = null }) {
   }
 }
 
-/** #735: a project's run defaults, from its last ways-of-working analysis' profile and its files. */
-function runDefaultsOf(ctx, project) {
-  return runDefaults.projectRunDefaults({ project, profile: runDefaults.savedProfile(seedsRoot(ctx), project.id) });
+// #588: a two-branch project's production branch, for a workflow that declares it (fix.yaml's urgent fix, release.yaml);
+// #613: and how a version lands there, by pull request for a team that works by pull request (Remote or Fork mode)
+function withProduction(project, defaults, base) {
+  const branches = projectBranches(project, { manifest: project?.folder ? readManifest(project.folder) : null, base });
+  if (!branches.twoBranches) return defaults;
+  const byRequest = defaults.mode === 'remote' || defaults.mode === 'fork';
+  return { ...defaults, production_branch: branches.production, ...(byRequest ? { production_landing: 'pull_request' } : {}) };
+}
+
+/** #735: a project's run defaults, from its last ways-of-working analysis' profile and its files (#613: and its
+ * production branch, so the Start panel shows and sends what the run's start reads, runStartDefaults). */
+async function runDefaultsOf(ctx, project) {
+  const out = await runDefaults.projectRunDefaults({ project, profile: runDefaults.savedProfile(seedsRoot(ctx), project.id) });
+  return withProduction(project, out, out.base_branch);
 }
 
 /** #735: runDefaultsOf without the git read of the default branch (base_branch null: the workflow's
  * own default), synchronous, so a run start (run:start, the Backlog's queue, the Roadmap) reserves
  * its run at once, with no await between reading its state and starting it. */
 function runDefaultsNow(ctx, project) {
-  return runDefaults.runDefaultsWith({ project, profile: runDefaults.savedProfile(seedsRoot(ctx), project.id) });
+  // #975: a roadmap's draw asks it for each item: the project's files are read once (engine/read-once.js)
+  return { ...once(`run defaults of ${project.id}`, () => runDefaults.runDefaultsWith({ project, profile: runDefaults.savedProfile(seedsRoot(ctx), project.id) })) };
+}
+
+const MODE_KINDS = ['feature', 'fix'];
+// a `mode` origin of projectParams → the source the Releases screen names, strongest first
+const MODE_SOURCES = [['project', 'project'], ['repository', 'repository'], ['detected', 'profile']];
+/**
+ * #687: the mode the project's runs take (Local, Remote, Fork), so its release works the same way: the `mode` a
+ * Feature run, then a Fix run, of this project would get from projectParams (this project's parameters, the
+ * repository's kinds, then the run defaults: the wizard's pick, the ways-of-working profile), the stronger origin of
+ * either kind first; Local when none says. → { mode, source: project | repository | profile | default }
+ * @param {any} ctx @param {any} project
+ */
+function projectRunMode(ctx, project) {
+  let detected = {};
+  try { detected = runDefaultsNow(ctx, project) || {}; } catch { /* no profile to read */ }
+  const found = [];
+  for (const kind of MODE_KINDS) {
+    try {
+      const shown = projects.withManifest(project);
+      const file = `${DefaultWorkflow.kindWorkflowName(shown, shown.manifest, kind)}.yaml`;
+      const wf = loadWorkflow(ctx.projectWorkflowFile(project.id, file));
+      const params = projectParams(project, { file, wf, typed: {}, detected });
+      if (params.values.mode) found.push({ mode: params.values.mode, origin: params.origins.mode });
+    } catch { /* a workflow that does not load says nothing */ }
+  }
+  for (const [origin, source] of MODE_SOURCES) {
+    const hit = found.find((f) => f.origin === origin);
+    if (hit) return { mode: hit.mode, source };
+  }
+  return { mode: 'local', source: 'default' };
 }
 
 /** #579: runDefaultsNow with the branch the project works on read (projectBaseBranchNow, synchronous git), for a
@@ -199,11 +247,8 @@ function runDefaultsNow(ctx, project) {
 function runStartDefaults(ctx, project) {
   const defaultBranch = project?.folder ? projectBaseBranchNow(project, gitOut) : null;
   const out = runDefaults.runDefaultsWith({ project, profile: runDefaults.savedProfile(seedsRoot(ctx), project.id), defaultBranch });
-  // #588: a two-branch project's production branch, for a workflow that declares it (fix.yaml's urgent fix); the
-  // work branch the run defaults found (the saved profile before the repository's default branch)
-  const base = out.base_branch || defaultBranch;
-  const branches = projectBranches(project, { manifest: project?.folder ? readManifest(project.folder) : null, base });
-  return branches.twoBranches ? { ...out, production_branch: branches.production } : out;
+  // the work branch the run defaults found (the saved profile before the repository's default branch)
+  return withProduction(project, out, out.base_branch || defaultBranch);
 }
 
 // #588: a hotfix of a two-branch project (a workflow declaring `work_branch`, fix.yaml) starts from the production
@@ -229,6 +274,24 @@ function urgentFixBranches(read, inputs, notices) {
     : `Hotfix: the run starts from ${from}, opens its first ${request} to ${from} and, once it is merged, a second one from the same fix to ${bringTo}: two ${request}s.${fork}`;
   if (Array.isArray(notices)) notices.push({ level: 'info', message });
   return { ...inputs, base_branch: from, work_branch: bringTo };
+}
+
+// #787: a hotfix run of a workflow with the hotfix lane (fix.yaml: input `smoke_command`) says at its start what
+// the lane runs before the merge (the module tests and a smoke test) and what it postpones (the whole suite and the
+// E2E, run after the merge), and when no smoke test is configured (no smoke command and no E2E: hotfix_smoke skips)
+// Read after overlayParams (the project's saved values in), an input left empty taking the workflow's default.
+function hotfixLaneNotice(read, inputs, notices) {
+  if (!Array.isArray(notices) || !read.wf.inputs?.smoke_command || !isOn(inputs.hotfix)) return;
+  const val = (k) => String((inputs[k] ?? '') === '' ? (read.wf.inputs[k]?.default ?? '') : inputs[k]).trim();
+  // what runs after the merge: the test command; the E2E only in the base's CI, which a Local run never starts
+  const after = val('mode') === 'local'
+    ? 'the whole suite (the test command) runs right after the merge; the E2E are not run after it (run them yourself or in your CI).'
+    : 'the whole suite (the test command) runs right after the merge, and the CI on the base is started by hand when it allows it (the E2E run there).';
+  notices.push({ level: 'info', message: `Hotfix lane: the run tests the files the change touches and a smoke test, has one quick review and merges; ${after}` });
+  const e2eOn = read.wf.inputs.e2e_tests ? val('e2e_tests') === 'write_and_run' : !!val('e2e_command');
+  if (!val('smoke_command') && !e2eOn) {
+    notices.push({ level: 'warn', message: 'No smoke test configured (no smoke command, no E2E): the hotfix merges on its module tests and review only. Set the project\'s smoke command to add one.' });
+  }
 }
 
 // #579: the run's log tells the person when its workflow starts from a base branch nobody set or detected
@@ -259,7 +322,9 @@ function withProjectDefaults(ctx, { file, inputs, projectId, notices = null }) {
   const out = { ...inputs };
   for (const [k, v] of Object.entries(values)) if (sources[k] === 'project') out[k] = v;
   warnNoBase(read, out, detected, notices);
-  return urgentFixBranches(read, overlayParams(read, { file, inputs: out, typed, detected, notices }), notices);
+  const overlaid = overlayParams(read, { file, inputs: out, typed, detected, notices });
+  hotfixLaneNotice(read, overlaid, notices);
+  return urgentFixBranches(read, overlaid, notices);
 }
 
 /**
@@ -300,7 +365,7 @@ function projectRead(ctx, projectId, file) {
   if (!projectId) return null;
   try {
     const project = projects.readProject(ctx.ws.projects, projectId);
-    const wf = loadWorkflow(ctx.projectWorkflowFile(projectId, file));
+    const wf = once(`workflow ${file} of ${projectId}`, () => loadWorkflow(ctx.projectWorkflowFile(projectId, file)));
     return project?.folder && wf?.inputs ? { project, wf } : null;
   } catch { return null; }
 }
@@ -327,6 +392,11 @@ function overlayParams({ project, wf }, { file, inputs, typed, detected, compute
     inputs.auto_merge = autoMerge;
     if (Array.isArray(notices)) notices.push({ level: 'info', message: `Project settings: auto-merge on (${autoMerge.method}) once every required check passes` });
   }
+  // #667: the project's switch off: the run's PR monitor leaves a conflict with the base to the owner
+  if (projectResolveConflicts(project) === false && inputs.resolve_conflicts == null) {
+    inputs.resolve_conflicts = false;
+    if (Array.isArray(notices)) notices.push({ level: 'info', message: 'Project settings: a conflict of the run\'s pull request with its base is left to you' });
+  }
   // #427: the repository's Craftorio PR footer (off, or its own line; #612 or the cost told) reaches the PR steps
   // (ctx.pr_footer); the default needs nothing
   const prFooter = projectPrFooter(project);
@@ -334,6 +404,15 @@ function overlayParams({ project, wf }, { file, inputs, typed, detected, compute
     inputs.pr_footer = prFooter;
     if (!prFooter.enabled && Array.isArray(notices)) notices.push({ level: 'info', message: 'Project settings: no Craftorio footer in the PR/MR body' });
   }
+  // #613: the issues a feature delivers into a work branch that is not the default stay open until the version goes up
+  const closeAt = project?.folder ? readManifest(project.folder).close_issues_at : null;
+  if (closeAt === 'release' && inputs.close_issues_at == null) {
+    inputs.close_issues_at = closeAt;
+    if (Array.isArray(notices)) notices.push({ level: 'info', message: 'Project settings: delivered issues stay open until the version goes up' });
+  }
+  // #616: the repository's choice for the run's evidence in the PR/MR body (ctx.pr_evidence); none: by its visibility
+  const prEvidence = projectPrEvidence(project);
+  if (prEvidence && inputs.pr_evidence == null) inputs.pr_evidence = prEvidence;
   return inputs;
 }
 
@@ -401,6 +480,7 @@ module.exports = {
   projectListing,
   projectOf,
   projectParams,
+  projectRunMode,
   runDefaultsNow,
   runDefaultsOf,
   runProjectId,

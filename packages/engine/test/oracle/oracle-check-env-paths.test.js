@@ -65,7 +65,8 @@ test('the checker runs a test file of the checkout; a path that leaves the check
   assert.equal(ok.ok, true, ok.text);
   const outside = path.join(root, 'outside.test.js');
   for (const command of ['node --test ../../outside.test.js', `node --test ${outside}`, `node --test --test-reporter-destination=${outside} test/a.test.js`]) {
-    await assert.rejects(runCheck({ folder: repo, branch: 'main', command, checksDir }), /names a path outside/, command);
+    // on Windows an absolute path (C:\…, RUNNER~1) is refused earlier, as an argument that is not plain: refused either way
+    await assert.rejects(runCheck({ folder: repo, branch: 'main', command, checksDir }), /names a path outside|plain arguments only/, command);
   }
   assert.deepEqual(fs.readdirSync(checksDir), [], 'the scratch checkout is removed after a refusal');
 });

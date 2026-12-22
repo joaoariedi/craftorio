@@ -1,13 +1,14 @@
 // Steps of fronts/ai/features/nightwatch.feature (#239): the Night watch screen's permissions (what the
 // Oracle may do without asking), ticked, saved and found again; #278: Self-healing, its switch in
 // Settings › Execution › Oracle and what the Night watch screen shows of it; #279: the "Apply merged
-// fixes to this app" row under it; #335: a step whose cost or minutes regress, in Home's morning
+// fixes to this app" row under it; #335: a step whose cost or minutes regress, in the report’s morning
 // summary; #337: the turn-on form's "Limits tonight" group and the active limits. Locators are roles and data-testid
 // only (skills/ui-conventions).
 
 const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
+const { trailOf } = require('@craftorio/shared/run-progress-model');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -135,24 +136,8 @@ Then('the Night watch is off', async ({ e2e }) => {
 
 const appUpdateRow = (page) => page.getByTestId('app-update-row');
 
-// ---- a step that regresses against its own history (#335) ---------------------------------------------
-// Home's morning summary (the Night watch / Self-healing card, views/nightwatch/nightwatch.js
-// renderMorning, the Home redesign's "Last watch" card, shown with its "View report" button when a watch ended less
-// than a week ago):
-// data-testid="nw-regression" is one flagged step (its text leads with the step and the rise, e.g.
-// "test: +50% cost over 3 runs"), data-testid="nw-regression-run" one link to a run behind it
-// (data-run: the run id; it opens the Run screen). Runs are written like run-card.steps.js' run, with
-// one agent step: summary.json (sessions, progress) and events.jsonl; the app reads them on reload.
-
-const MIN = 6e4;
-const HOUR = 60 * MIN;
-const WORKFLOW = 'software-development-local-hero';
-const { trailOf } = require('@craftorio/shared/run-progress-model');
-const regressions = (page) => page.getByTestId('nw-regression');
-const regressionOf = (page, step) => regressions(page).filter({ hasText: new RegExp(`^\\s*${escapeRe(step)}:`) });
-const morningCard = (page) => page.getByTestId('home-last-watch').getByRole('button', { name: 'View report', exact: true });
-
-// The watch on for 8 hours, ended `hours` ago (oracle/night-log.jsonl, packages/engine/domains/night/night-watch.js nightsOf)
+// Seed a completed watch for the supervisor's report scenario.
+const HOUR = 3600000;
 Given('the Night watch ended {int} hours ago', async ({ e2e }, hours) => {
   const end = Date.now() - hours * HOUR;
   const startedAt = new Date(end - 8 * HOUR).toISOString();
@@ -164,86 +149,6 @@ Given('the Night watch ended {int} hours ago', async ({ e2e }, hours) => {
   ];
   fs.mkdirSync(dir, { recursive: true });
   fs.appendFileSync(path.join(dir, 'night-log.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
-});
-
-// One successful run of the demo project whose only agent step `step` cost `cost` in `minutes`
-function writeStepRun(e2e, { runId, start, step, cost, minutes, model, mock }) {
-  const dir = path.join(e2e.scratch, 'workspace', 'runs', runId);
-  const at = (m) => new Date(start + m * MIN).toISOString();
-  const projectId = e2e.project.id;
-  const task = `A run of the step ${step} (${runId})`;
-  const session = {
-    id: `s-${step}`, agent: 'test_writer', provider: 'claude', model, effort: 'medium', parent_id: null, step_id: step,
-    turns: 1, tokens: { input: 1200, output: 3400, cache_read: 0, cache_creation: 0 }, cost_usd: cost, status: 'closed',
-  };
-  const events = [
-    { ts: at(0), type: 'workflow.started', run_id: runId, workflow: WORKFLOW, file: `${WORKFLOW}.yaml`, project_id: projectId, mock, inputs: { task } },
-    { ts: at(0), type: 'step.started', step_id: step, step_type: 'agent', agent: 'test_writer', visit: 1 },
-    { ts: at(0), type: 'session.opened', session_id: session.id, session },
-    { ts: at(minutes), type: 'session.message_received', session_id: session.id, step_id: step, text: 'Done.', cost_usd: cost, duration_ms: minutes * MIN, session },
-    { ts: at(minutes), type: 'step.finished', step_id: step, duration_ms: minutes * MIN, output: { summary: 'Tests written.' } },
-    { ts: at(minutes), type: 'workflow.finished', run_id: runId, status: 'success' },
-  ].map((e, i) => ({ seq: i + 1, run_id: runId, ...e }));
-  const files = {
-    'events.jsonl': `${events.map((e) => JSON.stringify(e)).join('\n')}\n`,
-    'summary.json': JSON.stringify({
-      run_id: runId, workflow: WORKFLOW, project_id: projectId, mock, inputs: { task }, status: 'success',
-      started_at: at(0), finished_at: at(minutes), duration_ms: minutes * MIN, sessions: [session], progress: trailOf(events),
-    }, null, 2),
-  };
-  for (const [rel, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-    fs.writeFileSync(path.join(dir, rel), content);
-  }
-}
-
-// `older` runs at `before` each (days back), then the `last` newest at `after` each (during the last
-// night), every one 10 minutes long: only the cost changes. kind: finished (real runs) | simulated
-// (mock runs, which never count). Run ids end in rg-<step>-<n>, n = 1 for the oldest.
-Given('the step {string} cost US$ {float} in each of {int} {word} runs on {string}, then US$ {float} in each of the last {int} on {string}', async ({ e2e }, step, before, older, kind, oldModel, after, last, newModel) => {
-  if (!['finished', 'simulated'].includes(kind)) throw new Error(`runs are "finished" or "simulated", not "${kind}"`);
-  const total = older + last;
-  for (let n = 1; n <= total; n += 1) {
-    const k = total - n; // 0: the newest
-    const start = k < last ? Date.now() - (3 + 2 * k) * HOUR : Date.now() - (k - last + 1) * 24 * HOUR - 12 * HOUR;
-    const stamp = new Date(start).toISOString();
-    const runId = `${stamp.slice(0, 10).replace(/-/g, '')}-${stamp.slice(11, 19).replace(/:/g, '')}-rg-${step}-${n}`;
-    const newer = k < last;
-    writeStepRun(e2e, { runId, start, step, cost: newer ? after : before, minutes: 10, model: newer ? newModel : oldModel, mock: kind === 'simulated' });
-  }
-});
-
-Then('the morning summary is shown', async ({ e2e }) => {
-  await expect(morningCard(e2e.window)).toBeVisible({ timeout: 30000 });
-});
-
-Then('the morning summary flags {string}', async ({ e2e }, text) => {
-  await expect(morningCard(e2e.window)).toBeVisible({ timeout: 30000 });
-  const step = text.split(':')[0];
-  await expect(regressionOf(e2e.window, step)).toHaveCount(1);
-  await expect(regressionOf(e2e.window, step)).toContainText(text);
-});
-
-Then('the morning summary flags no regression', async ({ e2e }) => {
-  await expect(morningCard(e2e.window)).toBeVisible({ timeout: 30000 });
-  await expect(regressions(e2e.window)).toHaveCount(0);
-});
-
-// the links are the runs of its last `count` (the runs ending in rg-<step>-<n>, newest numbers)
-Then('the regression of {string} links to its last {int} runs', async ({ e2e }, step, count) => {
-  const links = regressionOf(e2e.window, step).getByTestId('nw-regression-run');
-  await expect(links).toHaveCount(count);
-  const runs = await links.evaluateAll((els) => els.map((el) => el.getAttribute('data-run') || ''));
-  const numbers = runs.map((r) => Number((r.match(new RegExp(`-rg-${escapeRe(step)}-(\\d+)$`)) || [])[1])).sort((a, b) => a - b);
-  const newest = Math.max(...numbers);
-  expect(numbers, `the runs behind the regression of ${step}: ${runs.join(', ')}`).toEqual(Array.from({ length: count }, (_, i) => newest - count + 1 + i));
-});
-
-When('I open the newest run behind the regression of {string}', async ({ e2e }, step) => {
-  const links = regressionOf(e2e.window, step).getByTestId('nw-regression-run');
-  const runs = await links.evaluateAll((els) => els.map((el) => el.getAttribute('data-run') || ''));
-  const newest = [...runs].sort((a, b) => Number(a.split('-').pop()) - Number(b.split('-').pop())).at(-1);
-  await links.and(e2e.window.locator(`[data-run="${newest}"]`)).click();
 });
 
 Then('the {string} switch is disabled', async ({ e2e }, name) => {
@@ -374,4 +279,92 @@ Then('turning the Night watch on with an end time in the past says {string}', as
   await expect(status(e2e.window).getByTestId('nw-until-error')).toContainText(text);
   await expect(endTime(e2e.window)).toBeVisible();
   await expect(e2e.window.getByText(/On until \d/)).toHaveCount(0);
+});
+
+// Night watch report: regressions in the selected night's morning summary.
+const regressions = (page) => page.getByTestId('nw-regression');
+const regressionOf = (page, step) => regressions(page).filter({ hasText: new RegExp(`^\\s*${escapeRe(step)}:`) });
+const morningCard = (page) => page.getByTestId('nightwatch-morning-summary');
+
+const MIN = 60_000;
+const WORKFLOW = 'software-development-local-hero';
+
+// One successful run of the demo project whose only agent step `step` cost `cost` in `minutes`
+function writeStepRun(e2e, { runId, start, step, cost, minutes, model, mock }) {
+  const dir = path.join(e2e.scratch, 'workspace', 'runs', runId);
+  const at = (m) => new Date(start + m * MIN).toISOString();
+  const projectId = e2e.project.id;
+  const task = `A run of the step ${step} (${runId})`;
+  const session = {
+    id: `s-${step}`, agent: 'test_writer', provider: 'claude', model, effort: 'medium', parent_id: null, step_id: step,
+    turns: 1, tokens: { input: 1200, output: 3400, cache_read: 0, cache_creation: 0 }, cost_usd: cost, status: 'closed',
+  };
+  const events = [
+    { ts: at(0), type: 'workflow.started', run_id: runId, workflow: WORKFLOW, file: `${WORKFLOW}.yaml`, project_id: projectId, mock, inputs: { task } },
+    { ts: at(0), type: 'step.started', step_id: step, step_type: 'agent', agent: 'test_writer', visit: 1 },
+    { ts: at(0), type: 'session.opened', session_id: session.id, session },
+    { ts: at(minutes), type: 'session.message_received', session_id: session.id, step_id: step, text: 'Done.', cost_usd: cost, duration_ms: minutes * MIN, session },
+    { ts: at(minutes), type: 'step.finished', step_id: step, duration_ms: minutes * MIN, output: { summary: 'Tests written.' } },
+    { ts: at(minutes), type: 'workflow.finished', run_id: runId, status: 'success' },
+  ].map((e, i) => ({ seq: i + 1, run_id: runId, ...e }));
+  const files = {
+    'events.jsonl': `${events.map((e) => JSON.stringify(e)).join('\n')}\n`,
+    'summary.json': JSON.stringify({
+      run_id: runId, workflow: WORKFLOW, project_id: projectId, mock, inputs: { task }, status: 'success',
+      started_at: at(0), finished_at: at(minutes), duration_ms: minutes * MIN, sessions: [session], progress: trailOf(events),
+    }, null, 2),
+  };
+  for (const [rel, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), content);
+  }
+}
+
+// `older` runs at `before` each (days back), then the `last` newest at `after` each (during the last
+// night), every one 10 minutes long: only the cost changes. kind: finished (real runs) | simulated
+// (mock runs, which never count). Run ids end in rg-<step>-<n>, n = 1 for the oldest.
+Given('the step {string} cost US$ {float} in each of {int} {word} runs on {string}, then US$ {float} in each of the last {int} on {string}', async ({ e2e }, step, before, older, kind, oldModel, after, last, newModel) => {
+  if (!['finished', 'simulated'].includes(kind)) throw new Error(`runs are "finished" or "simulated", not "${kind}"`);
+  const total = older + last;
+  for (let n = 1; n <= total; n += 1) {
+    const k = total - n; // 0: the newest
+    const start = k < last ? Date.now() - (3 + 2 * k) * HOUR : Date.now() - (k - last + 1) * 24 * HOUR - 12 * HOUR;
+    const stamp = new Date(start).toISOString();
+    const runId = `${stamp.slice(0, 10).replace(/-/g, '')}-${stamp.slice(11, 19).replace(/:/g, '')}-rg-${step}-${n}`;
+    const newer = k < last;
+    writeStepRun(e2e, { runId, start, step, cost: newer ? after : before, minutes: 10, model: newer ? newModel : oldModel, mock: kind === 'simulated' });
+  }
+});
+
+Then('the morning summary is shown', async ({ e2e }) => {
+  await expect(morningCard(e2e.window)).toBeVisible({ timeout: 30000 });
+});
+
+Then('the morning summary flags {string}', async ({ e2e }, text) => {
+  await expect(morningCard(e2e.window)).toBeVisible({ timeout: 30000 });
+  const step = text.split(':')[0];
+  await expect(regressionOf(e2e.window, step)).toHaveCount(1);
+  await expect(regressionOf(e2e.window, step)).toContainText(text);
+});
+
+Then('the morning summary flags no regression', async ({ e2e }) => {
+  await expect(morningCard(e2e.window)).toBeVisible({ timeout: 30000 });
+  await expect(regressions(e2e.window)).toHaveCount(0);
+});
+
+// the links are the runs of its last `count` (the runs ending in rg-<step>-<n>, newest numbers)
+Then('the regression of {string} links to its last {int} runs', async ({ e2e }, step, count) => {
+  const links = regressionOf(e2e.window, step).getByTestId('nw-regression-run');
+  await expect(links).toHaveCount(count);
+  const runs = await links.evaluateAll((els) => els.map((el) => el.getAttribute('data-run') || ''));
+  const numbers = runs.map((r) => Number((r.match(new RegExp(`-rg-${escapeRe(step)}-(\\d+)$`)) || [])[1])).sort((a, b) => a - b);
+  const newest = Math.max(...numbers);
+  expect(numbers, `the runs behind the regression of ${step}: ${runs.join(', ')}`).toEqual(Array.from({ length: count }, (_, i) => newest - count + 1 + i));
+});
+
+When('I open the newest run behind the regression of {string}', async ({ e2e }, step) => {
+  const links = regressionOf(e2e.window, step).getByTestId('nw-regression-run');
+  const runs = await links.evaluateAll((els) => els.map((el) => el.getAttribute('data-run') || ''));
+  const newest = [...runs].sort((a, b) => Number(a.split('-').pop()) - Number(b.split('-').pop())).at(-1);
+  await links.and(e2e.window.locator(`[data-run="${newest}"]`)).click();
 });

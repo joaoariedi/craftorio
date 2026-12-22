@@ -84,7 +84,8 @@ function collectReviewInput({ summary = {}, issues = [], commits = [], changedFi
     const local = isLocalRef(ref) ? { local: true } : {};
     const issue = read.get(issueKey(ref)) || {};
     for (const t of taskList(issue.body)) tasks.push({ issue: n, ...local, text: t.text, done: t.done });
-    states.push({ number: n, ...local, title: String(issue.title || ref.title || ''), state: issue.state ? String(issue.state) : 'unknown' });
+    // #689: an issue the review could not read keeps why (reviewRun says so instead of "no task list")
+    states.push({ number: n, ...local, title: String(issue.title || ref.title || ''), state: issue.state ? String(issue.state) : 'unknown', ...(issue.error ? { error: String(issue.error) } : {}) });
   }
   const summaries = Object.entries(summary.steps || {})
     .map(([, s]) => s?.output?.summary)

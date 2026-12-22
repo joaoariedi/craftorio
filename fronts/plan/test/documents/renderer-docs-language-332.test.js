@@ -257,7 +257,7 @@ async function sendFromChat(app, message, sent) {
 const queueHtml = (app) => String(app.el('#docs-queue').innerHTML || '');
 
 // requests queued, the original opened, then the run comes back to the edit gate: the queue is not applied from the
-// original (its Apply drawn off, or not drawn; a click sends nothing to the writer)
+// original; #567 back on the document it goes by itself
 test('#332 a queued request is not applied from the original when the run comes back to the edit gate', async () => {
   // #566: no Queue mode toggle; the request waits because the writer is busy (a writer turn of the edit gate running)
   const busy = { ts: new Date().toISOString(), type: 'session.message_sent', session_id: 'w', turn: 2, step_id: 'edit' };
@@ -270,10 +270,14 @@ test('#332 a queued request is not applied from the original when the run comes 
   await openOriginal(app);
   await app.run(`DocsActions.follow('r1', ${JSON.stringify([{ ...EDIT_GATE, approval_id: 'a4' }])})`);
   await app.settle(10);
-  const apply = elementsWith(queueHtml(app), 'data-docs-queue-apply').filter((b) => b.startsWith('<button'));
-  assert.deepEqual(apply.filter((b) => !isOff(b)).length, 0, 'the queue\'s Apply is on while the original is shown');
-  await clickAttr(app, 'data-docs-queue-apply');
   assert.equal(app.callsTo('requestEdit').length, 0, 'the queue was applied from the original');
+  // the writer answered its turn, then the document again
+  await app.run(`DocsActions.follow('r1', ${JSON.stringify([{ ...busy, type: 'session.message_received', ts: new Date().toISOString() }])})`);
+  await app.settle(10);
+  assert.equal(app.callsTo('requestEdit').length, 0, 'the request went from the original');
+  await clickAttr(app, 'data-docs-original', 'back');
+  await app.settle(10);
+  assert.equal(app.callsTo('requestEdit').length, 1, 'the request still waits back on the document');
 });
 
 // the preference changed to English while the original is open: the screen never stays read-only with no way back

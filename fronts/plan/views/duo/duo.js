@@ -733,6 +733,9 @@
       if (e.detail?.name === 'workflow-agents') { fillAgentForm('writer'); fillAgentForm('reviewer'); }
     });
     $d('#duo-run').onclick = startRun;
+    const overview = $d('#duo-overview');
+    overview.hidden = !window.ViewRegistry?.has('run');
+    overview.onclick = () => window.showRun(chat.runId, { workflow: 'writer-reviewer', running: chat.running, overview: true });
     $d('#duo-stop').onclick = () => api.stopRun(chat.runId);
     $d('#duo-logs').onclick = () => chat.runDir && api.openPath(chat.runDir);
     $d('#duo-back').onclick = () => {
@@ -876,6 +879,7 @@
               <div class="duo-round"><label class="muted small">${t('duo.round')}</label> <b id="duo-round" class="mono">0/5</b></div>
               <div class="duo-scores" id="duo-scores" title="${t('duo.reviewer_score_per_round')}"></div>
               <button id="duo-help-open2" class="duo-help-btn sm" type="button" title="${t('duo.how_write_review_works')}" aria-label="${t('duo.how_write_review_works')}">${window.Icons.icon('help')}</button>
+              <button id="duo-overview" class="btn ghost sm" type="button" data-testid="duo-overview">${t('run_list.view_run')}</button>
               <button id="duo-logs" class="btn ghost sm" type="button" title="${t('duo.open_the_run_folder_events_drafts')}">${t('duo.run_folder')}</button>
               <button id="duo-stop" class="btn danger sm hidden" type="button">${t('duo.stop')}</button>
             </header>

@@ -545,7 +545,7 @@
 
   registerView({
     id: 'sessions',
-    nav: { label: 'Sessions', order: 50, group: 'build', title: 'Claude Code, Codex and Grok sessions on this machine, in embedded terminals', icon: window.Icons.icon('terminal') },
+    nav: { label: 'Sessions', area: 'terminals', title: 'Claude Code, Codex and Grok sessions on this machine, in embedded terminals', icon: window.Icons.icon('terminal') },
     markup: () => `
       <section id="view-sessions" class="view view-sessions hidden">
         <aside class="sx-side">

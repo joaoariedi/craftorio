@@ -32,10 +32,12 @@ const KEEPS_IN_STEP = (s) => /\b(translation|other language|both languages|pt-BR
   && /\b(in step|in sync|same (answer|turn|request|commit|run)|every (change|request|answer|turn)|each (change|request|answer|turn)|follows?|update[sd]?|keep)\b/i.test(s);
 const sentences = (txt) => String(txt).split(/(?<=[.!?:])\s+|\n{2,}/);
 
-test('#332 every writer turn at the edit gate answers both languages (source_text and translation_text required)', () => {
+// #580: translation_text stays in the schema but is optional, a project may keep no translation
+test('#332 every writer turn at the edit gate answers the source, and the translation when the project keeps one', () => {
   const edit = stepOf(load(), 'edit');
   assert.equal(edit?.type, 'human_edit');
-  assert.deepEqual(['source_text', 'translation_text'].filter((k) => !(edit.output_schema?.required || []).includes(k)), []);
+  assert.ok((edit.output_schema?.required || []).includes('source_text'));
+  assert.ok(edit.output_schema?.properties?.translation_text, 'translation_text left the edit gate\'s schema');
 });
 
 test('#332 after each change the run keeps the other language in step: the edit gate tells the writer, or a step does it before the sign-off', () => {

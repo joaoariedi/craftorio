@@ -15,9 +15,14 @@ const path = require('path');
 const DEBOUNCE_MS = 300;
 // <project id>[.<kind>].json; .bak and .tmp files (packages/engine/domains/workspace/state-file.js) are not the data
 // #35: local-issues, the local backlog (else 'proj.local-issues.json' would be read as project 'proj.local-issues')
+// #746: created-keys and plan-signoffs (else read as the projects '<id>.created-keys' and '<id>.plan-signoffs')
+// #1048: estimates, the kept estimates (kept-estimates.js)
 const KINDS = [
+  'created-keys',
+  'estimates',
   'local',
   'local-issues',
+  'plan-signoffs',
   'queue',
   'refresh',
   'roadmap',

@@ -1,7 +1,7 @@
 // A test helper (not a test) for #443 and #437: what a narrow column does to rendered markup, with
 // no browser. parseHtml reads the HTML a renderer function returns into a small tree; styleSheet
 // cascades the app's stylesheets onto it (computed: classes, ids, tags, attributes, the descendant
-// and child combinators, :not() and :first/last/only-child; states such as :hover, pseudo-elements
+// and child combinators, :not(), :first/last/only-child and, with opts.has, :has(); states such as :hover, pseudo-elements
 // and the sibling combinators never match; @media rules count as always on). overflows estimates,
 // with a fixed width per character, which elements come out wider than their box (what
 // scrollWidth > clientWidth catches in a browser): an unbreakable run of text (nowrap, or a word with
@@ -77,13 +77,34 @@ function parseCompound(src) {
       if (inner.some((x) => !x)) return null;
       parts.push({ not: inner });
     } else if (['first-child', 'last-child', 'only-child'].includes(m[6])) parts.push({ pos: m[6] });
-    else parts.push({ never: true });
+    else if (m[6] === 'has' && parseHas && m[7]) {
+      const inner = parseSelector(m[7].slice(1, -1));
+      if (!inner) return null;
+      parts.push({ has: inner });
+    } else parts.push({ never: true });
   }
   return used === src.length && parts.length ? parts : null;
 }
 
+// #929: with styleSheet's opts.has, `:has(<selector>)` matches an element with a matching descendant (its selector's
+// spaces are kept inside the parentheses); without it, as before, it never matches
+let parseHas = false;
+function splitTop(s) {
+  const out = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of s) {
+    if (ch === '(' || ch === '[') depth++;
+    if (ch === ')' || ch === ']') depth--;
+    if (/\s/.test(ch) && depth === 0) { if (cur) out.push(cur); cur = ''; } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
 function parseSelector(sel) {
-  const toks = sel.trim().replace(/\s*>\s*/g, ' > ').split(/\s+/).filter(Boolean);
+  const spaced = sel.trim().replace(/\s*>\s*/g, ' > ');
+  const toks = parseHas ? splitTop(spaced) : spaced.split(/\s+/).filter(Boolean);
   if (toks.some((x) => x === '+' || x === '~' || /[+~]/.test(x.replace(/\[[^\]]*\]|\([^)]*\)/g, '')))) return null;
   const out = [];
   let comb = ' ';
@@ -104,6 +125,7 @@ function specificity(parts) {
       if (p.id) s[0]++;
       else if (p.cls || p.attr || p.pos || p.never) s[1]++;
       else if (p.tag && p.tag !== '*') s[2]++;
+      else if (p.has) { const x = specificity(p.has); s[0] += x[0]; s[1] += x[1]; s[2] += x[2]; }
       else if (p.not) { let best = [0, 0, 0]; for (const c of p.not) { const x = specificity([{ compound: c }]); if (cmp(x, best) > 0) best = x; } s[0] += best[0]; s[1] += best[1]; s[2] += best[2]; }
     }
   };
@@ -134,6 +156,7 @@ function matchCompound(el, compound) {
       }
     }
     if (p.not) return !p.not.some((c) => matchCompound(el, c));
+    if (p.has) return elements(el).some((d) => matches(d, p.has, p.has.length - 1, el));
     if (p.pos) {
       const sib = siblings();
       if (p.pos === 'first-child') return sib[0] === el;
@@ -144,11 +167,13 @@ function matchCompound(el, compound) {
   });
 }
 
-function matches(el, parts, i = parts.length - 1) {
+// top: the ancestors looked at stop below it (a :has() argument stops below the element that holds it)
+function matches(el, parts, i = parts.length - 1, top = null) {
   if (!matchCompound(el, parts[i].compound)) return false;
   if (i === 0) return true;
-  if (parts[i].comb === '>') return isEl(el.parent) && matches(el.parent, parts, i - 1);
-  for (let p = el.parent; isEl(p); p = p.parent) if (matches(p, parts, i - 1)) return true;
+  const within = (p) => isEl(p) && p !== top;
+  if (parts[i].comb === '>') return within(el.parent) && matches(el.parent, parts, i - 1, top);
+  for (let p = el.parent; within(p); p = p.parent) if (matches(p, parts, i - 1, top)) return true;
   return false;
 }
 
@@ -195,11 +220,13 @@ function dropUnmatchedMedia(css, viewport, atRule = 'media') {
 
 // files: page-relative names ('style.css', 'views/run/run.css'), in the page's order, whichever layer holds them;
 // opts.viewport: the window's width in px, for the @media rules (#512); opts.container: the measured
-// box's width in px, for the @container rules (#591)
+// box's width in px, for the @container rules (#591); opts.has: `:has()` matches (#929), never otherwise
 function styleSheet(files, opts = {}) {
   const rules = [];
   let order = 0;
-  for (const f of files) {
+  parseHas = !!opts.has;
+  try { parseFiles(); } finally { parseHas = false; }
+  function parseFiles() { for (const f of files) {
     let css = fs.readFileSync(page(f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     if (opts.viewport) css = dropUnmatchedMedia(css, opts.viewport);
     if (opts.container) css = dropUnmatchedMedia(css, opts.container, 'container');
@@ -212,7 +239,7 @@ function styleSheet(files, opts = {}) {
         if (parts) rules.push({ selector: s, parts, spec: specificity(parts), order: order++, decls, file: f });
       }
     }
-  }
+  } }
   const cache = new WeakMap();
 
   function apply(st, { prop, value }) {
@@ -364,7 +391,7 @@ function layoutOf(sheet) {
       }
       const d = cs(node).display;
       if (d === 'none' || outOfFlow(node)) return;
-      if (isBlockLevel(d)) { brk(); return; }
+      if (node.tag === 'br' || isBlockLevel(d)) { brk(); return; } // explicit breaks also end nowrap lines
       if (isAtomic(d) || node.tag === 'svg' || node.tag === 'img') {
         const w = node.tag === 'svg' || node.tag === 'img' ? Number(node.attrs.width) || 12 : atomWidth(node, avail);
         // #562: on a nowrap line an atomic inline (a button, an inline-flex group) is no break opportunity

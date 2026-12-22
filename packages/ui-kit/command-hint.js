@@ -39,11 +39,18 @@ const commandExitListeners = [];
 function onSuggestedCommandExit(fn) { commandExitListeners.push(fn); }
 function followCommandExit(tab, command) {
   if (!tab) return;
+  followTabEnd(tab, () => {
+    for (const fn of commandExitListeners) { try { fn({ command, exitCode: tab.exitCode }); } catch (e) { console.error(e); } }
+  });
+}
+// Calls fn once, when the dock tab's process exits or the tab is closed (#920: an account's sign-in too,
+// views/settings/settings-accounts-add.js)
+function followTabEnd(tab, fn) {
   let told = false;
   const notify = () => {
     if (told) return;
     told = true;
-    for (const fn of commandExitListeners) { try { fn({ command, exitCode: tab.exitCode }); } catch (e) { console.error(e); } }
+    fn();
   };
   tab.onChange = () => { Actions.call('renderTermTabs'); if (tab.exited) notify(); };
   tab.onClose = notify;

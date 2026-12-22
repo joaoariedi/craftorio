@@ -29,6 +29,14 @@ async function project(client) {
   return { projectId: p.id };
 }
 
+// A filed plan lets the suite verify the start channel's idempotent answer without a model turn.
+async function filedPlan(client) {
+  const { projectId } = await project(client);
+  const item = 'contract-plan';
+  await client.call('docs:signoff-created', { projectId, item, created: [{ number: 1, title: 'A contract issue' }], epic: null });
+  return { projectId, item };
+}
+
 // a project with one discovery card
 async function card(client) {
   const { projectId } = await project(client);
@@ -120,8 +128,25 @@ const BAD_CARD = { arg: { projectId: 'p', cardId: 42 } };
 const BAD_RUN = { arg: { runId: 42 } };
 const BAD_FILE = { arg: '../outside.yaml' };
 const BAD_SCREEN = { arg: { projectId: 'p', slug: 42 } };
+// #907: the suite's engine has Accounts v2 off, so each valid call answers 200 with a refusal and changes nothing
+const onAccount = (fields = {}) => ({ arg: { revision: 0, accountId: 'contract', ...fields }, invalid: { arg: { revision: 0, accountId: 42 } } });
 
 module.exports = {
+  'accounts:add': { arg: { revision: 0, name: 'Contract', provider: 'claude', type: 'subscription', dir: null }, invalid: NOT_AN_OBJECT },
+  'accounts:confirmType': onAccount({ type: 'api' }),
+  'accounts:endExclusiveUse': { arg: { revision: 0 }, invalid: { arg: {} } },
+  'accounts:exclusiveOptions': { arg: { accountId: 'contract' }, invalid: { arg: { accountId: 42 } } },
+  'accounts:approveCall': onAccount({ model: 'claude-opus-5-5', confirmCharges: true }),
+  'accounts:list': { arg: {}, invalid: { arg: { projectId: 'p' } } },
+  'accounts:nextRun': { arg: {}, invalid: { arg: { projectId: 'p' } } },
+  'accounts:pause': onAccount(),
+  'accounts:remove': onAccount(),
+  'accounts:rename': onAccount({ name: 'Contract' }),
+  'accounts:resume': onAccount(),
+  'accounts:saveDistribution': { arg: { revision: 0, threshold: 75 }, invalid: { arg: { revision: 0, reserve: 'yes' } } },
+  'accounts:setLimits': onAccount({ limits: { dailyUsd: 5 } }),
+  'accounts:startExclusiveUse': onAccount({ duration: 'five-hours', confirmCharges: true }),
+  'accounts:updateBalance': onAccount({ usd: 5 }),
   'agents:create': { arg: AGENT, invalid: NOT_AN_OBJECT },
   'agents:list': { arg: null },
   'agents:remove': { setup: agent, arg: ({ id }) => id, invalid: { arg: '..' } },
@@ -216,6 +241,15 @@ module.exports = {
   // #650/#774: a fresh project has no docs/work yet, so no item has an intent (it only reads the folder)
   'docs:intents': { setup: project, arg: ({ projectId }) => ({ projectId }), invalid: BAD_PROJECT },
   'docs:location': { setup: project, arg: ({ projectId }) => ({ projectId }), invalid: BAD_PROJECT },
+  'docs:plan-issue-progress': { setup: project, arg: ({ projectId }) => ({ projectId, item: 'contract-plan' }), invalid: BAD_PROJECT },
+  'docs:refine-plan-issues': { setup: filedPlan, arg: (state) => state, invalid: BAD_PROJECT },
+  // #746: a plan approved with no run keeps the issues "Create issues" made by item in the workspace (no git, no run)
+  'docs:signoff-created': {
+    setup: project,
+    arg: ({ projectId }) => ({ projectId, item: 'contract-plan', runId: null, created: [{ number: 1, title: 'A contract issue' }], epic: null }),
+    invalid: { arg: { projectId: 'p', item: 'contract-plan', created: 'not a list' } },
+  },
+  'engine:load': { arg: null },
   'env:check': { arg: null },
   'env:details': { arg: null },
   'findings:list': { arg: null },
@@ -308,6 +342,8 @@ module.exports = {
   // #632: a new project, git init only, no remote
   'onboarding:create': { arg: () => ({ name: unique('Contract create'), starts: 'empty', remote: null, answers: { mode: 'local', ci: 'release', release: 'milestone' } }), invalid: { arg: { name: 42 } } },
   // #738: a repository the owner can push to (here none reached) has no fork to create or decline: 400
+  // #600: the deep analysis again: an onboarding not activated yet has none: 400
+  'onboarding:deep-analysis': { setup: onboarding, arg: ({ projectId }) => ({ projectId }), status: 400, invalid: BAD_PROJECT },
   // #741: Finish marks the onboarding finished
   'onboarding:finish': { setup: onboarding, arg: ({ projectId }) => ({ projectId }), invalid: BAD_PROJECT },
   // #98: what a picked folder is (a folder that does not exist: missing, never rejects)
@@ -337,6 +373,8 @@ module.exports = {
   'phonegates:state': { arg: null },
   'po:clear': { setup: project, arg: ({ projectId }) => ({ projectId }), invalid: BAD_PROJECT },
   'po:history': { setup: project, arg: ({ projectId }) => ({ projectId }), invalid: BAD_PROJECT },
+  'probe:report': { setup: project, arg: ({ projectId }) => ({ projectId }), invalid: BAD_PROJECT },
+  'probe:undo': { setup: project, arg: ({ projectId }) => ({ projectId, key: 'test_command' }), invalid: BAD_PROJECT },
   // #257: a contract project's folder is empty and not a repository: the file reads as missing
   'project:readFile': { setup: project, arg: ({ projectId }) => ({ projectId, file: 'README.md' }), invalid: { arg: { projectId: 'p', file: 42 } } },
   'projects:create': { arg: () => ({ name: unique('Contract project') }), invalid: NOT_AN_OBJECT },
@@ -471,10 +509,17 @@ module.exports = {
   'settings:get': { arg: null },
   'settings:machineProfile': { arg: null },
   'settings:set': { arg: {}, invalid: { arg: 42 } },
+  // A missing learning reaches the domain refusal. Malformed IDs are rejected by the channel schema.
+  'skills:applyLearning': { arg: { id: 'missing-learning' }, status: 500, invalid: { arg: { id: 42 } } },
   'skills:create': { arg: () => ({ ...SKILL, name: unique('contract skill') }), invalid: NOT_AN_OBJECT },
+  'skills:dismissLearning': { arg: { id: 'missing-learning' }, status: 500, invalid: { arg: { id: 42 } } },
+  'skills:learnings': { arg: null },
   'skills:list': { arg: null },
   'skills:remove': { setup: skill, arg: ({ id }) => id, invalid: { arg: 42 } },
+  // #785: a run with no automatic retrospective answers an empty list
+  'skills:runRetrospectives': { arg: { runId: 'missing-run' }, invalid: { arg: { runId: 42 } } },
   'skills:save': { setup: skill, arg: ({ id }) => ({ id, data: { ...SKILL, body: 'Do the work again.' } }), invalid: { arg: { id: 42 } } },
+  'skills:selfImprovement': { arg: null }, // #785
   'supervisor:chatHistory': { arg: null },
   'supervisor:tools': { arg: null },
   'supervisor:watchState': onRun({ arg: ({ runId }) => runId, invalid: { arg: 42 } }),

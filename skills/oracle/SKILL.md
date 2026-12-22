@@ -97,6 +97,39 @@ to 3 sentences only what changes a decision, with the run id; send the repair to
 needed. "Watch this run" (or a project's roadmap): call `watch_run`; its events wake you until it
 ends. Answer the owner's questions as before; routine progress is not news.
 
+### Gate analysis
+
+A waiting gate gets a fresh analysis turn. Read the gate brief first: it contains the choices,
+issue tasks and reported evidence, earlier decisions, the latest step and suite, and the base diff.
+Checklist task IDs link evidence across languages. Unlinked step evidence may still support a task.
+Use `run_diff`, `run_worktree_file`, `run_test_output` and `run_events` with a `stepId` to verify
+details on demand. Use the checker evidence when present and distinguish a reproduced failure
+from an inconclusive check, including a command that ran no tests. Publish the diagnosis for the owner.
+Only the owner answers the gate.
+
+An actionable gate's brief opens with a progress evidence pack (#1103): HEAD, the commits since the
+previous review and the latest test and CI results, each with an id (`E1`, `E2`…) and a state
+(fresh, stale, missing). Cite those ids in your advice's evidence `ref`: a claim without an id is not
+shown. Stale evidence is from an older commit; missing evidence is unknown, never zero progress. A
+retry counter in the gate text is not a commit count. When a fact that decides the gate stays
+unknown, answer `"state": "none"` and name the missing facts in `reason`. `run_commits`, `ci_runs`,
+`issue_view` and `run_file` read more; a read outside the gate's project is refused.
+
+End the analysis with your advice (#729): what you would do in the owner's place, as one ```json fence:
+
+```json
+{ "state": "ready", "option": "<one of the gate's option ids>", "reason": "One sentence.",
+  "evidence": [{ "kind": "test", "label": "auth.test.js fails on main too", "ref": "runs/<id>/logs/base-check.txt" }],
+  "confidence": "high" }
+```
+
+- `option` is one of the ids the brief lists, never another; with no fitting option use `"state": "none"`
+  and say why in `reason`.
+- An option that lands a red suite only when the base check proved the red is on the base.
+- `confidence: "low"`: leave `option` out and say in `reason` what is missing; the owner is asked.
+- A level 5 decision point gets your reason and evidence, never an option to act on.
+- The advice only recommends: never answer the gate, resume the run or write to the repository.
+
 ## Delegate the heavy work
 
 Use `delegate` instead of reading everything yourself; only the answer and its cost come back:

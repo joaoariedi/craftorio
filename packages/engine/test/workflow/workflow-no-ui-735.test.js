@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
 const { evalExpr } = require('../../engine/run/templates');
+const { afterCapture } = require('../helpers/after-capture');
 
 const WORKFLOWS = path.join(__dirname, '..', '..', '..', '..', 'workflows');
 const workflow = (name) => yaml.load(fs.readFileSync(path.join(WORKFLOWS, name), 'utf8'));
@@ -62,8 +63,10 @@ test('#735 empty ui_folders: a change under src/renderer/ is not a UI change (no
 });
 
 test('#735 no UI: the code review never starts the UI reviewer', () => {
-  const when = stepOf(workflow('feature.yaml'), 'code_review').agent_when.ui_reviewer;
-  assert.equal(evalExpr(when, scope(NO_UI, { previous_step: 'developer_screenshots' })), false);
+  const wf = workflow('feature.yaml');
+  const runs = (inputs) => evalExpr(stepOf(wf, 'code_review').agent_when.ui_reviewer, afterCapture(wf, scope(inputs)));
+  // even had the change gone through the capture step: no UI folder, or the screenshots off
+  assert.deepEqual([runs(NO_UI), runs({ ...NO_UI, screenshots: 'all' }), runs({ ...NO_UI, ui_folders: ['src/renderer/'] })], [false, false, false]);
 });
 
 test('#735 no UI: develop never goes to the test id check (E2E off)', () => {

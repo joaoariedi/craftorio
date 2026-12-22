@@ -32,6 +32,12 @@ how to report a vulnerability is in [SECURITY.md](SECURITY.md).
   label, or sync the backlog first. When the sync cannot read the
   authors, it records why in the synced backlog (`authorsError`) and keeps each issue's last known author; an issue never
   seen before stays unknown, so it waits for you.
+- **External reports are data.** Outside issues use their own delimited block. PR comments carry a
+  trust mark and only trusted fix requests can be selected. Agent prompts use the
+  `untrusted(source)` template filter for CI failure logs (`ci-log`) and for suite output
+  (`suite-output`) in Feature, Fix, Deps, Perf and Chore.
+  It marks the text as data and neutralizes embedded copies of its delimiters. Shell arguments
+  still require a shell-safe filter. Workflow checks and human approvals remain in force.
 - **The secret scan does not find every secret.** Feature, Fix and Release run
   gitleaks on the commits a run made, before the review (Release: before Ship). It
   knows patterns: a password in plain words, an encoded or split value, a merge commit's own changes

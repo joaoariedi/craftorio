@@ -6,7 +6,7 @@
 // The contract assumed here:
 // - the header's New project (#btn-new-project) and the empty state's (#empty-new-project, drawn when
 //   there is no project) open the wizard: #project-wizard shown on its 'start' step
-//   (window.ProjectWizard.open()), and #project-modal's title is not set;
+//   (window.ProjectImport.open()), and #project-modal's title is not set;
 // - (#741: the card's Edit opens the project's settings; the old dialog is gone.)
 // Harness: packages/ui-kit/test/renderer-app-harness.js (the real page in a vm with a fake DOM).
 const test = require('node:test');
@@ -29,8 +29,9 @@ function page({ projects = [] } = {}) {
 
 /** True when the onboarding wizard (#641) is shown on its start step. */
 function wizardShown(app) {
-  const el = app.created.find((e) => e.id === 'project-wizard');
-  return !!el && el.hidden !== true && /data-step="start"[^>]*aria-current="step"|aria-current="step"[^>]*data-step="start"/.test(String(el.innerHTML || ''));
+  const el = app.created.find((e) => e.id === 'project-import');
+  // #607: the full-screen import took the old dialog's place; its first screen is "choose"
+  return !!el && el.hidden !== true && el.getAttribute('data-screen') === 'choose';
 }
 
 async function onProjects(opts) {
@@ -43,10 +44,10 @@ async function onProjects(opts) {
 }
 
 // Guards the harness (passes today): the wizard opened by its own entry point is seen as shown.
-test('#643 harness: window.ProjectWizard.open() is seen as the wizard shown on its start step', async () => {
+test('#643 harness: window.ProjectImport.open() is seen as the wizard shown on its start step', async () => {
   const app = await onProjects();
   assert.equal(wizardShown(app), false, 'no wizard before');
-  app.run('window.ProjectWizard.open()');
+  app.run('window.ProjectImport.open()');
   await app.settle(10);
   assert.equal(wizardShown(app), true);
 });

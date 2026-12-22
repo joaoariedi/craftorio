@@ -1,9 +1,10 @@
 // @ts-check
 // Templates and expressions of a run (#250, from packages/engine/engine/workflow.js): the nunjucks environment
-// (`render`, autoescape off) with the filters the workflows use (`to_yaml`, `to_json`, `shuffle(seed)`,
-// `clamp(lo, hi)`, `github_repo`, `pr_url`, `shell_quote`, `git_commits`, `git_only_on`, `commits_ahead`, `git_log_stat`, `git_tags`, `project_version`,
-// `filed_issues`, `developer_gaps`, `developer_output`, `developer_table_gaps`, `e2e_scenarios`, `suite_failures`, `missing_test_ids`, `ui_files`, `ui_files_without_view`,`acceptance_findings`, `light_path`, `screen_not_reviewed`, `check_command`, `checks_off`, `expected_docs`, `issue_numbers`,
-// `issue_lines`, `join` (#446: a missing list joins to ''), `one_line`, `secret_findings`, `secret_review`, `suite_lines`, `tests_plan_text`, `translated`; the security and releases modules' filters come from
+// (`render`, autoescape off) with the filters the workflows use (`to_yaml`, `to_json`, `from_json`, `shuffle(seed)`,
+// `build_change`, `build_command`, `clamp(lo, hi)`, `github_repo`, `pr_url`, `shell_quote`, `git_commits`, `git_only_on`, `git_goes_up` and `git_count_only_on` (#613), `commits_ahead`, `git_log_stat`, `git_tags`, `project_version`,
+// #580 `declared_language`, `project_has`, `project_script`, `screenshot_command`, `doc_translation`,
+// `filed_issues`, `developer_gaps`, `developer_output`, `developer_table_gaps`, `e2e_due`, `e2e_scenarios`, `suite_failures`, `missing_test_ids`, `ui_files`, `ui_files_without_view`, `visual_impact` (#1100),`acceptance_findings`, `light_path`, `screen_not_reviewed`, `check_command`, `checks_off`, `check_before_answer` (#654), `expected_docs`, `issue_numbers`,
+// `failure_kind` and `failure_brief` (#1139), `issue_lines`, `join` (#446: a missing list joins to ''), `one_line`, `secret_findings`, `secret_review`, `suite_lines`, `tests_plan_text`, `translated`; the security and releases modules' filters come from
 // the composition the run is handed at start, step-registry.js, #177, #499), `evalExpr` for `when:` conditions, and `testsPlan` (the
 // unit/E2E test inputs as the templates read them). Pure: no run state. nunjucks has no sandbox: the
 // loader's checks (`SHELL_SAFE_FILTERS`, `UNSAFE_TEMPLATE_NAMES`, #469, #474) keep templates safe.
@@ -13,22 +14,37 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
-const { engineGitEnv, withSafeGit } = require('../engine-git');
+const { gitSync } = require('../engine-git');
 const yaml = require('js-yaml');
 const nunjucks = require('nunjucks');
 const I18n = require('@craftorio/shared/i18n');
+const Language = require('@craftorio/shared/language');
 const { checksOff } = require('@craftorio/shared/run-inputs');
 const checkStep = require('../check-step');
+const { commitConvention } = require('../conventional-commits');
+const {
+  closingIssues,
+  issueList,
+} = require('../closing-trailer');
 const { inputIssueRefs } = require('./closing-issues');
-const { wideChange } = require('../e2e-wide');
+const {
+  buildChange,
+  e2eDue,
+  wideChange,
+} = require('../e2e-wide');
 const expectedFiles = require('../expected-files');
+const failureKind = require('@craftorio/shared/failure-kind.cjs');
 const gateSummary = require('../gate-summary');
 const { lightPath } = require('../light-path');
+const { packageScript } = require('../package-script');
+const { changedUiFiles, visualImpact } = require('../project-pages');
 const { projectVersion } = require('../project-version');
+const { repositoryLanguage } = require('../repository-language');
 const scenarios = require('../scenarios');
 const secretScan = require('../secret-scan');
 const suiteStep = require('../suite-step');
+const { deliveryHistory, lastDelivery } = require('./delivery-history');
+const { untrustedBlock } = require('../untrusted');
 const {
   openTasks,
   tasksNotDone,
@@ -36,6 +52,8 @@ const {
 } = require('../task-list');
 const testIds = require('../test-ids');
 const uiReviewChecks = require('../ui-review-checks');
+const { docsTranslation } = require('../work-item');
+const { projectCommands } = require('./project-commands');
 
 // ---------------------------------------------------------------------------
 // Templates and expressions
@@ -46,6 +64,11 @@ const builtinJoin = tpl.getFilter('join');
 tpl.addFilter('join', (arr, ...rest) => builtinJoin(arr ?? [], ...rest));
 tpl.addFilter('to_yaml', (v) => yaml.dump(v ?? null, { lineWidth: 120 }).trim());
 tpl.addFilter('to_json', (v) => JSON.stringify(v, null, 2));
+// #1078: what a `set:` kept with to_json (a run variable is text); null when empty or no JSON
+//   {% set pending = vars.ui_review_pending | from_json %}
+tpl.addFilter('from_json', (text) => {
+  try { return JSON.parse(String(text ?? '')); } catch { return null; }
+});
 // Deterministic shuffle: the same seed (e.g. run_id) gives the same order in every step,
 // so anonymized labels ("Proposal 2") stay consistent within a run but vary across runs.
 tpl.addFilter('shuffle', (arr, seed = '') => {
@@ -112,25 +135,44 @@ tpl.addFilter('clamp', (v, lo = -Infinity, hi = Infinity) => Math.min(Math.max(N
 // The commits of a folder's checkout since a base ref, one `<sha> <subject>` per line, for a gate's
 // message: `{{ worktree_dir | git_commits('origin/' ~ inputs.base_branch) }}`. Empty without a
 // folder (simulations have no worktree) or when git fails: a message never fails on it.
-tpl.addFilter('git_commits', (dir, base) => {
-  if (!dir || !base || !fs.existsSync(String(dir))) return '';
-  try {
-    return execFileSync('git', withSafeGit(['log', '--oneline', '--no-decorate', '-n', '30', `${base}..HEAD`]), { env: engineGitEnv(), cwd: String(dir), encoding: 'utf8', windowsHide: true, timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch { return ''; }
-});
+tpl.addFilter('git_commits', (dir, base) => (base ? gitOut(dir, ['log', '--oneline', '--no-decorate', '-n', '30', `${base}..HEAD`]) : ''));
 
 // #290: what a release review reads instead of the run's logs. Each is '' without a folder or when
-// git or the file fails: a prompt never fails on them.
+// git or the file fails: a prompt never fails on them. #657: a template is rendered in one go, so these wait for git
+// with the engine held: every one is bounded (30 commits, 200 at most, a count, a name) and timed (engine-git.js gitSync).
 const gitOut = (dir, args) => {
   if (!dir || !fs.existsSync(String(dir))) return '';
   try {
-    return execFileSync('git', withSafeGit(args), { env: engineGitEnv(), cwd: String(dir), encoding: 'utf8', windowsHide: true, timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return gitSync(String(dir), args, { timeout: 10000 }).trim();
   } catch { return ''; }
 };
 // #588: what a ref has and the folder's checkout has not, one `<sha> <subject>` per line (merges left out: a
 // version landed by pull request leaves only a merge commit there), for a `when:` and a gate's message:
 // `{{ worktree_dir | git_only_on('origin/' ~ inputs.production_branch) }}`. '' without a folder or when git fails.
-tpl.addFilter('git_only_on', (dir, ref) => (ref ? gitOut(dir, ['log', '--oneline', '--no-decorate', '--no-merges', '-n', '30', `HEAD..${ref}`]) : ''));
+// #613 `since`: a commit (the run's reading of that ref, `git_rev`) whose history is left out too: what the ref got after it
+const onlyOnRange = (ref, since) => [`HEAD..${ref}`, ...(since ? [`^${since}`] : [])];
+tpl.addFilter('git_only_on', (dir, ref, since = '') => (ref ? gitOut(dir, ['log', '--oneline', '--no-decorate', '--no-merges', '-n', '30', ...onlyOnRange(ref, since), '--']) : ''));
+// #613: how many commits git_only_on lists, without its 30-line cap (a gate's "The team has N changes"); 0 when git fails
+tpl.addFilter('git_count_only_on', (dir, ref, since = '') => (ref ? Number(gitOut(dir, ['rev-list', '--count', '--no-merges', ...onlyOnRange(ref, since), '--'])) || 0 : 0));
+// #613: the commit a ref names in the folder's checkout ('' when it does not resolve), e.g. the run's reading of
+// origin's work branch at its start, so a later gate says only what came after it
+tpl.addFilter('git_rev', (dir, ref) => (ref ? gitOut(dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) : ''));
+// #613: what a version takes to production, for the Ship gate: the checkout's commits since `productionRef` (merges left
+// out, oldest first, `<sha> <subject>`), the issues their messages close ("Issues: #12, #13") and, when `workRef` has
+// commits the checkout has not, "N changes are not in this version." In the interface language; '' when git fails.
+//   {{ worktree_dir | git_goes_up('origin/' ~ inputs.production_branch, 'origin/' ~ inputs.base_branch) }}
+// `versionRef`: the version's commit when the folder's checkout is not it (a simulation, which has no worktree).
+tpl.addFilter('git_goes_up', (dir, productionRef, workRef = '', versionRef = 'HEAD') => {
+  if (!productionRef) return '';
+  const log = gitOut(dir, ['log', '--no-merges', '--reverse', '--no-decorate', '-n', '200', '--format=%h %s%x1f%B%x1e', `${productionRef}..${versionRef}`, '--']);
+  const entries = log.split('\x1e').map((e) => e.trim()).filter(Boolean).map((e) => e.split('\x1f'));
+  const lines = entries.map(([head]) => head);
+  const issues = issueList(entries.flatMap(([, body]) => closingIssues(body || '')));
+  if (issues.length) lines.push(I18n.t('engine.release_goes_up_issues', { issues: issues.map((n) => `#${n}`).join(', ') }));
+  const missing = workRef ? gitOut(dir, ['rev-list', '--count', '--no-merges', `${versionRef}..${workRef}`, '--']) : '';
+  if (/^\d+$/.test(missing) && Number(missing) > 0) lines.push(I18n.t('engine.release_not_in_version', { count: Number(missing) }));
+  return lines.join('\n');
+});
 // `git log --stat` of a folder's checkout since a base ref (the files and lines each commit changed)
 tpl.addFilter('git_log_stat', (dir, base) => (base ? gitOut(dir, ['log', '--stat', '--no-decorate', '--format=%h %s', '-n', '30', `${base}..HEAD`]) : ''));
 // #208: how many commits a folder's checkout has ahead of the base (origin/<base>, else the local <base>), for a
@@ -150,6 +192,45 @@ tpl.addFilter('commits_ahead', (dir, base) => {
 // e2e-suites.json `everyScreen`, e2e-wide.js), for the `when:` that runs feature's e2e step on them:
 // `(worktree_dir | e2e_wide(inputs.base_branch)) | length`. [] without a folder, a base or the list.
 tpl.addFilter('e2e_wide', (dir, base) => wideChange(dir, base));
+// #619: whether a green unit suite goes on to the E2E suite (e2e-wide.js e2eDue), for the `when:` of every
+// workflow that changes code and writes no scenario of its own: `inputs | e2e_due(worktree_dir)`
+tpl.addFilter('e2e_due', (inputs, dir) => e2eDue(inputs, dir));
+// #578: whether the checkout changed a build file or a dependency list since the base (e2e-wide.js buildChange; true in
+// doubt), and the command that builds it: the given one, else the one its files say ('' when none: project-commands.js)
+//   when: "worktree_dir | build_change(inputs.base_branch)"   command: "{{ worktree_dir | build_command(inputs.build_command) }}"
+tpl.addFilter('build_change', (dir, base) => buildChange(dir, base));
+tpl.addFilter('build_command', (dir, command) => String(command || '').trim() || (dir && fs.existsSync(String(dir)) ? projectCommands(String(dir)).build_command : ''));
+// #580: what a prompt says of the project is read from its checkout, so a project that has none of a convention is
+// never told about it ('' or false without a folder):
+// - `declared_language`: the label of the language its .craftorio/project.yaml declares (English, Português (Brasil)),
+//   '' when it declares none (never the one its README reads like: a review asks only what the team declared);
+// - `project_has(rel)`: the checkout has that file or folder (docs/work, .changeset);
+// - `project_script(name)`: `npm run <name>` when its package.json has that script, else '';
+// - `screenshot_command`: its screenshot command (screenshot-step.js screenshotCommand), else '';
+// - `doc_translation(dir)` on a write-doc run's inputs: the label of the translation its documents keep (work-item.js
+//   docsTranslation: declared in the manifest's `docs`, the run's `docs_translation` input, or the item has one), else ''.
+//   {% set language = worktree_dir | declared_language %}{% if language %}… in {{ language }}{% endif %}
+const folderOf = (dir) => (dir && fs.existsSync(String(dir)) ? String(dir) : null);
+const languageLabel = (tag) => (tag ? Language.labelOf(Language.repositoryCode(tag)) : '');
+tpl.addFilter('declared_language', (dir) => languageLabel(folderOf(dir) && repositoryLanguage(String(dir))));
+tpl.addFilter('project_has', (dir, rel) => !!folderOf(dir) && !!rel && fs.existsSync(path.join(String(dir), String(rel))));
+tpl.addFilter('project_script', (dir, name) => {
+  if (!folderOf(dir) || !name) return '';
+  const script = packageScript(`npm run ${name}`, String(dir));
+  return typeof script === 'string' && script.trim() ? `npm run ${name}` : '';
+});
+// - `script_args` on a command: '-- ' when it is a package script (npm/pnpm/yarn), whose own arguments follow `--`;
+//   '' for a command run as is (#580: `npx playwright test --grep …`, where a `--` makes `--grep` a file filter)
+tpl.addFilter('script_args', (command) => (/^(npm|pnpm|yarn)\s/.test(String(command || '').trim()) ? '-- ' : ''));
+// - `commit_style`: 'conventional' or 'free', the commit style the checkout keeps (conventional-commits.js
+//   commitConvention: declared, a commitlint config, else its history), 'conventional' without a folder;
+tpl.addFilter('commit_style', (dir) => (folderOf(dir) ? commitConvention(String(dir)) : 'conventional'));
+// required here: screenshot-step.js reads the domains the run's templates never need
+tpl.addFilter('screenshot_command', (dir) => (folderOf(dir) ? require('../screenshot-step').screenshotCommand(String(dir)) || '' : ''));
+tpl.addFilter('doc_translation', (inputs, dir) => {
+  const i = inputs && typeof inputs === 'object' ? inputs : {};
+  return languageLabel(docsTranslation({ project: folderOf(i.project_path) || folderOf(dir), docs: folderOf(dir) || folderOf(i.project_path), folder: i.docs_folder, item: i.item, doc: i.document, wanted: i.docs_translation }));
+});
 // the repository's last tags, newest first, one per line; with a `prefix` (#46), only that product's: the prefix, then a number
 tpl.addFilter('git_tags', (dir, n = 5, /** @type {string | null} */ prefix = null) => gitOut(dir, ['tag', '--sort=-creatordate', '--list']).split('\n').filter(Boolean)
   .filter((t) => prefix == null || (t.startsWith(prefix) && /^\d/.test(t.slice(prefix.length)))).slice(0, Number(n) || 5).join('\n'));
@@ -217,6 +298,21 @@ tpl.addFilter('e2e_scenarios', (output) => scenarios.scenariosMessage(output));
 // per failing test; '' when the output is not a suite's (packages/engine/engine/suite-step.js).
 //   {{ steps.suite.output | suite_failures }}
 tpl.addFilter('suite_failures', (output) => suiteStep.suiteMessage(output));
+// #1139: an agent step's failure as the engine reads it (failure-kind.js): `output | failure_kind('build_status')` is
+// environment | code | unknown ('' when the step did not fail); failure_brief(statusKey, again) the gate's line with
+// the kind, the evidence and the recovery (the agent's own recovery first)
+tpl.addFilter('failure_kind', (output, statusKey = 'build_status') => failureKind.outputFailure(output, statusKey)?.kind || '');
+tpl.addFilter('failure_brief', (output, statusKey = 'build_status', again = '') => {
+  const f = failureKind.outputFailure(output, statusKey);
+  if (!f) return '';
+  const recovery = String(output.recovery || '').trim() || failureKind.recoveryOf(f.kind, f.signal, again);
+  return I18n.t('engine.gate_failure_kind', { kind: f.kind, evidence: f.evidence.join('; ') || '-', recovery });
+});
+
+// #727: external reports in prompts. This filter does not quote a shell argument.
+tpl.addFilter('delivery_history', deliveryHistory);
+tpl.addFilter('last_delivery', lastDelivery);
+tpl.addFilter('untrusted', untrustedBlock);
 // How one round of a suite step ran (#324), for a release summary: focused on some files (then the
 // whole suite) or whole, with its tests and minutes; '' when the output is not a suite's.
 //   {% for o in steps.e2e.outputs %}{{ o | suite_scope('scenario') }}{% endfor %}
@@ -244,14 +340,31 @@ tpl.addFilter('missing_test_ids', (dir, steps, renderer) => {
 
 // The files of a list (a step's files_changed) under the project's UI folders (#588, #80; the rule:
 // packages/shared/ui-files.js uiFiles); without folders a UI file is known by its extension,
-// never Craftorio's src/renderer.
+// never Craftorio's src/renderer. #576: in a run with a worktree, a .php file counts only when it outputs markup and
+// a script or stylesheet counts wherever a page loads it (project-pages.js changedUiFiles); nunjucks gives the
+// filter its context as `this`.
 //   when: "(output.files_changed or []) | ui_files(inputs.ui_folders) | length"
-tpl.addFilter('ui_files', (files, folders) => testIds.uiFiles(files, folders));
+/** @param {any} context @param {any} files @param {any} folders */
+const uiFilesOf = (context, files, folders) => changedUiFiles(context?.lookup?.('worktree_dir'), files, folders);
+tpl.addFilter('ui_files', /** @this {any} */ function uiFilesFilter(files, folders) { return uiFilesOf(this, files, folders); });
+
+// #1100: what a change does to the screens (project-pages.js visualImpact, read in the worktree against the base):
+// { due, files: [{ file, verdict, reason, ui }], reasons }. due: a UI file whose verdict is visual or uncertain; reasons:
+// one `<file>: <verdict>, <reason>` line per UI file, what the run records when no UI review is due. Only the UI review
+// decision reads it (feature.yaml developer_screenshots); `ui_files` keeps every runtime dependency of the UI. `remote`:
+// the workflow's orchestrator.worktree.remote (false: a local run, its base read from the local branch first).
+//   {% set impact = (steps.develop.output.files_changed or []) | visual_impact(inputs.ui_folders, inputs.base_branch, inputs.mode != 'local') %}
+tpl.addFilter('visual_impact', /** @this {any} */ function visualImpactFilter(files, folders, base, remote = true) {
+  const list = visualImpact(this?.lookup?.('worktree_dir'), base, files, folders, { remote: remote !== false }).filter((v) => v.ui);
+  return { due: list.some((v) => v.verdict !== 'non-visual'), files: list, reasons: list.map((v) => `${v.file}: ${v.verdict}, ${v.reason}`).join('\n') };
+});
 
 // #237: the UI files of a change no screen is derived from (not in a views/<view>/ folder,
 // packages/shared/ui-files.js uiFilesWithoutView): only those make develop list its screens.
 //   when: "(output.files_changed or []) | ui_files_without_view(inputs.ui_folders) | length"
-tpl.addFilter('ui_files_without_view', (files, folders) => testIds.uiFilesWithoutView(files, folders));
+tpl.addFilter('ui_files_without_view', /** @this {any} */ function withoutViewFilter(files, folders) {
+  return testIds.uiFilesWithoutView(files, folders, uiFilesOf(this, files, folders));
+});
 
 // #138: the review findings on an acceptance file (the acceptance step's tests_added and e2e_files,
 // the files the developer may not edit): they go to the test writer. Paths compared with `/`, no
@@ -273,7 +386,9 @@ tpl.addFilter('light_path', (inputs, vars) => lightPath(inputs, vars).light);
 // #57: why the developer's change, with UI files, gets no visual review ('' when it has none or is reviewed;
 // packages/shared/ui-files.js screenNotReviewed), for the gates' "Screen not reviewed: <reason>".
 //   {% set nr = steps.develop.output | screen_not_reviewed(inputs) %}{% if nr %}Screen not reviewed: {{ nr }}{% endif %}
-tpl.addFilter('screen_not_reviewed', (develop, inputs) => testIds.screenNotReviewed(develop, inputs));
+tpl.addFilter('screen_not_reviewed', /** @this {any} */ function notReviewedFilter(develop, inputs) {
+  return testIds.screenNotReviewed(develop, inputs, true, uiFilesOf(this, develop?.files_changed, inputs?.ui_folders));
+});
 
 // The mockups an issue's text embeds or links (#670, packages/engine/engine/ui-review-checks.js):
 // [{ file, ref }]; [] for an issue without mockups, whose screens are reviewed as before.
@@ -284,7 +399,8 @@ tpl.addFilter('mockups', (text, folder) => uiReviewChecks.issueMockups(text, fol
 // The docs an issue's text lists under `## Expected files` (#757, packages/engine/engine/expected-files.js):
 // [] for a task without the section or without docs in it, whose run never visits docs_check.
 //   - when: "output.committed and inputs.task | expected_docs | length"
-tpl.addFilter('expected_docs', (text) => expectedFiles.docsEntries(expectedFiles.parseExpectedFiles(String(text ?? ''))));
+// #647: the first path of each line, as the docs check reads them
+tpl.addFilter('expected_docs', (text) => expectedFiles.expectedDocs(String(text ?? '')));
 
 // The open `- [ ]` items of an issue's task list (#548, packages/engine/engine/task-list.js): [] without one,
 // so the Refactor workflow's task check is skipped.
@@ -307,6 +423,20 @@ tpl.addFilter('check_command', (dir, command) => {
 // #50: the check_command input turns the rule checks off
 //   {% if inputs.check_command | checks_off %}
 tpl.addFilter('checks_off', (command) => checksOff(command));
+
+// #654: what the developer checks before its final answer, the same paragraph in every development workflow
+// (feature, fix, refactor, chore): the check command last, fixed and run again until it passes on the last
+// commit, a `[fix: <command>]` finding fixed by its command; one line when the checks are off.
+//   {{ worktree_dir | check_before_answer(inputs.check_command) }}
+tpl.addFilter('check_before_answer', (dir, command) => {
+  if (checksOff(command)) return 'The project\'s rule checks are turned off for this run: run none (`checks: off`).';
+  const given = String(command ?? '').trim();
+  const found = dir && fs.existsSync(String(dir)) ? checkStep.checkCommands(String(dir), command).join(' && ') : '';
+  const tools = !['', 'npm run check', given].includes(found)
+    ? ' These are the project\'s own linter and type checker (#50): only what your change added goes back, leave the findings the base has.'
+    : '';
+  return `Before your final answer, run the project's check command (\`${found || given || 'npm run check'}\`; none: say so) in the foreground, output in a log. Fix, commit and run it again until it passes on your last commit; for \`[fix: <command>]\` run that command, commit what it wrote. Result in \`checks\` (\`checks: pass\` or the findings left); rule_check reruns it.${tools}`;
+});
 
 // The numbers of the run's issues (#223: their BDD tags @issue-<n>), from `issue` and `issues` (URLs
 // ending in the number), without duplicates; [] without an issue.

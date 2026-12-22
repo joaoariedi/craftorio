@@ -8,7 +8,7 @@
 //
 // Acceptance tests written before the code, through the whole page (test/agent-chat-page-harness.js):
 // window.openRunChat({ runId, workflow, running }) with a fake api.runEvents, the markup read from
-// #rc-messages; window.openResumeDialog replaced by a spy after the page loaded.
+// #run-activity; window.openResumeDialog replaced by a spy after the page loaded.
 //
 // Interface the developer provides:
 // - the note: [data-testid="runchat-interrupted-note"], holding a primary
@@ -46,23 +46,23 @@ function events({ gate = false, finished = null } = {}) {
 }
 
 async function openChat({ gate = false, finished = null, running = false, api = {} } = {}) {
-  const page = await loadPage({ api: { runEvents: async () => events({ gate, finished }), ...api } });
+  const page = await loadPage({ api: { runEvents: async () => events({ gate, finished }).map((event, index) => index && gate ? { ...event, run_id: undefined } : event), ...api } });
   const resumes = [];
   page.sandbox.__resumes = resumes;
   page.run('window.openResumeDialog = (...args) => { __resumes.push(JSON.stringify(args)); }');
   page.sandbox.openRunChat({ runId: RUN, workflow: 'software-development', running });
   await settle(20);
-  const box = page.$('#rc-messages');
+  const box = page.$('#run-activity');
   assert.ok(box, 'the run chat is in the page');
   return { page, box, resumes: () => resumes.map((s) => JSON.parse(s)) };
 }
 const q = (root, sel) => root.querySelector(sel);
 const gateCard = (box) => {
-  const g = q(box, '.rc-gate');
+  const g = q(box, '.ra-end section');
   assert.ok(g, 'the gate card is drawn');
   return g;
 };
-const choiceButtons = (g) => g.querySelectorAll('button[data-choice]');
+const choiceButtons = (g) => g.querySelectorAll('[data-choice]');
 
 // ---- the interrupted note ---------------------------------------------------------------------
 
@@ -78,7 +78,7 @@ test('#288 an interrupted run\'s chat ends with "Interrupted at <step> (the app 
   assert.ok(resume, 'a Resume button in the note');
   assert.equal(textOf(resume), 'Resume');
   assert.equal(resume.classList.contains('primary'), true, 'Resume is the primary button');
-  assert.equal(box.lastElementChild === note || box.lastElementChild.contains(note), true, 'the note is the chat\'s last message');
+  assert.equal(q(box, '.ra-end').contains(note), true, 'the note is the chat\'s last message');
 });
 
 test('#288 the note\'s Resume opens Resume from step… for the run with the stopped step preselected', async () => {
@@ -101,8 +101,8 @@ test('#288 stopped at a gate: Resume preselects the gate\'s step', async () => {
 });
 
 test('#288 the interrupted run still offers "Resume from step…"', async () => {
-  const { box } = await openChat();
-  assert.ok(box.querySelectorAll('button').some((b) => textOf(b) === 'Resume from step…'), 'Resume from step… stays');
+  const { page } = await openChat();
+  assert.ok(page.$('#view-run').querySelectorAll('button').some((b) => textOf(b) === 'Resume from step…'), 'Resume from step… stays');
 });
 
 // ---- the gate of an interrupted run ---------------------------------------------------------------
@@ -117,10 +117,7 @@ test('#288 an interrupted run\'s open gate says it was waiting when the run was 
 
 test('#288 an interrupted run\'s gate choices are hidden, or disabled with the reason in their tooltip', async () => {
   const { box } = await openChat({ gate: true });
-  for (const b of choiceButtons(gateCard(box))) {
-    assert.equal(b.disabled, true, `${textOf(b)} is disabled`);
-    assert.match(b.getAttribute('title') || '', /interrupted/i, `${textOf(b)} says why in its title`);
-  }
+  assert.equal(choiceButtons(gateCard(box)).length, 0);
 });
 
 test('#288 an interrupted run\'s gate card offers Resume (stopped at the gate\'s step) and keeps "Interact with Oracle"', async () => {
@@ -140,8 +137,8 @@ test('#288 an interrupted run\'s gate card offers Resume (stopped at the gate\'s
 // ---- unchanged: a live run, a finished run --------------------------------------------------------
 
 test('#288 a live run\'s gate keeps its choices enabled and gets no interrupted note', async () => {
-  const { box } = await openChat({ gate: true, running: true });
-  const buttons = choiceButtons(gateCard(box));
+  const { box, page } = await openChat({ gate: true, running: true });
+  const buttons = page.$('#run-gates').querySelectorAll('[data-choice]');
   assert.equal(buttons.length, 2);
   assert.deepEqual(buttons.map((b) => b.disabled), [false, false]);
   assert.equal(q(box, '[data-testid="runchat-interrupted-note"]') === null, true);
@@ -160,7 +157,7 @@ test('#288 a failed run keeps its end note with "Resume from step…" and gets n
 
 const elsewhereApi = { listRuns: async () => ({ runs: [{ id: RUN, runId: RUN, status: 'running', runningElsewhere: { pid: 4242, host: 'DESKTOP-2' } }] }) };
 const pillStatus = (page) => {
-  const pill = page.$('#rc-status');
+  const pill = page.$('#run-screen-status');
   return pill.dataset?.status ?? pill.getAttribute('data-status');
 };
 
@@ -175,18 +172,16 @@ test('#288 a run alive in another app window is not interrupted: its chat says t
   assert.equal(pillStatus(page), 'running');
 });
 
-test('#288 a gate waiting in another app window says to answer it there, its choices disabled with that reason', async () => {
-  const { box } = await openChat({ gate: true, api: elsewhereApi });
+test('#288 a gate waiting in another app window says to answer it there, its choices disabled', async () => {
+  const { box, page } = await openChat({ gate: true, api: elsewhereApi });
   const g = gateCard(box);
   assert.ok(q(g, '[data-testid="runchat-gate-elsewhere"]'), 'the gate says it waits in another app window');
   assert.equal(textOf(g).includes('Waiting for an answer.'), false);
   assert.equal(q(g, '[data-testid="runchat-resume"]') === null, true, 'no Resume on the card');
-  const buttons = choiceButtons(g);
-  assert.equal(buttons.length > 0, true);
-  for (const b of buttons) {
-    assert.equal(b.disabled, true, `${textOf(b)} is disabled`);
-    assert.match(b.getAttribute('title') || '', /another app window/, `${textOf(b)} says why in its title`);
-  }
+  const choices = choiceButtons(page.$('#run-gates'));
+  assert.equal(choices.length, 2);
+  for (const choice of choices) assert.equal(choice.disabled, true);
+  assert.equal(page.$('#run-gates [data-gate-confirm]').disabled, true);
 });
 
 test('#288 the run list cannot be read: the run reads as interrupted', async () => {

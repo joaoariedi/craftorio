@@ -4,17 +4,26 @@
 # acceptance tests, screenshots, visual baselines and several reviews (#276, #148). A cheap model by default:
 # every agent runs Sonnet. Orchestrator AI (#97): on Codex, every Claude model is replaced by its counterpart
 # (packages/shared/orchestrator-models.js).
-#   develop ─► rule_check ─► secret_scan ─► dependency_check ─┬─ production code: code_review ─┐
-#                                                             └─ otherwise ───────────────────┴─► suite ─┬─ Local:  merge: local ─► push_main ─► end
-#                                                                                                        └─ Remote: ci (PR + CI) ─► pr_monitor ─► end
+#   develop ─► rule_check ─► secret_scan ─► dependency_check ─┬─ production code: code_review ─┐   (build files or
+#                                                             │   dependencies: code_review ─► build)            │
+#                                                             └─ otherwise ───────────────────┴─► suite ─► (e2e) ─┬─ Local:  merge: local ─► push_main ─► end
+#                                                                                                                 └─ Remote: ci (PR + CI) ─► pr_monitor ─► end
 #   - develop (the developer, Sonnet): the change and the tests it needs; it says whether the change touches
-#     production code (`touches_production`): build files, configs, docs and tests alone skip the review.
+#     production code (`touches_production`): configs, docs and tests alone skip the review.
 #   - rule_check (no agent, #50), secret_scan (no agent, #49), dependency_check (no agent, #166): as fix.yaml's
 #     (fragments/check-pipeline.yaml, secret-scan-pipeline.yaml, dependency-check-pipeline.yaml).
-#   - code_review (Sonnet): only for a change of production code (fragments/dev-pipeline.yaml).
+#   - code_review (Sonnet): only for a change of production code, or of build files or dependencies (#578: read from
+#     the branch's diff, e2e-wide.js buildChange, whatever the developer said) (fragments/dev-pipeline.yaml).
+#   - build (#578, no agent): after the review of a change of build files or dependencies, the project's build command
+#     (build_command, else the one its files say); a failure goes back to develop twice, then to verify_failed.
 #   - suite: the affected tests (fragments/dev-pipeline.yaml); no final verifier.
-#   - Local mode: merged into the local base (resolve_merge / merge_blocked on a conflict), then push_main
-#     pushes it (no agent, #861). Remote and Fork + PR modes: fragments/pr-pipeline.yaml.
+#   - e2e (#619, no agent): after a green suite, the project's E2E suite, whole by default (e2e_selection), when
+#     E2E is on, the tests run here (not tests_where: ci) and the change is code, not documents only. A red in
+#     the change goes back to develop; a red only outside it (suite_red_outside_change, #396) takes no round.
+#   - Local mode: merged into the local base (resolve_merge / merge_blocked on a conflict; #578: a resolved
+#     conflict goes through the suite again before the merge; #671: through the review first when it changed
+#     behaviour), then push_main pushes it (no agent, #861).
+#     Remote and Fork + PR modes: fragments/pr-pipeline.yaml.
 # =============================================================================
 apiVersion: craftorio/v1
 kind: Workflow
@@ -22,7 +31,7 @@ kind: Workflow
 metadata:
   name: chore
   version: 0.1.0
-  description: "Small maintenance with few steps and a cheap model: develop, the rule checks, a review only when production code changes, the test suite. Local: merged locally (push optional). Remote: a pull request and its CI."
+  description: "Small maintenance with few steps and a cheap model: develop, the rule checks, a review only when production code, build files or dependencies change (these are built too), the test suite. Local: merged locally (push optional). Remote: a pull request and its CI."
   tags: [chore, maintenance, local, remote, worktree]
   category: build
 
@@ -144,6 +153,14 @@ inputs:
     group: Tests
     project: true
     description: "The project's whole-suite command (e.g. npm test, cargo test). Empty: found from the project's files (package.json, go.mod, Cargo.toml, pom.xml, build.gradle, *.csproj, pyproject.toml)."
+  # #578: what builds a change of build files or dependencies
+  build_command:
+    type: string
+    default: ""
+    label: Build command
+    group: Tests
+    project: true
+    description: "The project's build command (e.g. npm run build, mvn package), run when the change touches build files or dependencies. Empty: found from the project's files (package.json's build script, Cargo.toml, go.mod); a project with none is not built, and the run says so."
   # #521 (owner 2026-12-09): a selection is the run's gate. #571 (owner 2026-12-10): the whole suite is the
   # default; a selection is a project setting a project turns on
   suite_scope:
@@ -154,7 +171,7 @@ inputs:
     group: Tests
     project: true
     options: { full: Whole suite, module: By module, affected: Affected }
-    description: "Whole suite: every round runs the whole suite (the default). By module: each round runs the tests of the changed modules and of the modules that use them directly (packages/engine/modules.json); a project without that map, or a changed file in no module, selects as Affected. Affected: the test files the change reaches through imports. Either selection is the run's gate and says how many of the suite's test files it ran: the whole suite runs only when the selection reaches more than half of the test files or none of the changed code, or cannot be computed, and at release and at night. Turn a selection on only when the project's modules have contracts and a described map."
+    description: "Whole suite: every round runs the whole suite (the default). By module: each round runs the tests of the changed modules and of the modules that use them directly (the project's modules.json); a project without that map, or a changed file in no module, selects as Affected. Affected: the test files the change reaches through imports. Either selection is the run's gate and says how many of the suite's test files it ran: the whole suite runs only when the selection reaches more than half of the test files or none of the changed code, or cannot be computed, and at release and at night. Turn a selection on only when the project's modules have contracts and a described map."
   check_command:
     type: string
     default: ""
@@ -183,6 +200,56 @@ inputs:
     project: true
     options: { continue: Continue, ask: Ask }
     description: "When the project has no test command and no test file, or test files with no known command to run them. Ask (the default): the verify_failed gate waits for you, nothing having been tested. Continue: the run goes on and lands the change, reported as not tested (the project has no tests, or no test command)."
+  # #619 (owner 2026-12-11): a chore runs the project's E2E suite before the merge, whole by default, with
+  # feature.yaml's settings (the same project values); nobody writes scenarios here, so Write runs none
+  e2e_tests:
+    type: string
+    enum: ["off", write, write_and_run]
+    default: write_and_run
+    label: E2E tests
+    label_key: workflow_texts.feature_e2e_tests_label
+    help_key: workflow_texts.code_e2e_tests_desc
+    options_key: workflow_texts.feature_e2e_tests_opt
+    group: Tests
+    project: true
+    options: { "off": "Off", write: Write, write_and_run: Write and run }
+    description: "Write and run: after a green unit suite the orchestrator runs the project's E2E suite (no agent while it passes); a change of documents only runs none. Write or Off: no E2E suite here."
+  e2e_command:
+    type: string
+    default: ""
+    label: E2E command
+    label_key: workflow_texts.feature_e2e_command_label
+    help_key: workflow_texts.code_e2e_command_desc
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    description: "The project's E2E command. Empty: the project's own (its run defaults), else npm run test:e2e."
+  e2e_selection:
+    type: string
+    enum: [full, changed, smoke]
+    default: full
+    label: E2E selection
+    label_key: workflow_texts.feature_e2e_selection_label
+    help_key: workflow_texts.code_e2e_selection_desc
+    options_key: workflow_texts.feature_e2e_selection_opt
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    options: { full: Whole suite, changed: Changed screens, smoke: Smoke only }
+    description: "Whole suite (the default): every scenario. Changed screens: @smoke and the suites of the screens the branch changed. Smoke only: no E2E suite here (it adds only an issue's own scenarios, which this workflow does not write)."
+  # #396, #619: set before the run, never changed by an agent while it runs
+  suite_red_outside_change:
+    type: string
+    enum: [ask, continue]
+    default: ask
+    label: Suite red outside the change
+    label_key: workflow_texts.feature_suite_red_outside_change_label
+    help_key: workflow_texts.code_suite_red_outside_change_desc
+    options_key: workflow_texts.feature_suite_red_outside_change_opt
+    group: Tests
+    project: true
+    options: { ask: Ask, continue: Continue }
+    description: "When the E2E suite fails only outside the change (every failing scenario fails or hangs on the base too): no round of fixes. Ask: the gate waits for you. Continue: the run goes on, reported as not tested green. A scenario that passes on the base and fails on the branch is the change's own."
 
 providers:
   claude:
@@ -194,7 +261,7 @@ providers:
     skill_args: ["--add-dir", "{{ skill_dir }}"]
 
 x-tools:
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:go, bash:mvn, bash:gradle, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   vcs: &vcs [bash:git, bash:gh, bash:glab]
 
 defaults:
@@ -237,14 +304,18 @@ agents:
     skills: [secret-triage, commit-message, gate-text]
     system_prompt: |
       You are the developer of a small maintenance change (a chore). Keep it small, follow the project's
-      conventions, run the focused tests it needs and commit on the run's branch. Never write under
-      docs/work/. Never push.
+      conventions, run the focused tests it needs and commit on the run's branch.{% if worktree_dir | project_has('docs/work') %} Never write under docs/work/.{% endif %}
+      Never push.
       Answer `touches_production: true` when the change touches production code (what the project ships or
       runs), false when it only touches build files, configs, dependencies' versions, docs or tests: a change
-      of production code gets a code review.
-      Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
+      of production code gets a code review. The orchestrator finds a change of build files or dependencies
+      by itself: it is reviewed and built too.
+      {% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's recent
+      commits, with the issue's number (#<n>).
+      {% else %}Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
       convention: this run's start with `{{ commit_prefix('chore') }}`, e.g.
       `{{ commit_prefix('chore') }}: <imperative subject> (#<n>)`.
+      {% endif %}
   reviewer:
     provider: claude
     model: claude-sonnet-5-5
@@ -307,7 +378,8 @@ steps:
       - when: "true"
         goto: dependency_check
         set: { secret_returns: "0" }
-  # #282: the review only for a change of production code; otherwise straight to the suite
+  # #282: the review only for a change of production code, #578 or of build files or dependencies (the diff says so,
+  # not the developer); otherwise straight to the suite
   - id: dependency_check
     fragment: dependency-check-pipeline
     from: develop
@@ -320,7 +392,7 @@ steps:
       - when: "output.status == 'gate'"
         goto: dependency_gate
         set: { dependency_returns: "0" }
-      - when: "steps.develop.output.touches_production"
+      - when: "steps.develop.output.touches_production or (worktree_dir | build_change(inputs.base_branch))"
         goto: code_review
         set: { dependency_returns: "0" }
       - when: "true"
@@ -345,7 +417,7 @@ steps:
     transitions:
       - when: "choice == 'refuse'"
         goto: develop
-      - when: "steps.develop.output.touches_production"
+      - when: "steps.develop.output.touches_production or (worktree_dir | build_change(inputs.base_branch))"
         goto: code_review
       - when: "true"
         goto: suite
@@ -371,12 +443,35 @@ steps:
     fragment: dev-pipeline
     agent: reviewer
     transitions:
-      - when: "output.approved and not ((output.security_findings or []) | security_blockers | length)"
+      - when: "output.approved and not (output.security_findings | length and (output.security_findings | security_blockers | length)) and (worktree_dir | build_change(inputs.base_branch)) and (worktree_dir | build_command(inputs.build_command))"
+        goto: build
+      - when: "output.approved and not (output.security_findings | length and (output.security_findings | security_blockers | length)) and (worktree_dir | build_change(inputs.base_branch))"
+        goto: suite
+        set: { built: "no: no build command" }
+        message: "Build files or dependencies changed, but the project has no build command the engine knows: not built (set the workflow's build_command input)."
+      - when: "output.approved and not (output.security_findings | length and (output.security_findings | security_blockers | length))"
         goto: suite
       - when: "true"
         goto: develop
         max_visits: 2
         on_exhausted: verify_failed
+  # #578: a change of build files or dependencies is built before the suite, with no agent. A failure goes back to the
+  # developer (2 rounds); one of the environment (a tool not installed) is not theirs to fix
+  - id: build
+    type: check
+    display: Build
+    command: "{{ worktree_dir | build_command(inputs.build_command) }}"
+    timeout: 30m
+    transitions:
+      - when: "output.status == 'fail' and output.failure_kind != 'environment' and (vars.build_returns or 0) | int < 2"
+        goto: develop
+        set: { build_returns: "{{ (vars.build_returns or 0) | int + 1 }}" }
+      - when: "output.status == 'fail'"
+        goto: verify_failed
+        set: { built: "failed", tested: "not green" }
+      - when: "true"
+        goto: suite
+        set: { build_returns: "0", built: "{{ 'yes' if output.status == 'pass' else '' }}" }
   - id: suite
     fragment: dev-pipeline
     command: "{{ inputs.test_command }}"
@@ -391,17 +486,50 @@ steps:
         goto: develop
         max_visits: 2
         on_exhausted: verify_failed
+      # #619: the project's E2E suite (E2E on, the tests run here, a change of code: e2e-wide.js e2eDue)
+      - when: "output.status == 'pass' and (inputs | e2e_due(worktree_dir))"
+        goto: e2e
       - when: "inputs.mode != 'local' and inputs.ci != 'pr+release'"
         goto: pr_open
         set: { tested: "{{ ('no test command' if output.no_command else 'no tests') if output.status == 'not_run' else '' }}" }
       - when: "inputs.mode != 'local'"
         goto: ci
-        set: { tested: "{{ ('no test command' if output.no_command else 'no tests') if output.status == 'not_run' else 'awaiting CI' if inputs.tests_where == 'ci' else '' }}" }
+        set: { tested: "{{ ('no test command' if output.no_command else 'no tests') if output.status == 'not_run' else ('awaiting CI' if inputs.tests_where == 'ci' else '') }}" }
       - when: "true"
         merge: local
         goto: push_main
         on_error: resolve_merge
         set: { tested: "{{ ('no test command' if output.no_command else 'no tests') if output.status == 'not_run' else '' }}" }
+  # #619: the project's E2E suite, no agent (fragments/dev-pipeline.yaml). A red in the change goes back to the
+  # developer (2 rounds); a red only outside the change (#396: in_change 0) takes no round: the owner's policy
+  - id: e2e
+    fragment: dev-pipeline
+    display_key: workflow_texts.code_step_e2e
+    transitions:
+      # nothing ran, or it stopped with no failing scenario (#570): nothing for the developer to repair
+      - when: "output.status == 'blocked' or (output.status == 'fail' and output.no_failed_test)"
+        goto: verify_failed
+      - when: "output.status == 'fail' and output.failure_kind == 'environment'"
+        goto: check_environment
+      - when: "output.status == 'fail' and output.in_change == 0 and inputs.suite_red_outside_change != 'continue'"
+        goto: verify_failed
+        set: { tested: "not green" }
+      - when: "output.status == 'fail' and output.in_change != 0"
+        goto: develop
+        max_visits: 2
+        on_exhausted: verify_failed
+      # green, or red only outside the change with suite_red_outside_change: continue (not tested green)
+      - when: "inputs.mode != 'local' and inputs.ci != 'pr+release'"
+        goto: pr_open
+        set: { tested: "{{ 'not green' if output.status == 'fail' else '' }}" }
+      - when: "inputs.mode != 'local'"
+        goto: ci
+        set: { tested: "{{ 'not green' if output.status == 'fail' else '' }}" }
+      - when: "true"
+        merge: local
+        goto: push_main
+        on_error: resolve_merge
+        set: { tested: "{{ 'not green' if output.status == 'fail' else '' }}" }
   - id: verify_failed
     fragment: dev-pipeline
     transitions:
@@ -438,9 +566,23 @@ steps:
     fragment: check-pipeline
 
   # ============================ LOCAL MODE ===================================
+  # #578: a resolved conflict is a new change: the suite runs on it before the merge, whatever its size. Each round
+  # ends in a merge that may fail again: 3, then you
   - id: resolve_merge
     fragment: local-merge-pipeline
     agent: developer
+    transitions:
+      # #671: a resolution that changes behaviour is reviewed again (the build follows the review), as the fragment's
+      - when: "output.resolved and not output.blocked and output.behaviour_changed"
+        goto: code_review
+        max_visits: 3
+        on_exhausted: merge_blocked
+      - when: "output.resolved and not output.blocked"
+        goto: suite
+        max_visits: 3
+        on_exhausted: merge_blocked
+      - when: "true"
+        goto: merge_blocked
   - id: merge_blocked
     fragment: local-merge-pipeline
   - id: push_main
@@ -460,6 +602,31 @@ steps:
   - id: stack_follow
     fragment: pr-pipeline
     agent: ci_pusher
+  # #621: the whole suite here, when the repository has no draft pull requests
+  - id: whole_suite
+    fragment: pr-pipeline
+    # no clean_history here: straight back to the step that opens the pull request
+    transitions:
+      - when: "output.status in ['pass', 'not_run'] and inputs.ci != 'pr+release'"
+        goto: pr_open
+        set: { tested: "{{ ('no test command' if output.no_command else 'no tests') if output.status == 'not_run' else '' }}" }
+      - when: "output.status in ['pass', 'not_run']"
+        goto: ci
+        set: { tested: "{{ ('no test command' if output.no_command else 'no tests') if output.status == 'not_run' else '' }}" }
+      # fixed here, never through develop: its suite step would send a tests_where ci run on with the whole suite red
+      - when: "output.status == 'fail' and output.failure_kind != 'environment'"
+        delegate:
+          agent: developer
+          prompt: |
+            The repository has no draft pull requests, so the project's whole suite ran on this computer before the pull request opens; it fails on branch `{{ steps.develop.output.branch }}`:
+            {{ output | suite_failures | untrusted('suite-output') }}
+            The whole log: {{ run_dir }}/{{ output.log }} (read only the failing tests' part).
+            Fix it on the branch, run only the failing tests, commit without pushing, and report the commit hash.
+        goto: whole_suite
+        max_visits: 2
+        on_exhausted: verify_failed
+      - when: "true"
+        goto: verify_failed
 
 groups:
   - name: Develop
@@ -467,9 +634,9 @@ groups:
   - name: Review
     steps: [code_review]
   - name: Validate
-    steps: [suite, check_failed, check_environment, verify_failed]
+    steps: [build, suite, e2e, check_failed, check_environment, verify_failed]
   - name: Merge
-    steps: [resolve_merge, merge_blocked, push_main, ci, ci_failed, pr_open, stack_follow, pr_monitor]
+    steps: [resolve_merge, merge_blocked, push_main, ci, ci_failed, whole_suite, pr_open, stack_follow, pr_monitor]
 
 outputs:
   branch:
@@ -490,5 +657,9 @@ outputs:
     value: "{{ steps.ci.output.pr_url if steps.ci.output and steps.ci.output.pr_url else '' }}"
   reviewed:
     type: string
-    description: "Whether the change was reviewed: only a change of production code is (#282)."
-    value: "{{ 'yes' if steps.code_review.output else 'no: no production code changed' }}"
+    description: "Whether the change was reviewed: only a change of production code (#282), build files or dependencies (#578) is."
+    value: "{{ 'yes' if steps.code_review.output else 'no: no production code, build file or dependency changed' }}"
+  built:
+    type: string
+    description: "Whether a change of build files or dependencies was built (#578): yes, failed, or no with the reason; empty when nothing had to be built."
+    value: "{{ vars.built or '' }}"

@@ -78,8 +78,10 @@ if (process.env.CRAFTORIO_E2E_SOFTWARE_WEBGL === '1') app.commandLine.appendSwit
 app.commandLine.appendSwitch('lang', 'en-US');
 
 app.on('browser-window-created', (_e, win) => {
-  win.setMinimumSize(400, 300);
-  win.setContentSize(width, height);
+  const resize = () => { if (!win.isDestroyed()) { win.setMinimumSize(400, 300); win.setContentSize(width, height); } };
+  resize();
+  // the constructor sets the app's own minimum (1100 wide) after this event: a narrower window is set again once it returned
+  setImmediate(resize);
   if (!show) {
     win.setPosition(-(width + 4000), 0);
     win.setSkipTaskbar(true);

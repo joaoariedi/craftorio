@@ -15,7 +15,11 @@
 //   readPlatformReleases({ platform, repo, reader })  every page of the platform's releases (rejects on a failed read)
 //   takenTag(folder, version, products, git)  the existing tag a release named `version` would be, or null
 //   containingTags(folder, commits, git)      the oldest release tag containing each commit (a contribution's release)
+//   baseCommitsSince(folder, tag, base, gitSync)  #686: the base's commits since a tag with the issues they close or name
+//   readIssueLabels({ platform, repo, reader, numbers })  #686: the labels of the next release's issues on the platform,
+//                                      for a project whose backlog is not synced ({ [n]: names }; an unread issue left out)
 
+const { CLOSING_LOG_FORMAT, parseClosingLog } = require('../local/local-push');
 const { readPages } = require('../run/paged');
 const { compareSemver, releaseSemver, SEMVER } = require('./semver');
 const { mainProduct, sortReleases, tagName } = require('./releases');
@@ -128,6 +132,48 @@ async function readPlatformReleases({ platform, repo, reader }) {
 }
 
 /**
+ * #686: the commits of `base` (and of origin's `base` as last fetched: a team merging by pull request merges there)
+ * since `tag`, each with the issues it closes (`Closes #n`) or names in its subject (`(#n)`), read with the
+ * injected synchronous `git(cwd, args)` (null when git fails: none); [] without a folder or a tag.
+ * @param {string|null} folder @param {string|null|undefined} tag @param {string} base
+ * @param {(cwd: string, args: string[]) => string|null} gitSync
+ */
+function baseCommitsSince(folder, tag, base, gitSync) {
+  if (!folder || !tag) return [];
+  const origin = base !== 'HEAD' && gitSync(folder, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`]) ? [`refs/remotes/origin/${base}`] : [];
+  const log = gitSync(folder, ['log', CLOSING_LOG_FORMAT, '--no-merges', base, ...origin, `^refs/tags/${tag}`, '--']);
+  return log ? parseClosingLog(log, { withMessage: true }).map((c) => ({
+    ...c, issues: [...new Set([...c.issues, ...[...String(c.subject).matchAll(/\(#(\d+)\)/g)].map((m) => Number(m[1]))])],
+  })) : [];
+}
+
+// #686: an issue's REST route on the platform (GitHub, GitLab), null for another one
+const ISSUE_ROUTES = {
+  github: ({ path }, n) => `repos/${path}/issues/${n}`,
+  gitlab: ({ path }, n) => `projects/${encodeURIComponent(path)}/issues/${n}`,
+};
+
+/**
+ * #686: the labels of `numbers` (at most `limit`) as the platform has them, one API read each with the injected
+ * `reader(cli, args)`; an issue the platform does not answer is left out (its type then comes from its commit).
+ * @param {{ platform: any, repo: { host: string, path: string }, reader: (cli: string, args: string[]) => Promise<any>, numbers: number[], limit?: number }} o
+ * @returns {Promise<Record<string, string[]>>}
+ */
+async function readIssueLabels({ platform, repo, reader, numbers, limit = 40 }) {
+  const route = ISSUE_ROUTES[platform?.id];
+  /** @type {Record<string, string[]>} */
+  const out = {};
+  if (!route) return out;
+  for (const n of [...new Set((numbers || []).map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, limit)) {
+    try {
+      const issue = await reader(platform.cli, ['api', ...platform.apiHostArgs({ host: repo.host }), route(repo, n)]);
+      out[n] = (issue?.labels || []).map((/** @type {any} */ l) => String(typeof l === 'string' ? l : l?.name || '').trim()).filter(Boolean);
+    } catch { /* not read: left out */ }
+  }
+  return out;
+}
+
+/**
  * The existing tag a release named `version` would be ("v3.7.2", "3.7.2"; with products, the main product's tag),
  * or null when none exists (or the name is no tag at all).
  */
@@ -169,11 +215,13 @@ async function containingTags(folder, commits, products, git) {
 }
 
 module.exports = {
+  baseCommitsSince,
   classifyTag,
   containingTags,
   mergeHistory,
   parsePlatformReleases,
   parseTagRefs,
+  readIssueLabels,
   readPlatformReleases,
   readTags,
   TAG_FORMAT,

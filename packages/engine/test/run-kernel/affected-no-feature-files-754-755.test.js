@@ -32,9 +32,9 @@ function repoWithFeatures(t) {
   return repo;
 }
 
-test('#754 #755 a feature file that failed in an earlier round does not join the unit suite\'s affected selection', (t) => {
+test('#754 #755 a feature file that failed in an earlier round does not join the unit suite\'s affected selection', async (t) => {
   const repo = repoWithFeatures(t);
-  const sel = load().real().affectedTests({
+  const sel = await load().real().affectedTests({
     root: repo,
     base: 'main',
     failed: ['features/settings.feature', 'fronts/build/features/run.feature'],
@@ -45,9 +45,9 @@ test('#754 #755 a feature file that failed in an earlier round does not join the
   assert.equal(Object.keys(sel.reasons).some((f) => f.endsWith('.feature')), false);
 });
 
-test('#754 #755 an earlier failing JS test still joins the selection next to the skipped feature files', (t) => {
+test('#754 #755 an earlier failing JS test still joins the selection next to the skipped feature files', async (t) => {
   const repo = repoWithFeatures(t);
-  const sel = load().real().affectedTests({
+  const sel = await load().real().affectedTests({
     root: repo,
     base: 'main',
     failed: ['features/settings.feature', 'test/b.test.js', 'fronts/build/features/run.feature'],
@@ -57,12 +57,12 @@ test('#754 #755 an earlier failing JS test still joins the selection next to the
   assert.equal(sel.reasons['test/b.test.js'], 'failed in an earlier round');
 });
 
-test('#754 #755 other earlier failures that are not unit test files stay out too: a doc, a fixture, a Windows-style feature path', (t) => {
+test('#754 #755 other earlier failures that are not unit test files stay out too: a doc, a fixture, a Windows-style feature path', async (t) => {
   const repo = repoWithFeatures(t);
   const write = (f, s) => { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), s); };
   write('docs/notes.md', '# notes\n');
   write('test/fixtures/sample.test.js', 'module.exports = 1;\n');
-  const sel = load().real().affectedTests({
+  const sel = await load().real().affectedTests({
     root: repo,
     base: 'main',
     failed: ['docs/notes.md', 'test/fixtures/sample.test.js', 'features\\settings.feature', 'fronts\\build\\features\\run.feature'],

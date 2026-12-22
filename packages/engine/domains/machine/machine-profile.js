@@ -124,11 +124,13 @@ function suggestFromMemoryGuard(events, { now = Date.now(), concurrentRuns, time
   const from = now - CONSTANTS.SUGGEST_DAYS * DAY_MS;
   const days = new Set();
   const runIds = new Set();
+  // Resolve the system zone once per suggestion, never once per event.
+  const zone = timeZone || TimeZone.systemZone();
   for (const e of events || []) {
     if (!e || !MEMORY_EVENTS.has(e.type)) continue;
     const t = Date.parse(e.ts);
     if (!Number.isFinite(t) || t <= from || t > now) continue;
-    days.add(TimeZone.dayKey(t, timeZone));
+    days.add(TimeZone.dayKey(t, zone));
     if (e.run_id) runIds.add(String(e.run_id));
   }
   if (days.size < CONSTANTS.SUGGEST_MIN_DAYS) return null;
@@ -144,6 +146,7 @@ module.exports = {
   CONSTANTS,
   machineLine,
   machineWorkers,
+  MEMORY_EVENTS,
   proposeLimits,
   readMachine,
   resolveLimits,

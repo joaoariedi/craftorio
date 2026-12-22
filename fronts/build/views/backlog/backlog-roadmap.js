@@ -337,12 +337,15 @@
     const skip = can.skip.allowed ? `<button class="btn sm ghost" type="button" data-rm-item="skip" title="${t('backlog_roadmap.count_it_as_finished_the_roadmap')}">${t('backlog_roadmap.skip')}</button>` : '';
     const resume = again && x.runId && ['interrupted', 'failed', 'cancelled'].includes(x.run?.status)
       ? `<button class="btn sm ghost" type="button" data-rm-resume="${esc(x.runId)}" data-testid="roadmap-item-resume" title="${t('backlog_roadmap.resume_its_run_runid_from_a', { runId: esc(x.runId) })}">${t('backlog_roadmap.resume_run')}</button>` : '';
-    const allow = x.status === 'planned' && / same files? /.test(x.waitReason || '') && !x.allowSharedFiles ? `<button class="btn sm ghost" type="button" data-rm-item="allow-shared-files" data-testid="roadmap-item-allow-shared-files" title="${esc(t('backlog_roadmap.allow_shared_files_hint'))}">${esc(t('backlog_roadmap.allow_shared_files'))}</button>` : ''; // #381: the owner's override of a same-file wait
+    const allow = x.status === 'planned' && window.RoadmapFiles?.waitsOnFiles(x) && !x.allowSharedFiles ? `<button class="btn sm ghost" type="button" data-rm-item="allow-shared-files" data-testid="roadmap-item-allow-shared-files" title="${esc(t('backlog_roadmap.allow_shared_files_hint'))}">${esc(t('backlog_roadmap.allow_shared_files'))}</button>` : ''; // #381: the owner's override of a same-file wait
     const all = `${moveOn}${retry}${skip}${resume}${allow}`;
     return all ? `<div class="rm-fail-actions">${all}</div>` : '';
   }
-  // #381: why a planned item does not start yet (roadmap-schedule.js markWaits: a dependency, a cycle, a link outside the roadmap, a running item on the same expected file)
-  const waitHtml = (x) => (x.status === 'planned' && x.waitReason ? `<div class="small muted" data-testid="roadmap-item-wait-reason" title="${esc(x.waitReason)}">${esc(x.waitReason)}</div>` : '');
+  // #381: why a planned item does not start yet (roadmap-schedule.js markWaits: a dependency, a cycle, a link outside the roadmap, a running item on the same expected file, #618: said in plain words)
+  const waitHtml = (x) => (x.status === 'planned' && window.RoadmapFiles ? window.RoadmapFiles.waitHtml(x) : '') + filesHtml(x);
+  // #640: the item's files after a merge, and the order built again with the free lane (backlog-roadmap-base-files.js)
+  const filesHtml = (x) => (x.status === 'planned' && window.RoadmapFiles ? window.RoadmapFiles.itemHtml(x) : '');
+  const orderHtml = (r) => (window.RoadmapFiles ? window.RoadmapFiles.orderHtml(r) : '');
 
   // #797: the PR an item waits for, on the platform (a PR known only by its number has no URL when its project has no repository)
   const prLinkHtml = (x) => (x.pr?.url ? `<a class="link-btn small" href="${esc(x.pr.url)}" target="_blank" rel="noopener" draggable="false" data-testid="roadmap-item-pr-link" title="${t('backlog_roadmap.open_pr')}">${esc(x.pr.number ? `#${x.pr.number}` : t('backlog_roadmap.open_pr'))}</a>` : '');
@@ -372,14 +375,14 @@
   // station (stationAvatars) shows on hover or focus of its glyph, never always.
   const STATION_ROBOT = { running: 'thinking', waiting: 'waiting', failed: 'error', stopped: 'sleeping' };
   const stationWord = (state) => t({ done: 'backlog_roadmap.station_done', skipped: 'backlog_roadmap.station_not_run', na: 'backlog_roadmap.station_does_not_apply', todo: 'backlog_roadmap.station_not_reached', gate: 'backlog_roadmap.station_waits_for_you', running: 'backlog_roadmap.station_running', waiting: 'backlog_roadmap.station_waiting_for_you', failed: 'backlog_roadmap.station_failed', stopped: 'backlog_roadmap.station_stopped', back: 'backlog_roadmap.station_asked_for_fixes' }[state]);
+  const groupsOf = (x, run) => RunProgress.endingGroups(RunProgress.runGroups(run?.groups, wfOf(x)?.groups), itemEnding(x)); // the groups its run recorded (else the workflow's), named after how it ends (#792, #1011)
   function stationsOf(x, v) {
     const wf = wfOf(x);
     const run = v?.run;
     // the workflow as installed; a run of a workflow that is not: what its trail and its groups say (#29: startStep's station leads)
     const steps = wf?.steps?.length ? wf.steps : [...new Map((run?.progress || []).map((e) => [e.step, { id: e.step, type: e.type }])).values()];
-    const groups = RunProgress.endingGroups(wf?.groups?.length ? wf.groups : run?.groups || [], itemEnding(x)); // #792
     const status = !run || run.status === 'running' || run.status === 'pending' ? 'running' : run.status;
-    const list = RunProgress.pipeline({ steps, groups, mode: modeOf(x) || null, values: x.inputs || null, start: RunProgress.startStep({ steps, inputs: inputDefs(x), values: x.inputs }), progress: run?.progress || [], status, sentBackBy: v?.round ? v.est.sentBackBy : null, merged: run?.mergedCommit || null }); // #614
+    const list = RunProgress.pipeline({ steps, groups: groupsOf(x, run), mode: modeOf(x) || null, values: x.inputs || null, start: RunProgress.startStep({ steps, inputs: inputDefs(x), values: x.inputs }), progress: run?.progress || [], status, sentBackBy: v?.round ? v.est.sentBackBy : null, merged: run?.mergedCommit || null }); // #614
     // the roadmap knows the gate before the trail says so
     return x.waiting ? list.map((st) => (st.state === 'running' ? { ...st, state: 'waiting' } : st)) : list;
   }
@@ -550,7 +553,8 @@
       e.badge || '',
       at ? '' : `<span data-status="${esc(sid)}" data-testid="status-label">${esc(StatusPill.statusLabel(sid))}</span>`,
       at && sid !== at.state ? esc(StatusPill.statusLabel(sid)) : '', // what the pill does not say: Interrupted, Cancelled, "Parked at a gate" (#395)
-      at?.state === 'running' && !v.round ? esc(t('backlog_roadmap.station_working', { worker: v.worker || t('backlog_roadmap.orchestrator') })) : '',
+      v?.run.suiteWait ? esc(window.BacklogLive?.slotWaitText(v.run.suiteWait) ?? '') // #645: its turn to test on this computer
+        : at?.state === 'running' && !v.round ? esc(t('backlog_roadmap.station_working', { worker: v.worker || t('backlog_roadmap.orchestrator') })) : '',
       v?.round ? `<span data-testid="roadmap-round">${esc(`${v.sender ? `${v.sender} ${stationWord('back')} · ` : ''}${t('backlog_roadmap.round_n', { round: v.round })}`)}</span>` : '',
       x.waiting && v?.run.gate ? esc(v.run.gate) : '',
       1 < attempt ? esc(t('backlog_roadmap.attempt_n', { n: attempt })) : '',
@@ -600,7 +604,7 @@
   }
 
   // ---- the lanes (2026-11-27): a stage's rows, one group per workflow -------------------------------------
-  // The group's key is the workflow and how its run ends (the stations depend on both: RunProgress.endingGroups); the
+  // The group's key is the workflow, how its run ends (RunProgress.endingGroups) and its stages' names (runGroups); the
   // roadmap's own order of the items is kept inside each group. Its head: the workflow's name, how many runs, the ending.
   // Under it the stations' names, once, then the rows. A group's columns are every station of its rows, in the workflow's
   // order (a mode's gate, a later start step: a row that has no such station leaves the cell empty). The lane block has one
@@ -623,7 +627,7 @@
       e.v = runView(e.x);
       e.sts = stationsOf(e.x, e.v);
       const end = itemEnding(e.x);
-      const key = `${wfName(e.x)}|${fileOf(e.x) || ''}|${end || ''}`; // by the name the row would show: a run of the workflow's earlier name (#630) has its own group
+      const key = [wfName(e.x), fileOf(e.x) || '', end || '', ...groupsOf(e.x, e.v?.run).map((gr) => gr.name)].join('|'); // by the names the run was drawn with: a run of the workflow's earlier name (#630) or earlier stage names (#1011) has its own group
       const g = groups.get(key) || groups.set(key, { x: e.x, end, cols: [], rows: [] }).get(key);
       let at = -1;
       for (const st of e.sts) {
@@ -1123,7 +1127,7 @@
     const head = `<div class="rm-head" data-testid="roadmap-head">${row}${live?.statsHtml(r, { minutes: mins, money: cost }) || ''}${act}${filters}</div>`;
     // #354: the files and lines most runs change (#150) moved to the project's Conflict map tab: a link under the stages
     const cmapHtml = window.ProjectConflictMap ? window.ProjectConflictMap.linkHtml() : '';
-    return `<div class="rm">${head}${lostHtml()}${stages}${liveHtml}${cmapHtml}${live?.proposalDrawerHtml(proposalOpen) ?? ''}</div>`; // #405: the proposal drawer, outside the header
+    return `<div class="rm">${head}${lostHtml()}${stages}${orderHtml(r)}${liveHtml}${cmapHtml}${live?.proposalDrawerHtml(proposalOpen) ?? ''}</div>`; // #405: the proposal drawer, outside the header
   }
 
   // #287: a save refused because its item (or its stage) was removed elsewhere: the reason and the
@@ -1455,8 +1459,7 @@
     return out;
   }
 
-  // #395 Move on (the card's button, the paused roadmap's alert): asks first, then parks the item; its
-  // gate keeps waiting for the owner, and Undo in the toast puts it back in its stage
+  // #395 Move on (the card's button, the paused roadmap's alert): asks first, then parks the item; its   // gate keeps waiting for the owner, and Undo in the toast puts it back in its stage
   async function moveOn(ctx, x) {
     if (!x) return;
     const gate = x.run?.gate ? ` ("${brief(x.run.gate, 60)}")` : '';
@@ -1671,6 +1674,7 @@
     { selector: '[data-rm-goto]', run: (c, el) => showItem(el.dataset.rmGoto) },
     { selector: '[data-rm-release-run]', run: (c, el) => window.showRun(el.dataset.rmReleaseRun) }, // #260: a cut line's release run (#291: the release block's Open run)
     { selector: '[data-rm-open-releases]', run: () => showView('releases') }, // #291: a shipped release on the Releases screen
+    { selector: '[data-rm-refresh]', run: (state, el) => window.RoadmapFiles.refreshClick(state, el) },
     { selector: '[data-rm-merge-wait]', run: ({ ctx, r }, el) => itemAction(ctx, el.dataset.item, el.dataset.rmMergeWait, r) }, // #807: the merge notice's Move on / Stack
     // #288: an item's ended run, resumed from a step (Resume from step…, resume-dialog.js)
     { selector: '[data-rm-resume]', run: (c, el) => { if (typeof openResumeDialog === 'function') openResumeDialog(el.dataset.rmResume); } },

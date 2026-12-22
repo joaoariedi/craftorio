@@ -98,8 +98,8 @@ its readability against the `human-writing` skill, besides the clarity score abo
   "Vale ressaltar que" / "É importante destacar", "delve", "robust", "seamless", "de forma
   robusta/eficiente/abrangente", three stacked adjectives, emoji, a paragraph over 5 lines, a
   closing "In summary," / "Em resumo," that repeats the body.
-- **Score**: 100 minus 15 per hit, at least 0 (`checkSlop` in
-  `packages/engine/domains/writing/slop-check.js` computes the same list and score).
+- **Score**: 100 minus 15 per hit, at least 0 (the orchestrator's
+  `checkSlop` computes the same list and score).
 - **Notes pinned to the passage**: each hit quotes the sentence and gives its rewrite; cut padding,
   never a number, path, decision or risk.
 

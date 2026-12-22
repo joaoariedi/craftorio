@@ -279,6 +279,16 @@ function providerArgs(type, { caps = null, isolated = true, mcpServers = {}, den
   return { args, notes };
 }
 
+/** An isolated Claude turn without built-in tools. Oracle chat may add its own MCP server. */
+function bareClaudeArgs(options = {}) {
+  const { args, notes } = providerArgs(registry.byId('claude')?.type, { ...options, caps: null, isolated: true });
+  return { args: [...args, '--tools', ''], notes };
+}
+
+// An automatic retrospective's output limit (CLAUDE_CODE_MAX_OUTPUT_TOKENS for its agent only) and the output its
+// budget reserves; #785: 8192 cut answers with a proposal and its diff
+const RETROSPECTIVE_OUTPUT_TOKENS = 16_384;
+
 // Extra arguments without a bare flag given twice (capabilities, cli_args) or already in
 // `already` (the provider's own args).
 function dedupeFlags(args, already = []) {
@@ -289,6 +299,14 @@ function dedupeFlags(args, already = []) {
     seen.add(a);
     return true;
   });
+}
+
+// A read-only one-shot turn outside a run (the mockup designer, the Documents' Join both #652): Claude's own tool
+// flags (`claude`), another CLI its read-only capability flags; `extra` after them, the provider's own args deduped.
+function readOnlyTurnArgs(provider, { claude = false, extra = [] } = {}) {
+  const readOnlyFlags = claude ? ['--tools', 'Read,Glob,Grep', '--allowedTools', 'Read Glob Grep'] : [];
+  const caps = claude ? null : normalize({ tools: ['read'], web: false });
+  return dedupeFlags([...providerArgs(provider.type, { caps, isolated: true }).args, ...readOnlyFlags, ...extra], provider.args || []);
 }
 
 // One line for the Workflows screen and the run log. With the provider type (the run log), it
@@ -305,6 +323,7 @@ function describe(caps, type) {
 module.exports = {
   AGENT_ENV,
   agentEnv,
+  bareClaudeArgs,
   CLAUDE_SUBAGENT_TOOLS,
   CODEX_FEATURES_OFF,
   commandGuide,
@@ -317,6 +336,8 @@ module.exports = {
   platformsOf,
   providerArgs,
   READ_UTILITIES,
+  readOnlyTurnArgs,
+  RETROSPECTIVE_OUTPUT_TOKENS,
   RUN_DIRS,
   runDirs,
   validate,

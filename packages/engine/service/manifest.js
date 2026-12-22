@@ -83,6 +83,7 @@ function authChannels(auth) {
 
 // The service events relayed to every window: by the main process (IPC) and the engine server (WebSocket)
 const PUSHED_EVENTS = [
+  'accounts:changed',
   'backlog:changed',
   'baseCheck:changed',
   'chat:progress',
@@ -96,6 +97,7 @@ const PUSHED_EVENTS = [
   'run:event',
   'run:meta',
   'runs:changed',
+  'runs:queue-changed',
   'settings:changed',
   'supervisor:watch',
   'term:data',

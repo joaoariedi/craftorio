@@ -30,6 +30,18 @@ test('#178 the releases entry keeps its contract', async (t) => {
   const fixtures = {
     branchRoles: { args: [repo, noGit, { defaultBranch: 'main', deploysFrom: ['main'] }] },
     deployBranches: { args: [repo] },
+    // #613: a folder with no history and no fetch: nothing goes up
+    whatGoesUp: { args: [{ repo, work: 'main', production: 'release', fetch: false }] },
+    // #687: a CI on push to main only: no tag starts it
+    ciOnTag: { args: [repo] },
+    // #686: an issue the platform answers with its labels (the reader is the CLI's boundary)
+    readIssueLabels: { args: [{ platform: { id: 'github', cli: 'gh', apiHostArgs: () => [] }, repo: { host: 'github.com', path: 'o/r' }, reader: async () => ({ labels: [{ name: 'bug' }] }), numbers: [7] }] },
+    // #686: a folder git cannot read (the injected git answers null): no commit
+    baseCommitsSince: { args: [repo, 'v1.0.0', 'main', () => null] },
+    // #685: a run folder that already has its summary is left as it is
+    leaveRunSummary: { args: [repo, null] },
+    // #685: a shipped release run's summary, from its steps
+    releaseRunSummary: { args: [{ tag: 'v1.2.0', steps: { unit: { output: { kind: 'suite', status: 'passed', passed: 3, failed: 0 } } } }] },
   };
   const r = await checkContract({ entryFile: ENTRY, fixtures, allowance: allowanceOf('releases') });
   assert.deepEqual(r.problems, []);

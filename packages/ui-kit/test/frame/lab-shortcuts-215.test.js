@@ -23,7 +23,7 @@ async function home(developerMode, extra) {
   await app.settle(30);
   return app;
 }
-const stages = (app) => [...String(app.el('#home-body').innerHTML).matchAll(/data-testid="home-flow-stage" data-stage="([a-z]+)"/g)].map((m) => m[1]);
+const stages = (app) => [...String(app.el('#home-body').innerHTML).matchAll(/data-testid="home-stage-card" data-home-phase="([a-z]+)"/g)].map((m) => m[1]);
 
 test('Developer mode off: Home has no Inbox, Discovery or Ready stage, no question row and no error row', async () => {
   const app = await home(false);

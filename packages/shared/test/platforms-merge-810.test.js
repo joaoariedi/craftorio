@@ -53,6 +53,23 @@ test('#810 GitLab: there is no merge ignoring the approval rules (admin → null
   assert.equal(gitlab().requestMergeCommand(GL(), { admin: true }), null);
 });
 
+test('#787 GitHub: the hotfix bypass merges with the method it is given, ignoring the protection', () => {
+  const squash = github().requestMergeCommand(GH(), { admin: true, method: 'squash' });
+  const rebase = github().requestMergeCommand(GH(), { admin: true, method: 'rebase' });
+  assert.deepEqual(
+    [...has(squash, '--squash', '--merge', '--rebase', '--admin'), ...has(rebase, '--rebase', '--merge', '--squash', '--admin')],
+    [true, false, false, true, true, false, false, true],
+  );
+});
+
+test('#787 GitHub: an unknown merge method falls back to a merge commit', () => {
+  assert.deepEqual(has(github().requestMergeCommand(GH(), { method: 'fast-forward' }), '--merge', '--squash', '--admin'), [true, false, false]);
+});
+
+test('#787 GitLab: still no bypass when a method is given (admin → null)', () => {
+  assert.equal(gitlab().requestMergeCommand(GL(), { admin: true, method: 'squash' }), null);
+});
+
 test('#810 close without merge: gh pr close <n> and glab mr close <iid>, on the request\'s repository', () => {
   const gh = github().requestCloseCommand(GH());
   const gl = gitlab().requestCloseCommand(GL());

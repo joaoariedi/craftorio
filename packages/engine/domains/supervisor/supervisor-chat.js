@@ -20,9 +20,16 @@
 // #241: a kind that starts a run (CLICK_KINDS), one the Night watch does not allow, or by day a
 // hard-to-reverse kind the Oracle's model asked for (CONFIRM_KINDS) is a card here
 // that runs on the owner's Do it (actRequest), never in the Oracle's chat.
+// #914: with Accounts v2 on, each real question is a guarded call (packages/engine/domains/accounts/support-turn.js): the
+// conversation stays on its account, whose id chat.json keeps (`accountId`), until it is removed or not available. Then
+// a new CLI session starts on another one, from a note of the last messages. A refused question is a system message.
 
 const fs = require('fs');
 const path = require('path');
+const {
+  handoffNote,
+  supportTurn,
+} =require('../accounts/support-turn');
 const agentInbox = require('../agents/agent-inbox');
 const agentsUsage = require('../agents/agents-usage');
 const { mockSteps, partialText } = require('../chat');
@@ -73,6 +80,9 @@ const RULES = [
   'Starting a real run costs the person money: never suggest one without saying so.',
   'Answer briefly, in plain language, in the language the Language line names for chat replies (English when there is none).',
 ].join('\n');
+
+// #914: who wrote the messages a handoff note keeps
+const SPEAKERS = { supervisor: 'Supervisor', user: 'Person' };
 
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 const usageFile = (dir) => path.join(dir, 'usage.jsonl');
@@ -164,10 +174,11 @@ function createSupervisorChat({ dir, tools, bridge, mcpCommand, skillsDirs, reso
     ].join('\n\n');
   }
 
-  // attachments: this question's images (#129), already stored in the chat's attachments/ folder
-  async function realTurn(text, model, attachments = [], { onItem = () => {}, signal = null } = {}) {
+  // attachments: this question's images (#129), already stored in the chat's attachments/ folder; earlier: the messages
+  // before this question
+  async function realTurn(text, model, attachments = [], { onItem = () => {}, signal = null, earlier = [] } = {}) {
     refuseReal('the supervisor\'s CLI (claude)');
-    const { runTurn, seedClaudeTotal } = require('../../engine/providers');
+    const providers = require('../../engine/providers');
     const { render } = require('../../engine/workflow');
     const { providerArgs, dedupeFlags } = require('../../engine/capabilities');
     const { PROVIDERS } = require('../workflow/workflow-builder');
@@ -186,32 +197,42 @@ function createSupervisorChat({ dir, tools, bridge, mcpCommand, skillsDirs, reso
       '--allowedTools', `mcp__${MCP_NAME}`,
     ], provider.args || []);
     const st = state();
-    const sessionId = st.model === model ? st.sessionId || null : null;
-    // #280: why a session starts: another model, or no session to resume: Clear removed chat.json
+    // #280: why a session starts: another model or account, or no session to resume: Clear removed chat.json
     // (usage.jsonl survives it), else the first turn
     const cleared = !fs.existsSync(files().state) && fs.existsSync(usageFile(dir()));
-    const startReason = sessionId ? null : st.sessionId ? 'model-change' : cleared ? 'cleared' : 'first';
-    // #233: Claude reports a resumed session's cumulative cost, and the total to subtract is only in
-    // memory: after an app restart it is seeded from the last one recorded, so the turn costs its own
-    if (sessionId) seedClaudeTotal(sessionId, agentsUsage.readLines(usageFile(dir())).filter((u) => u.sessionId === sessionId).at(-1)?.cumulativeUsd);
-    let prompt = text;
-    if (!sessionId) {
+    const freshReason = st.sessionId ? (st.model === model ? 'account-change' : 'model-change') : cleared ? 'cleared' : 'first';
+    const freshPrompt = (note = '') => {
       let method = '';
       try { method = resolveSkill(skillsDirs(), 'run-supervisor').body || ''; } catch { /* the rules suffice */ }
-      prompt = [RULES, method && `## How you supervise a run\n${method}`, text].filter(Boolean).join('\n\n');
-    }
+      return [RULES, method && `## How you supervise a run\n${method}`, note, text].filter(Boolean).join('\n\n');
+    };
     fs.mkdirSync(dir(), { recursive: true });
     let contextTokens = null;
-    const res = await runTurn({
-      provider, model, providerSessionId: sessionId, prompt, cwd: dir(), extraArgs, timeoutMs: TIMEOUT_MS, render, attachments,
-      hint: { stepId: 'supervisor-chat', visit: 1, agent: 'supervisor' }, signal,
-      onItem: (it) => { if (it?.kind === 'context' && Number(it.tokens)) contextTokens = Number(it.tokens); onItem(it); },
+    let sessionId = null;
+    let on = {}; // the account of the turn, as chat.json keeps it
+    const res = await supportTurn({ type: provider.type, model, accountId: st.accountId, signal }, ({ account: own, options }) => {
+      // #896: the session is in the folder of the account that opened it. #914: one opened with Accounts v2 on has the
+      // account's id, the other its name in Settings, so neither resumes the other's
+      on = own ? { accountId: own.id } : { account: providers.turnAccountName(provider.type) };
+      const sameAccount = (st.accountId || null) === (on.accountId || null) && (st.account || null) === (on.account || null);
+      sessionId = st.model === model && sameAccount ? st.sessionId || null : null;
+      // #233: Claude reports a resumed session's cumulative cost, and the total to subtract is only in
+      // memory: after an app restart it is seeded from the last one recorded, so the turn costs its own
+      if (sessionId) providers.seedClaudeTotal(sessionId, agentsUsage.readLines(usageFile(dir())).filter((u) => u.sessionId === sessionId).at(-1)?.cumulativeUsd);
+      const note = own ? handoffNote(earlier.filter((m) => SPEAKERS[m.role]), (m) => SPEAKERS[m.role]) : '';
+      return providers.runTurn({
+        provider, model, providerSessionId: sessionId, sessionAccount: on.account ?? null, freshPrompt, prompt: sessionId ? text : freshPrompt(note), cwd: dir(), extraArgs, timeoutMs: TIMEOUT_MS, render, attachments,
+        hint: { stepId: 'supervisor-chat', visit: 1, agent: 'supervisor' }, signal,
+        onItem: (it) => { if (it?.kind === 'context' && Number(it.tokens)) contextTokens = Number(it.tokens); onItem(it); },
+        ...options,
+      });
     });
+    const startReason = sessionId ? null : freshReason;
     const sid = res.providerSessionId || sessionId;
-    saveState({ sessionId: sid, model });
+    saveState({ sessionId: sid, model, ...on, ...(res.account ? { account: res.account } : {}) });
     // the answer is paid for: a usage line that cannot be written never loses it
     try {
-      agentsUsage.appendTurn(usageFile(dir()), { agent: 'supervisor', model, tokens: res.usage, costUsd: res.costUsd, sessionId: sid, startReason, contextTokens, extra: { cumulativeUsd: res.cliTotalCostUsd ?? null } });
+      agentsUsage.appendTurn(usageFile(dir()), { agent: 'supervisor', model, tokens: res.usage, costUsd: res.costUsd, sessionId: sid, startReason: res.startedFresh ? 'account-change' : startReason, contextTokens, extra: { cumulativeUsd: res.cliTotalCostUsd ?? null } });
     } catch (e) { console.error('supervisor chat: the turn\'s usage was not recorded:', e); }
     return res;
   }
@@ -234,6 +255,7 @@ function createSupervisorChat({ dir, tools, bridge, mcpCommand, skillsDirs, reso
       const images = storeAttachments(attachments, path.join(dir(), 'attachments'));
       busy = true;
       try {
+        const earlier = history();
         const attachedRun = runLine(run) ? { runId: String(run.runId), workflow: run.workflow || null, status: run.status || null } : null;
         post({ role: 'user', text: q, screen: String(screen || '').trim() || null, ...(images.length ? { attachments: images } : {}), ...(attachedRun ? { run: attachedRun } : {}) });
         let message;
@@ -248,7 +270,7 @@ function createSupervisorChat({ dir, tools, bridge, mcpCommand, skillsDirs, reso
             message = post({ role: 'supervisor', text, simulated: true, costUsd: 0 });
           } else {
             const m = String(model || state().model || DEFAULT_MODEL);
-            const res = await realTurn(questionText(q, screen, timeZone(), run, language()), m, images, { onItem: seen, signal });
+            const res = await realTurn(questionText(q, screen, timeZone(), run, language()), m, images, { onItem: seen, signal, earlier });
             message = post({ role: 'supervisor', text: String(res.text || '').trim() || '(no answer)', model: m, costUsd: res.costUsd ?? null });
           }
         } catch (e) {

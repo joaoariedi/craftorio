@@ -1,0 +1,221 @@
+# The hotfix lane of the fix workflow (#787, workflows/fix.yaml with input `hotfix` on): the owner's exception to
+# "only the whole suites green reach main" (quality-not-negotiable, 2026-12-13), so a production problem is fixed in
+# minutes. After develop (and its rule, secret and dependency checks) the run tests only what the change reaches and a
+# smoke test, has one quick review, then merges (Local: push_main pushes at once; Remote: pr_open with no CI wait,
+# pr_monitor merges as soon as nothing red blocks it). Right after the merge, hotfix_verify runs the whole suite:
+# green ends the run, red stops at hotfix_red with a fix issue (bug, hotfix-followup) already filed and a
+# one-click "Revert the hotfix" (hotfix_revert, a child revert.yaml run); a suite that could not run ends partial,
+# with nothing filed. The service's area packages/engine/service/areas/hotfix-verify.js files that issue, notifies
+# the person and starts the CI on the base by hand when the platform allows it (workflow_dispatch).
+# The owner's gates stay: a breaking change goes through migration_notes / breaking_gate (breaking-pipeline),
+# approve_before_merge through hotfix_validate.
+# A step `{ id, fragment: hotfix-lane }` gets the body under its id; the step's own keys win (packages/engine/engine/
+# run/load.js, expandFragments). The bodies read the inputs task, issue, mode, base_branch, work_branch,
+# approve_before_merge, test_command, smoke_command, e2e_command, e2e_tests and the steps develop, hotfix_tests,
+# hotfix_smoke, hotfix_review and hotfix_verify; the ways on go to develop, verify_failed (the owner, dev-pipeline),
+# migration_notes (breaking-pipeline), clean_history and bring_pr (pr-pipeline; vars.hotfix_not_green tells
+# bring_monitor the run ends partial).
+
+steps:
+  # the tests of the files the change touches and of their direct dependents (the suite step's `scope: affected`),
+  # never widened to the whole suite (`full_fallback: false`: a selection that cannot be computed, or that reaches
+  # most of the suite, runs nothing here and says the whole suite runs after the merge)
+  hotfix_tests:
+    type: suite
+    display: Module tests (hotfix)
+    scope: affected
+    full_fallback: false
+    command: "{{ inputs.test_command }}"
+    transitions:
+      - when: "output.status in ['pass', 'not_run']"
+        goto: hotfix_smoke
+      # nothing ran (a half-rebased tree), or the environment: the owner decides, never a developer round
+      - when: "output.status == 'blocked' or output.failure_kind == 'environment'"
+        goto: verify_failed
+      - when: "true"
+        goto: develop
+        max_visits: 3
+        on_exhausted: verify_failed
+
+  # the project's smoke command (input smoke_command), else its E2E scenarios tagged @smoke (dev-pipeline's e2e idiom:
+  # `--` only for a package script); none configured (no smoke command and E2E off): skipped, said at the start
+  # (service/seed-runs.js hotfixLaneNotice)
+  hotfix_smoke:
+    type: suite
+    display: Smoke test (hotfix)
+    scope: full
+    command: '{% if inputs.smoke_command %}{{ inputs.smoke_command }}{% else %}{% set e2e = inputs.e2e_command or "npm run test:e2e" %}{{ e2e }} {{ e2e | script_args }}--grep "@smoke"{% endif %}'
+    skip:
+      when: "not inputs.smoke_command and inputs.e2e_tests != 'write_and_run'"
+      goto: hotfix_review
+      message: "No smoke test configured (no smoke command, E2E off): the hotfix goes on with its module tests only."
+    transitions:
+      - when: "output.status in ['pass', 'not_run']"
+        goto: hotfix_review
+      - when: "output.status == 'blocked' or output.failure_kind == 'environment' or (output.status == 'fail' and output.no_failed_test)"
+        goto: verify_failed
+      - when: "true"
+        goto: develop
+        max_visits: 3
+        on_exhausted: verify_failed
+
+  # one quick review (a fast model, fix.yaml's hotfix_reviewer): blocks only on correctness and security, never on
+  # style or scope; its output is code_review's (approved, findings, security_findings)
+  hotfix_review:
+    display: Quick review (hotfix)
+    prompt: |
+      {% set dev = steps | developer_output %}This is a hotfix: an urgent production fix that merges right after this review; the whole suite
+      runs after the merge. Review the change on branch `{{ run_branch or dev.branch }}` against `{{ inputs.base_branch }}`
+      (`git diff {{ inputs.base_branch }}...HEAD`): {{ dev.summary }}
+      <task>
+      {{ inputs.task }}
+      </task>
+      {{ steps.secret_scan.output | secret_review }}
+      {{ steps.dependency_check.output | dependency_review }}
+      Module tests: {{ steps.hotfix_tests.output.message if steps.hotfix_tests and steps.hotfix_tests.output else 'not run' }}
+      Smoke test: {{ steps.hotfix_smoke.output.message if steps.hotfix_smoke and steps.hotfix_smoke.output else 'not run' }}
+      Block only on correctness (the change does not fix the bug, or breaks something it touches) and security (a
+      critical or high finding with a concrete exploit, in `security_findings`). Style, naming, structure and missing
+      polish never block: mention them in `findings` with approved: true. Answer approved: false only with the
+      blocking findings, one per line (file:line and what to change). Change nothing yourself.
+    output_schema:
+      type: object
+      required: [approved, findings]
+      properties:
+        approved: { type: boolean }
+        findings: { type: array, items: { type: string } }
+        security_findings:
+          type: array
+          items:
+            type: object
+            required: [cwe, severity, confidence, exploit, file, fix]
+            properties:
+              cwe:        { type: string }
+              severity:   { type: string, enum: [critical, high, medium, low] }
+              confidence: { type: string, enum: [high, medium, low] }
+              exploit:    { type: string }
+              file:       { type: string }
+              line:       { type: integer }
+              fix:        { type: string }
+    # the lane drops the full suite, E2E and the CI wait, never the owner's gates: a breaking change still writes
+    # its migration notes and waits at breaking_gate, approve_before_merge still waits at hotfix_validate
+    transitions:
+      - when: "output.approved and not ((output.security_findings or []) | security_blockers | length) and breaking"
+        goto: migration_notes
+      - when: "output.approved and not ((output.security_findings or []) | security_blockers | length) and inputs.approve_before_merge"
+        goto: hotfix_validate
+      - when: "output.approved and not ((output.security_findings or []) | security_blockers | length)"
+        goto: clean_history
+      - when: "true"
+        goto: develop
+        max_visits: 3
+        on_exhausted: verify_failed
+
+  # #634 approve_before_merge in the hotfix lane: the owner's approval before the change lands (dev-pipeline's
+  # validate reads verify_change, which this lane does not run). A human gate: no automation answers it
+  hotfix_validate:
+    type: human_approval
+    display: Your approval (hotfix)
+    recommend: "approve: {% filter translated('engine.hotfix_validate_recommend') %}the module tests, the smoke test and the quick review passed; read the summary first.{% endfilter %}"
+    feedback:
+      label: Your note (sent back to the developer when you reject)
+      label_key: engine.validate_feedback
+    summary: "{% filter translated('engine.hotfix_validate_what', { branch: steps.develop.output.branch }) %}Hotfix branch {{ steps.develop.output.branch }} is ready to land; the quick review approved it.{% endfilter %}"
+    message: |
+      Hotfix branch `{{ steps.develop.output.branch }}`: {{ steps.develop.output.summary }}
+      Module tests: {{ steps.hotfix_tests.output.message if steps.hotfix_tests and steps.hotfix_tests.output else 'not run' }}
+      Smoke test: {{ steps.hotfix_smoke.output.message if steps.hotfix_smoke and steps.hotfix_smoke.output else 'not run' }}
+      The whole suite runs right after the merge. Approve to let it land; reject to send your note back to the developer.
+    transitions:
+      - when: "approved"
+        goto: clean_history
+      - when: "rejected"
+        goto: develop
+
+  # right after the merge into the base (Local: after push_main; Remote and Fork + PR: after pr_monitor's merge,
+  # before a two-branch project's second pull request, so every way out of the run has had it). `base_check: false`
+  # (#260, as release.yaml): after the merge the base already holds the hotfix, so a base check would call the
+  # hotfix's own red "pre-existing". Local: the worktree is the merged base (mergeLocally fast-forwards the base to
+  # the run's branch). Remote and Fork + PR: the whole suite runs on the run's branch (the hotfix as it was merged;
+  # a worktree whose branch may be pushed is never rebased), and the service starts the CI on the base itself by hand
+  # when the platform allows it. The service (areas/hotfix-verify.js) reads this step's end: red (a failed test,
+  # not the environment) files the fix issue and notifies
+  hotfix_verify:
+    type: suite
+    display: Verifying after the hotfix
+    scope: full
+    base_check: false
+    command: "{{ inputs.test_command }}"
+    transitions:
+      # #611: a two-branch Remote hotfix goes to the work branch once verified, whatever the verification says
+      - when: "output.status == 'pass' and inputs.work_branch and inputs.work_branch != inputs.base_branch and inputs.mode != 'local'"
+        if_step: bring_pr
+        goto: bring_pr
+      - when: "output.status == 'pass'"
+        goto: end
+        message: "The hotfix is merged and the whole suite passed after the merge (green): {{ output.message }}"
+      # nothing tested (no test command, a half-rebased tree, the environment): no fix issue, no revert offered
+      - when: "(output.status in ['not_run', 'blocked'] or output.failure_kind == 'environment') and inputs.work_branch and inputs.work_branch != inputs.base_branch and inputs.mode != 'local'"
+        if_step: bring_pr
+        goto: bring_pr
+        set: { hotfix_not_green: "the whole suite could not run after the merge ({{ output.status }}): {{ output.reason or output.message }}" }
+      - when: "output.status in ['not_run', 'blocked'] or output.failure_kind == 'environment'"
+        goto: end
+        status: partial
+        message: "The hotfix is merged; the whole suite could not run after the merge ({{ output.status }}): {{ output.reason or output.message }}. Nothing was filed: run it yourself."
+      - when: "true"
+        goto: hotfix_red
+
+  # #787: red after the hotfix. The fix issue is already filed (labels bug, hotfix-followup); the owner reverts the
+  # hotfix in one click or keeps it and fixes forward. A human gate: no automation answers it
+  hotfix_red:
+    type: human_approval
+    display: Red after the hotfix
+    recommend: "revert: {% filter translated('engine.hotfix_red_recommend') %}the whole suite is red after the hotfix; revert it unless the fix issue is quick to fix forward.{% endfilter %}"
+    summary: |
+      {% filter translated('engine.hotfix_red_what', { message: steps.hotfix_verify.output.message }) %}The whole suite is red after the hotfix (failed): {{ steps.hotfix_verify.output.message }}{% endfilter %}
+    message: |
+      The hotfix is merged, but the whole suite failed after the merge.
+      {{ steps.hotfix_verify.output.message }}
+      Revert the hotfix (a revert run of this one), or keep it and fix forward from the fix issue.
+    choices:
+      - { id: revert, label: "Revert the hotfix", label_key: engine.hotfix_red_revert, help: "Starts a revert of this run's merged change (its own suite and regression check), then lands it as this run did.", help_key: engine.hotfix_red_revert_help }
+      - { id: keep,   label: "Keep it and fix forward", label_key: engine.hotfix_red_keep, help: "Ends the run; the fix issue stays open for the next fix.", help_key: engine.hotfix_red_keep_help }
+    transitions:
+      - when: "choice == 'revert'"
+        goto: hotfix_revert
+      # #611: kept on production, the hotfix still goes to a two-branch project's work branch
+      - when: "inputs.work_branch and inputs.work_branch != inputs.base_branch and inputs.mode != 'local'"
+        if_step: bring_pr
+        goto: bring_pr
+        set: { hotfix_not_green: "the whole suite is red after the merge: {{ steps.hotfix_verify.output.message }}" }
+      - when: "true"
+        goto: end
+        status: partial
+        message: "The hotfix stays merged with the whole suite red: fix it forward from the fix issue."
+
+  # the one-click revert: a child revert.yaml run of this run's merged change
+  hotfix_revert:
+    type: workflow
+    display: Revert the hotfix
+    workflow: revert.yaml
+    inputs:
+      task: "Revert the hotfix of run {{ run_id }}: the whole suite is red after it. {{ inputs.task }}"
+      run: "{{ run_id }}"
+      issue: "{{ inputs.issue }}"
+      # what the revert must make green again: the tests that failed after the merge (the issue's own bug comes back)
+      regression: "{{ steps.hotfix_verify.output.message }}"
+      repo_path: "{{ inputs.repo_path }}"
+      base_branch: "{{ inputs.base_branch }}"
+      mode: "{{ inputs.mode }}"
+      git_platform: "{{ inputs.git_platform }}"
+      test_command: "{{ inputs.test_command }}"
+    transitions:
+      - when: "output.status == 'success'"
+        goto: end
+        status: partial
+        message: "The hotfix was reverted (the whole suite was red after it)."
+      - when: "true"
+        goto: end
+        status: failed
+        message: "The revert of the hotfix did not finish ({{ output.status }}): revert it yourself."

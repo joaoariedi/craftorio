@@ -79,6 +79,7 @@ Feature: The Start panel and what a run shows of its options and costs
     And the cost of the run's "developer" session is marked "estimated from tokens" because "Claude Code 2.3.1 does not know claude-haiku-5-5"
     And the cost of the run's "reviewer" session has no estimate mark
     When I view the run "est00369" from the list
+    And I open the run's "Sessions" dialog
     Then the cost of the run's "developer" session shows "0.42"
     And the cost of the run's "developer" session does not show "2.84"
     And the cost of the run's "developer" session is marked "estimated from tokens" because "Claude Code 2.3.1 does not know claude-haiku-5-5"
@@ -95,6 +96,7 @@ Feature: The Start panel and what a run shows of its options and costs
     Then the cost of the run's "developer" session does not show "2.84"
     And the cost of the run's "developer" session is marked "no price for claude-haiku-5-5" because "Claude Code 2.3.1 does not know claude-haiku-5-5"
     When I view the run "unk00369" from the list
+    And I open the run's "Sessions" dialog
     Then the cost of the run's "developer" session does not show "2.84"
     And the cost of the run's "developer" session is marked "no price for claude-haiku-5-5" because "Claude Code 2.3.1 does not know claude-haiku-5-5"
 

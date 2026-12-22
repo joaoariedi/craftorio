@@ -251,6 +251,33 @@ test('#424 a shipped release entry before the stage: an item\'s stage is the sta
   assert.equal(items, '1:1:stage 1:slot:false:null:true');
 });
 
+// #916: the account forecast needs what a queued run starts with; it never goes into the queue's answer, which every
+// window receives (runs:queue-changed)
+test('#916 the entries of the queue keep exactly their fields, with no input or override of the run they start', async (t) => {
+  const s = await setup(t, { max: 1 });
+  s.live('w1'); // holds the only slot
+  s.live('r1', { slotQueued: true, issue: 1 });
+  const start = { inputs: { task: 'private-916' }, agentOverrides: { a: { model: 'private-916' } } };
+  const { roadmap } = await s.api['roadmap:save']({ projectId: s.projectId, stages: [{ name: 'One', items: [{ workflow: 'fixture-issue.yaml', number: 2, mock: true, ...start }] }] });
+  roadmaps.writeRoadmap(s.ws.backlog, s.projectId, { ...roadmaps.readRoadmap(s.ws.backlog, s.projectId), state: 'running', stages: roadmap.stages });
+  const abort = new AbortController();
+  const started = s.ctx.startWorkflowRun({
+    file: 'fixture-issue.yaml', ...start, mock: true, projectId: s.projectId, allowKeptWork: true,
+    parent: { run_id: 'parent-916', step_id: 'children' }, signal: abort.signal, onSlotWait: () => {},
+  }).catch(() => null);
+  await new Promise((resolve) => setImmediate(resolve));
+  const q = s.ctx.runQueue();
+  abort.abort();
+  await started;
+  assert.deepEqual(q.queued.map((e) => Object.keys(e).sort().join(' ')), [
+    'issue position reason returning runId since title',
+    'issue parentRunId position reason returning runId since title',
+    'issue itemId position projectId reason returning runId since stage title',
+  ]);
+  assert.deepEqual(Object.keys(q).sort(), ['documents', 'queued', 'waiting']);
+  assert.equal(JSON.stringify(q).includes('private-916'), false);
+});
+
 test('#424 the queue of every project names each roadmap item\'s project: the link to an item of another project', async (t) => {
   const s = await setup(t, { max: 1 });
   s.live('w1'); // holds the only slot

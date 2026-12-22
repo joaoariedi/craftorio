@@ -13,11 +13,11 @@ const {
   WorkflowRun,
 } = require('../../engine/workflow');
 const { childRunTotal } = require('../../engine/run/costs');
+const { issueName, sameWork } = require('../../engine/work-item');
 const { shownContract } = require('../../engine/refactor-contract');
 const { loadRepositoryWorkflow } = require('../../engine/run/load');
 const { Recorder } = require('../../engine/recorder');
 const { resolveCommand } = require('../../engine/providers');
-const { parseTarget } = require('../../engine/probes');
 const simulation = require('../../engine/simulation');
 const {
   cleanupWorktrees,
@@ -30,6 +30,7 @@ const {
   sharedMemoryGuard,
 } = require('../../engine/memory-guard');
 const {
+  agentOptionsFromSettings,
   configureGuardFromSettings,
   runOptionsFromSettings,
 } = require('../../engine/run-settings');
@@ -48,18 +49,23 @@ const sessionCache = require('../../domains/session/session-cache');
 const actionsUsage = require('../../domains/usage/actions-usage');
 const runs = require('../../domains/run/runs');
 const runOwner = require('../../domains/run/run-owner');
-const runPr = require('../../domains/run/run-pr');
-const { useRunComposition } = require('../../domains/run');
+const { readEvents } = require('../../domains/supervisor/supervisor');
+const { prOfOutput, useRunComposition } = require('../../domains/run');
+const { buildFixRequest } = require('../../engine/run/pr-fix');
 const notifier = require('../../domains/workspace/notifications');
 const nightLimits = require('../../domains/night/night-limits');
 const machineProfile = require('../../domains/machine/machine-profile');
-const { createRunQueue } = require('../run-queue');
+const DocModel = require('@craftorio/shared/doc-model');
+const { createRunQueue, givesSlotBack } = require('../run-queue');
+const { createRunQueuePush } = require('../run-queue-push');
 const { createRunsOverview } = require('../runs-overview');
+const { prActions, prCardChanged, prMonitorProbe } = require('../run-pr-actions');
 const {
   commitIdentity,
   identityNotice,
 } = require('../../domains/machine/git-identity');
 const { clientError, num, refuseConfiguring } = require('../common');
+const { named } = require('../../engine/blocking');
 
 // how often a child run waiting for a slot of Settings › Execution checks again (#175)
 const SLOT_POLL_MS = 1000;
@@ -73,6 +79,27 @@ module.exports = (ctx) => {
   const active = new Map();
   // Starts under way (between the limit check and the run entering `active`): counted like runs.
   const reserved = new Set();
+  // #729: each active run's latest Oracle advice per gate (approval_id) and for the run (banner / wait)
+  /** @type {WeakMap<object, Map<string, any>>} */
+  const oracleAdviceOf = new WeakMap();
+  // the latest advice per gate (approval_id) and for the run (banner / wait), for activeRuns (a wait that ended
+  // sends `cleared`: its advice goes)
+  /** @param {object} run @param {any} ev */
+  function noteAdvice(run, ev) {
+    if (ev?.type !== 'oracle.advice') return;
+    if (ev.cleared) oracleAdviceOf.get(run)?.delete(ev.key || 'run');
+    else if (ev.oracleAdvice) {
+      if (!oracleAdviceOf.has(run)) oracleAdviceOf.set(run, new Map());
+      oracleAdviceOf.get(run)?.set(ev.approval_id || ev.key || 'run', ev.oracleAdvice);
+    }
+  }
+  // a recovered run keeps the advice its kept gates already have (events.jsonl); a wait's or the banner's is not
+  // carried: the watcher and the banner emit theirs again
+  /** @param {any} run @param {any} recover */
+  function seedAdvice(run, recover) {
+    if (!recover) return;
+    for (const ev of readEvents(run.runDir)) if (ev.approval_id) noteAdvice(run, ev);
+  }
   // Budget baseline time of each active run, and real runs that finished while others were running:
   // their usage is not in the baseline of those runs, so the per-turn budget check adds it.
   const budgetAt = new Map();
@@ -83,6 +110,7 @@ module.exports = (ctx) => {
     for (const t of dispatchTimers) clearTimeout(t);
     dispatchTimers.clear();
     stopOverviewPush();
+    stopQueuePush();
     if (memoryRetry) { clearInterval(memoryRetry); memoryRetry = null; }
     // the stray check (#390) runs again with the next workspace
     sharedMemoryGuard()?.watchStrays(null);
@@ -228,10 +256,12 @@ module.exports = (ctx) => {
   function concurrency() {
     const settings = workspace.readSettings(ctx.ws);
     const c = { ...workspace.DEFAULT_SETTINGS.concurrentRuns, ...(settings.concurrentRuns || {}) };
-    if (!c.enabled) return { enabled: false, max: 1, perProject: null, countSimulations: true };
+    // #741: the document runs' own limit, apart from the code runs' slots (also with Concurrent runs off)
+    const documents = Math.max(1, Math.floor(num(c.documents) || workspace.DEFAULT_SETTINGS.concurrentRuns.documents));
+    if (!c.enabled) return { enabled: false, max: 1, perProject: null, countSimulations: true, documents };
     const max = machineProfile.resolveLimits(settings, machineProfile.readMachine()).concurrentRuns;
     return {
-      enabled: true, max: Math.max(1, Math.floor(num(max) || 1)),
+      documents, enabled: true, max: Math.max(1, Math.floor(num(max) || 1)),
       perProject: num(c.perProject) ? Math.max(1, Math.floor(/** @type {number} */ (num(c.perProject)))) : null, countSimulations: !!c.countSimulations,
     };
   }
@@ -242,11 +272,18 @@ module.exports = (ctx) => {
   // children holds the slot (a limit of 1 runs the children one at a time instead of never).
   const parentOf = (r) => r?.parent?.run_id || r?.parentRunId || null;
 
+  // #741: a document run (the write-doc workflow behind the Documents screen), told from its workflow: a live run's
+  // loaded workflow, a reservation's (a run still starting) workflow file; never from the run's name (DocModel's rule)
+  const isDocumentRun = (r) => DocModel.isWriteDocRun(r);
+  // #741: one of a Documents screen item (inputs.item): on hold in the queue, no badge; without an item a common run
+  const isDocumentOnHold = (r) => DocModel.isDocItemRun(r);
+
   // The runs of `all` that hold a slot. A parent lends its slot to its children (#175) and to the
   // asking run when it is one of its `ancestors`; slotProblem and the suite workers' share (#272) count them.
-  function slotHolders(all, { ancestors = new Set(), countSimulations = false } = {}) {
+  // #741: the code runs' slots by default; `documents` gives the document runs holding one of their own limit's
+  function slotHolders(all, { ancestors = new Set(), countSimulations = false, documents = false } = {}) {
     const lends = (r) => !!r.runId && (ancestors.has(r.runId) || all.some((x) => parentOf(x) === r.runId));
-    return all.filter((r) => (countSimulations || !r.mock) && !lends(r) && !onlyWaits(r));
+    return all.filter((r) => isDocumentRun(r) === documents && (countSimulations || !r.mock) && !lends(r) && !onlyWaits(r));
   }
 
   // #423: a live run that only waits holds no slot: in its PR monitor (#809, may wait days for a merge), at an open
@@ -265,19 +302,22 @@ module.exports = (ctx) => {
     return {
       used: slotHolders(live, { countSimulations: c.countSimulations }).filter(mine).length,
       max: projectId && c.perProject ? c.perProject : c.max,
-      waiting: live.filter((r) => mine(r) && onlyWaits(r)).length,
+      waiting: live.filter((r) => mine(r) && onlyWaits(r) && !isDocumentOnHold(r)).length, // #741: on hold apart
       onCi: /* #614 "· 2 on their pull request" */ live.filter((r) => mine(r) && !!r.ciWait && !r.slotQueued).length,
     };
   }
 
-  const { addWaiter, childEntry, dropWaiter, runQueue } = createRunQueue({ active, onlyWaits, runLabel, ctx }); // #424
+  const { addWaiter, childEntry, dropWaiter, nextNewRun, runQueue } = createRunQueue({ active, onlyWaits, runLabel, isDocumentRun: isDocumentOnHold, ctx }); // #424, #741
+  const { queueMoved, stopQueuePush } = createRunQueuePush({ runQueue: () => runQueue(), ctx }); // #657
 
   // #423: a run that only waited has work again (a human gate's answer, a PR monitor's fix round): it waits for a
   // free slot like any run (not counted meanwhile), then counts again in the tick its reservation goes
+  // (#741: a document run, for a document slot: the slot carries its workflow)
   async function slotAgain(run) {
-    const slot = { mock: !!run.mock, projectId: run.projectId || null, parentRunId: parentOf(run) };
+    const slot = { mock: !!run.mock, projectId: run.projectId || null, parentRunId: parentOf(run), file: run.file, wf: run.wf };
     const signal = run.abort?.signal || null;
     Object.assign(run, { slotQueued: true, slotQueuedAt: Date.now() }); // #424: the run queue's "since"
+    queueMoved();
     try {
       await waitForSlot(slot, signal, (busy) => run.emitEvent?.('log', { level: 'info', message: `Waiting for a free run slot before working again: ${busy}` }));
     } catch (e) {
@@ -285,16 +325,25 @@ module.exports = (ctx) => {
       throw e;
     } finally {
       run.slotQueued = false;
+      queueMoved();
       reserved.delete(slot);
     }
   }
 
-  function slotProblem({ mock, projectId, parentRunId = null }, /** @type {object | null} */ self = null) {
+  // #741: `file` / `wf` (the asking run's workflow) tell a document run, bounded by its own limit only
+  /** @param {{ mock: any, projectId: any, parentRunId?: any, file?: string | null, wf?: any }} ask */
+  function slotProblem({ mock, projectId, parentRunId = null, file = null, wf = null }, /** @type {object | null} */ self = null) {
     const c = concurrency();
     if (mock && !c.countSimulations) return '';
     const all = [...active.values(), ...[...reserved].filter((x) => x !== self)];
     const ancestors = new Set();
     for (let id = parentRunId; id && !ancestors.has(id); id = parentOf(active.get(id))) ancestors.add(id);
+    if (isDocumentRun({ file, wf })) {
+      const docs = slotHolders(all, { ancestors, countSimulations: c.countSimulations, documents: true });
+      return docs.length >= c.documents
+        ? `${docs.length} of ${c.documents} document runs in progress (${runLabels(docs)}): wait for one to finish, or raise the document runs limit in Settings › Execution.`
+        : '';
+    }
     const taken = slotHolders(all, { ancestors, countSimulations: c.countSimulations });
     // #356: the refusal names the runs in the way and the setting that lets one more start
     if (taken.length >= c.max) {
@@ -320,10 +369,12 @@ module.exports = (ctx) => {
   const runLabels = (list) => list.map(runLabel).join(', ');
 
   // Usage of the other real runs that count toward a run's budget (see WorkflowRun peerSessions).
+  const activePeerSessions = (run = null) => [...active.values()].filter((r) => r !== run && !r.mock).flatMap(usageOf);
+
   function peerSessions(run) {
     const since = budgetAt.get(run.runId) ?? Date.now();
     return [
-      ...[...active.values()].filter((r) => r !== run && !r.mock).flatMap(usageOf),
+      ...activePeerSessions(run),
       ...finishedPeers.filter((f) => f.finishedAt >= since).flatMap((f) => f.sessions),
     ];
   }
@@ -356,6 +407,8 @@ module.exports = (ctx) => {
     ctx.afterFlowSwitch?.(run, ev)?.catch((e) => console.error('release flow:', e.message));
     // #405: a base check deferred while this release run held the base runs now
     try { ctx.afterBaseReleased(run); } catch (e) { console.error('base health:', e.message); }
+    // #627: a probe's commands that worked replace the saved ones that differ (the Analyser front's, optional)
+    try { ctx.afterProbeRun?.(run, ev); } catch (e) { console.error('probe:', e.message); }
     // a merged run changes the conflict map the Product Owner plans with (#150)
     ctx.afterRunConflictMap(run, ev).catch((e) => console.error('conflict map:', e.message));
     dispatchSoon();
@@ -377,20 +430,33 @@ module.exports = (ctx) => {
   // Backlog and a reloaded window all read them here, never only from the events they saw live.
   // With the index open the gates come from its table (written as the engine emits them).
   function activeRuns() {
-    // #423: which runs hold a slot (the others only wait: "waiting · out of the queue")
-    const holders = new Set(slotHolders([...active.values()], { countSimulations: concurrency().countSimulations }));
+    // #423: which runs hold a code slot (the others only wait: "waiting · out of the queue"). #741: a document run
+    // never holds one, so with concurrent runs off it never blocks a code run's Start (start-drawer.js oneRunAtATime)
+    const live = [...active.values()];
+    const { countSimulations } = concurrency();
+    const holders = new Set(slotHolders(live, { countSimulations }));
     return [...active.values()].map((r) => {
       let gates = openGates(r);
+      // #729: each gate with the Oracle's latest advice (it only recommends; the owner answers)
+      const advice = oracleAdviceOf.get(r);
+      if (advice?.size) gates = gates.map((g) => advice.has(g.approval_id) ? { ...g, oracleAdvice: advice.get(g.approval_id) } : g);
       // while Phone gates is on, each gate with its phone page link (#226; Home's "What needs you", #255)
       const phoneLink = ctx.phoneGateLink?.();
       if (phoneLink) gates = gates.map((g) => ({ ...g, phoneUrl: phoneLink(r.runId, g.approval_id) }));
       return {
         runId: r.runId, workflow: r.wf.metadata?.name || path.basename(r.file), file: path.basename(r.file), mock: r.mock,
         breaking: !!r.ctx?.breaking, contract: shownContract(r.ctx?.contract) || null, // badges: #288, #495 move / change
-        projectId: r.projectId, issues: r.issues, startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null,
+        // Runs recovered from earlier #714 records can still carry the body on their issue refs.
+        projectId: r.projectId, issues: r.issues?.map(({ body, ...issue }) => issue) ?? null,
+        startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null,
         status: r.status, waiting: gates.length, gates, holdsSlot: holders.has(r), inputs: r.inputs, agent_names: r.agentNames(), display: r.displayNames(),
+        document: isDocumentOnHold(r), // #741: a document run waits on hold, no attention badge
+        automaticRetrospective: !!r.retrospectiveTrigger, // #785: its failure is a quiet note, not a sidebar card
+
         // #368: pausing after the current turn ({ state: 'pausing', step, agents?, command?, at }), else null
         pause: r.pauseState(),
+        // #729: the Oracle's latest advice of a waiting state (key wait), null when none
+        oracleAdvice: advice?.get('wait') || null,
         ...ctx.liveTitle(r), pr: ctx.withPrState(r.pr, r.mock), passedGates: passedGates(r),
         // what happens with its result when it finishes, and the run whose chain started it (#134)
         chain: r.then || r.from ? { then: r.then, from: r.from, state: r.then ? 'waiting' : undefined } : null,
@@ -433,6 +499,44 @@ module.exports = (ctx) => {
     if (edited && !resumed && !project.preferRepositoryWorkflows) return { file: path.join(ctx.ws.workflows, edited), dir: ctx.ws.workflows, fallback: false };
     const wf = loadRepositoryWorkflow(fromRepo.path, { accepted: fromRepo.accepted, policy: { tools: settings.repositoryWorkflowTools }, commit: fromRepo.commit });
     return { file: fromRepo.path, fallback: false, repository: true, ownerCopy: edited ? ownerCopy(path.join(ctx.ws.workflows, edited), wf) : null };
+  }
+
+  // #97: whether the file runWorkflowFile found is a bundled default, which follows the chosen orchestrator AI
+  const isBundledRun = (wfFile) => (wfFile.repository || ctx.isRepositoryCopy?.(wfFile.file) ? false : workflows.isBundledWorkflowFile(wfFile.file, ctx.ws.workflows));
+
+  // The project of a run: the one its start names, else the one whose folder is among its inputs
+  // #259 docs_repo (a separate documents repository, itself a project) never names the run's project
+  function projectOfRun(forcedProject, inputs) {
+    const all = projects.listProjects(ctx.ws.projects);
+    if (forcedProject) return all.find((p) => p.id === forcedProject) || null;
+    const folders = Object.entries(inputs || {}).filter(([k, v]) => k !== 'docs_repo' && typeof v === 'string' && /[\\/]/.test(v)).map(([, v]) => path.resolve(v).toLowerCase());
+    return all.find((p) => p.folder && folders.includes(path.resolve(p.folder).toLowerCase())) || null;
+  }
+
+  // A run's inputs as its workflow gets them: where the project's documents are, then
+  // #630: an old workflow name brings its variant's inputs, under the run's own (an old
+  // `mode: validated` is the validation, so the alias's mode stays); #579: the project's platform
+  const workflowInputs = async (project, wfFile, inputs) => projectPlatformInputs(project, wfFile.file, aliasInputs(wfFile, await withDocsInputs(project, wfFile.file, inputs)));
+
+  // #916: the queue's first new run, for the account forecast (areas/accounts.js): `start()` gives what decides its agents
+  // (engine/run/first-agent.js), by the functions startWorkflowRun uses, and throws where the start would. Nothing starts
+  function nextQueuedRun() {
+    const next = nextNewRun();
+    if (!next) return null;
+    const { run } = next;
+    const queued = next.child ?? ctx.queuedItemStart(run);
+    const start = async () => {
+      const settings = workspace.readSettings(ctx.ws);
+      const given = typeof queued.inputs === 'function' ? await queued.inputs() : queued.inputs;
+      const project = projectOfRun(run.projectId, given);
+      const wfFile = runWorkflowFile(project, queued.file, settings, queued.workspaceWorkflow);
+      const options = agentOptionsFromSettings(settings);
+      return {
+        ...options, orchestrator: queued.orchestrator || options.orchestrator, file: wfFile.file, bundledWorkflow: isBundledRun(wfFile),
+        ownerCopy: wfFile.ownerCopy, agentOverrides: queued.agentOverrides, inputs: await workflowInputs(project, wfFile, given), runsDir: ctx.ws.runs,
+      };
+    };
+    return { run, file: queued.file, simulated: !!queued.mock, resumed: !!queued.resume, parent: active.get(run.parentRunId) || null, start };
   }
 
   // #554: { agents: { <agent>: { provider?, model?, effort? } }, providers } of the owner's workspace
@@ -502,7 +606,7 @@ module.exports = (ctx) => {
     // the same issues never get a second live run, from this app or another one: resume that run instead
     const twin = liveRunForIssues(issues);
     if (twin) {
-      const err = /** @type {Error & { runId?: string }} */ (new Error(`${twin.issues.map((i) => `#${i.number}`).join(', ')} already has a live run, ${twin.runId}${twin.runningElsewhere ? ' (in another app window or a terminal)' : ''}: open or resume that run instead of starting the same work twice.`));
+      const err = /** @type {Error & { runId?: string }} */ (new Error(`${twin.issues.map(issueName).join(', ')} already has a live run, ${twin.runId}${twin.runningElsewhere ? ' (in another app window or a terminal)' : ''}: open or resume that run instead of starting the same work twice.`));
       err.runId = twin.runId;
       throw err;
     }
@@ -526,7 +630,7 @@ module.exports = (ctx) => {
   // #253: a release run of a version removed from the Roadmap shows it again (areas/releases.js; a ctx
   // without the releases area, as some tests build, has nothing to take back)
   const releaseStarted = (run, recover) => ctx.releaseRunStarted?.(run, recover);
-  async function startWorkflowRun(/** @type {import('../../../shared/types').RunStart} */ { file, inputs, mock, mockSequences = null, resume = null, recover = null, projectId: forcedProject = null, issues = null, allowKeptWork = false, notices: startNotices = [], attachments = null, then = null, from = null, parent = null, onFinished = null, signal = null, onSlotWait = null, agentOverrides = null, workspaceWorkflow = false, orchestrator = null }) {
+  async function startWorkflowRun(/** @type {import('../../../shared/types').RunStart & { automaticRetrospective?: { trigger: any, admit: (promptBytes: number, model?: string) => Promise<boolean>, evidence: string } }} */ { file, inputs, mock, mockSequences = null, resume = null, recover = null, projectId: forcedProject = null, issues = null, issueTasks, allowKeptWork = false, notices: startNotices = [], attachments = null, then = null, from = null, parent = null, onFinished = null, signal = null, onSlotWait = null, agentOverrides = null, workspaceWorkflow = false, orchestrator = null, automaticRetrospective }) {
     // simulation-only (automated checks): a real run is refused, never turned into a simulation
     if (!mock) simulation.refuseReal('a real run');
     // a resumed run continues that work, a recovered run (#607) is that run
@@ -541,8 +645,8 @@ module.exports = (ctx) => {
     }
     // #809: a run recovered in its PR monitor (areas/recover.js) needs no slot: it never waits for one; #423: nor
     // does one recovered at an open human gate (it waits for a slot again after the answer, slotAgain)
-    const slot = { mock: !!mock, projectId: forcedProject, parentRunId: parent?.run_id || null, waits: recoveredWaiting(recover) };
-    const queued = childEntry(parent, file, inputs, issues);
+    const slot = { mock: !!mock, projectId: forcedProject, parentRunId: parent?.run_id || null, waits: recoveredWaiting(recover), file }; // #741: file, a document slot or a code one
+    const queued = childEntry(parent, issues, { file, inputs, mock: !!mock, agentOverrides, orchestrator, resume, workspaceWorkflow });
     // a child waits for its slot (waitForSlot reserves it); any other run fails when none is free
     if (parent) await waitForSlot(slot, signal, onSlotWait, queued);
     else {
@@ -556,10 +660,8 @@ module.exports = (ctx) => {
       const fromUrl = workspace.isGitUrl(inputs?.repo_path);
       if (fromUrl) inputs = { ...inputs, repo_path: (await workspace.cloneRepo(inputs.repo_path, ws.repos)).dir };
       const settings = workspace.readSettings(ws);
-      // #259 docs_repo (a separate documents repository, itself a project) never names the run's project
-      const folders = Object.entries(inputs || {}).filter(([k, v]) => k !== 'docs_repo' && typeof v === 'string' && /[\\/]/.test(v)).map(([, v]) => path.resolve(v).toLowerCase());
-      const projectId = forcedProject || projects.listProjects(ws.projects).find((p) => p.folder && folders.includes(path.resolve(p.folder).toLowerCase()))?.id || null;
-      const project = projectId ? projects.listProjects(ws.projects).find((p) => p.id === projectId) : null;
+      const project = projectOfRun(forcedProject, inputs);
+      const projectId = forcedProject || project?.id || null;
       if (!recover) refuseConfiguring(project); // #599: a project in configuration starts no run (a recovered one is that run)
       // the project is known now: its own limit applies (a child already waited with its parent's
       // project; one whose project only shows now waits again for a slot of that project)
@@ -574,13 +676,12 @@ module.exports = (ctx) => {
         const busyProject = slot.waits ? '' : slotProblem(slot, slot);
         if (busyProject) throw new Error(busyProject);
       }
-      // budgets that count usage outside the orchestrator need the CLIs' own logs
-      const needsLocal = Object.values(settings.budgets || {}).some((b) => b?.countOutside);
-      const local = needsLocal ? await ctx.localUsage() : null;
+      // the finished runs', the Oracle's and the Product Owner's spend, and the CLIs' own for the budgets that count
+      // it; a simulated run checks no budget. A run that ends from here on counts as a peer (finishedPeers)
+      const budget = mock ? {} : await ctx.monthBudget({ ws, settings, outside: true });
       const baselineAt = Date.now();
-      // the Oracle's and the Product Owner's spend (in no run folder) counts too
-      const budget = usage.budgetBaseline({ runsDir: ws.runs, settings, local, extraRuns: ctx.agentUsageRuns() });
-      const wfFile = runWorkflowFile(project, file, settings, workspaceWorkflow);
+      const wfFile = automaticRetrospective ? { file: path.join(workflows.BUNDLED_WORKFLOWS_DIR, 'retrospective.yaml'), fallback: false, repository: false, ownerCopy: null } :
+        runWorkflowFile(project, file, settings, workspaceWorkflow);
       const notices = [...(startNotices || [])];
       if (wfFile.fallback) {
         const msg = `workflow ${path.basename(wfFile.file)} is not in ${ws.workflows}; using the copy bundled with the app (${wfFile.file})`;
@@ -588,19 +689,19 @@ module.exports = (ctx) => {
         notices.push({ level: 'warn', message: msg });
       }
       await warnGitIdentity({ mock, inputs, project }, notices);
-      inputs = await withDocsInputs(project, wfFile.file, inputs);
-      // #630: an old workflow name brings its variant's inputs, under the run's own (an old
-      // `mode: validated` is the validation, so the alias's mode stays); #579: the project's platform
-      inputs = await projectPlatformInputs(project, wfFile.file, aliasInputs(wfFile, inputs));
+      inputs = await workflowInputs(project, wfFile, inputs);
       run = new WorkflowRun({
         file: wfFile.file, inputs, mock, runsDir: ws.runs, skillsDirs: [ws.skills], notices,
+        retrospectiveTrigger: automaticRetrospective?.trigger,
+        retrospectiveEvidence: automaticRetrospective?.evidence,
+        admitRetrospective: automaticRetrospective?.admit,
         // Run locally at gates: the project's override of the workflow's orchestrator.local_preview
         localPreview: project?.localPreview?.command ? project.localPreview : null,
+        sensitivePaths: project?.sensitivePaths,
         ignoreInstallScripts: installScriptsOff(project, fromUrl, notices),
-        budget, prices: settings.prices, projectId, issues: runIssues(projectId, issues, resume, recover), resume, recover, attachments, mockSequences: mock ? mockSequences : null, then, from,
+        budget, prices: settings.prices, projectId, issues: runIssues(projectId, issues, resume, recover), issueTasks, resume, recover, attachments, mockSequences: mock ? mockSequences : null, then, from,
         agentOverrides, ownerCopy: wfFile.ownerCopy, docs: runDocs(project),
-        // #97: a bundled default follows the chosen orchestrator AI (runOptionsFromSettings' orchestrator)
-        bundledWorkflow: wfFile.repository || ctx.isRepositoryCopy?.(wfFile.file) ? false : workflows.isBundledWorkflowFile(wfFile.file, ws.workflows),
+        bundledWorkflow: isBundledRun(wfFile),
         // #862: the options Settings give every run (memory guard, idle warning, models, fallbacks,
         // accounts, language, test workers), shared with the CLI (scripts/run.js)
         // #272: the real runs holding a slot when a suite step starts share the machine's test workers
@@ -608,6 +709,8 @@ module.exports = (ctx) => {
         ...runOptionsFromSettings({ settings, ws, mock, activeRuns: () => Math.max(1, slotHolders([...active.values()]).length) }),
         // #97: a child run's parent's orchestrator AI over the setting (a resumed or recovered run keeps its recorded one)
         ...(orchestrator ? { orchestrator } : {}),
+        // #908: and its parent's Accounts v2 flag and workspace (a resumed child too)
+        ...active.get(parent?.run_id)?.childAccountOptions(),
         // #337: tonight's limits, read at each check (a raise reaches the run at its next one)
         nightLimits: () => nightLimits.tonightLimits(ws.oracle || path.join(ws.root, 'oracle')),
         // `type: workflow` steps (#174): each child is a normal run of this service, linked to this one
@@ -627,7 +730,7 @@ module.exports = (ctx) => {
         probe: prMonitorProbe(ctx, () => run),
         // #423: back to work after only waiting (a gate's answer, a PR fix round): the slot queue
         waitForSlot: () => slotAgain(run),
-        fixRequest: runPr.buildFixRequest, // #423: a red check's or a conflict's fix round: each failed check's name and link, quoted as data
+        fixRequest: buildFixRequest, // #423: a red check's or a conflict's fix round: each failed check's name and link, quoted as data
       });
       if (!mock) {
         // the runs in progress have not written their usage to disk yet
@@ -654,10 +757,11 @@ module.exports = (ctx) => {
     // (a recovered run, its own)
     const prOf = recover?.runId || resume?.runId;
     run.pr = prOf ? runs.runPr(ws.runs, prOf) : null;
+    seedAdvice(run, recover);
     run.on('event', (ev) => {
       try { recorder.write(ev); } catch (e) { console.error('recorder:', e); }
       ctx.indexEvent(run, ev);
-      const pr = ev.type === 'step.finished' ? runPr.prOfOutput(ev.output) : null;
+      const pr = ev.type === 'step.finished' ? prOfOutput(ev.output) : null;
       if (pr) run.pr = pr;
       if (run.pr) ctx.refreshLivePr(run, pr || ev.type === 'workflow.finished' ? 0 : 15000).catch((e) => console.error('run PR:', e.message));
       if (ev.type === 'workflow.finished') runEnded(run);
@@ -672,7 +776,10 @@ module.exports = (ctx) => {
         if (ev.type === 'step.finished') ctx.afterStepFinished(run, ev).catch((e) => console.error('base health:', e.message));
         if (ev.type === 'worktree.merged') ctx.afterBaseMerge(run, ev);
       } catch (e) { console.error('base health:', e.message); }
+      // #787: the whole suite after a hotfix ended: a red one files the fix issue, notifies and starts the base's CI
+      if (ev.type === 'step.finished' && ctx.afterHotfixStep) ctx.afterHotfixStep(run, ev).catch((e) => console.error('hotfix verify:', e.message));
       if (ev.type === 'workflow.started' || ev.type === 'run.then') ctx.recordChain?.(run, ev);
+      noteAdvice(run, ev);
       events.emit('run:event', ev);
       prCardChanged(ctx, run, ev);
       replyPrFix(run, ev); // #811: a fixed round answers its threads
@@ -689,14 +796,17 @@ module.exports = (ctx) => {
       // a gate's notice carries its phone page link while Phone gates is on (#226)
       // #417: its issues keyed as the Backlog shows them (L-1 for a local issue; an older run's marked first, #207)
       const issues = ctx.withLocalRunIssues && Array.isArray(run.issues) ? ctx.withLocalRunIssues({ issues: run.issues }, run.projectId).issues : run.issues;
-      ctx.notify(notifier.runNotice(ev, runInfo, { gateLink: ctx.phoneGateLink() }), { projectId: run.projectId, issue: issues?.map(issueLabel).join(', ') || null });
+      // #741: a document run's interview gate sends the document's one nudge (notifications area), never the run's notice
+      if (ev.type === 'approval.requested' && ev.step_id === 'interview_answers' && isDocumentOnHold(run) && ctx.documentWaits) ctx.documentWaits(run, ev);
+      else ctx.notify(notifier.runNotice(ev, runInfo, { gateLink: ctx.phoneGateLink() }), { projectId: run.projectId, issue: issues?.map(issueLabel).join(', ') || null });
       if (ev.type === 'workflow.finished') afterRunFinished(run, ev);
-      // #423: a run that starts only waiting (its PR monitor, a human gate) gives its slot back: the roadmaps' next
+      // #423: a run that starts only waiting (run-queue.js givesSlotBack) gives its slot back: the roadmaps' next
       // items may start in its place, as after a run's end
-      if (ev.type === 'approval.requested' || (ev.type === 'step.started' && ev.step_type === 'pr_monitor')) dispatchSoon();
+      if (givesSlotBack(run, ev)) dispatchSoon();
     }
+    run.once('interrupted', () => runEnded(run)); // #651: stopped for a restart, no workflow.finished; its mark stays
     adoptResumedRun(run, resume);
-    run.start();
+    named('run', () => run.start()); // #975: what the run does later is the run's, not its start channel's
     return { runId: run.runId, runDir: run.runDir };
   }
 
@@ -717,10 +827,10 @@ module.exports = (ctx) => {
     let told = false;
     for (let busy = slotProblem(slot, slot); busy; busy = slotProblem(slot, slot)) {
       if (signal?.aborted) break;
-      if (!told) { told = true; onWait?.(busy); addWaiter(slot, queued); }
+      if (!told) { told = true; onWait?.(busy); addWaiter(slot, queued); queueMoved(); }
       await new Promise((resolve) => setTimeout(resolve, SLOT_POLL_MS));
     }
-    dropWaiter(slot);
+    if (dropWaiter(slot)) queueMoved();
     if (signal?.aborted) throw new Error('Cancelled: the parent run was stopped before this child run could start.');
     reserved.add(slot);
   }
@@ -784,13 +894,15 @@ module.exports = (ctx) => {
     return !!id && (runIsLive(id) || (!!ctx.ws && runOwner.runOwnedElsewhere(path.join(ctx.ws.runs, id))));
   };
 
-  // A live run (any app process) of one of these issues, or null (#112: no duplicate work).
+  // A live run (any app process) of one of these issues, or null (#112: no duplicate work). #699: the same
+  // issue is the same repository's too (sameWork): #2 of another repository is other work.
   function liveRunForIssues(issues) {
-    const numbers = new Set((issues || []).map((i) => Number(i?.number ?? i)).filter(Boolean));
-    if (!numbers.size || !ctx.ws) return null;
-    const mine = [...active.values()].find((r) => (r.issues || []).some((i) => numbers.has(Number(i.number))));
+    const wanted = (issues || []).filter((i) => i != null && i !== '');
+    if (!wanted.length || !ctx.ws) return null;
+    const holds = (r) => (r.issues || []).some((i) => wanted.some((w) => sameWork(w, i)));
+    const mine = [...active.values()].find(holds);
     if (mine) return { runId: mine.runId, issues: mine.issues, runningElsewhere: null };
-    return runs.listRuns(ctx.ws.runs).find((r) => r.status === 'running' && r.runningElsewhere && (r.issues || []).some((i) => numbers.has(Number(i.number)))) || null;
+    return runs.listRuns(ctx.ws.runs).find((r) => r.status === 'running' && r.runningElsewhere && holds(r)) || null;
   }
 
   // Before a restart (the code changed on disk, #83): refuses while runs are in progress unless
@@ -813,7 +925,7 @@ module.exports = (ctx) => {
   // cache's entries no worktree links any more (#198: unused for 14 days, or over the size cap)
   let cleaning = null;
   const cleanupRunWorktrees = () => {
-    cleaning ??= cleanupPass().finally(() => { cleaning = null; });
+    cleaning ??= named('worktree cleanup', cleanupPass).finally(() => { cleaning = null; });
     return cleaning;
   };
   // the worktree folders the runs of `active` use (a resumed run's is the earlier run's, #406)
@@ -840,6 +952,7 @@ module.exports = (ctx) => {
 
   return {
     active,
+    activePeerSessions,
     activeRuns,
     askRunPrFix,
     cleanupRunWorktrees,
@@ -850,6 +963,7 @@ module.exports = (ctx) => {
     liveRunForIssues,
     memoryHold,
     mergeRunPr,
+    nextQueuedRun,
     notifyInterruptedRun,
     passedGates,
     prepareRestart,
@@ -880,120 +994,4 @@ async function warnGitIdentity({ mock, inputs, project }, notices) {
   if (!notice) return;
   console.warn(notice.message);
   notices.push(notice);
-}
-
-// #809: the WorkflowRun `probe` option. A `pr_monitor` read is run-pr.js fetchPrMonitor (gh/glab, no LLM,
-// the card's CI, review, conflicts, comments and result), through host.readPrJson when the host gives one
-// (tests, UI checks); a simulated run without it, and every other probe, stay the machine's.
-// #810: each read also gives the card's merge choices (run-pr.js mergeOptions), with the account's rights read
-// once per run (a simulated run without the host's reader: it may merge, never bypass).
-function prMonitorProbe(ctx, getRun) {
-  return async (a) => {
-    const reader = ctx.host?.readPrJson;
-    const run = getRun();
-    const simulated = run?.mock && !reader;
-    if (a.probe !== 'pr_monitor') return run.machine.probe(a);
-    const card = simulated ? await run.machine.probe(a) : await runPr.fetchPrMonitor({ url: a.target }, reader ? { reader } : {});
-    const rights = await prRights(ctx, run, a.target);
-    // #422: native_auto_merge, the repository has the platform's own auto-merge on (the same read as the rights)
-    return { ...card, merge_options: runPr.mergeOptions(card, { ...rights, fork: run.ctx?.inputs?.mode === 'fork' }), ...(rights.nativeAutoMerge ? { native_auto_merge: true } : {}) };
-  };
-}
-
-// #810: the account's rights on a run's PR, read once per run ({ canMerge, canBypass, login })
-function prRights(ctx, run, url) {
-  const reader = ctx.host?.readPrJson;
-  if (run?.mock && !reader) return Promise.resolve({ canMerge: true, canBypass: false, login: null });
-  if (!run.prRights || run.prRights.url !== url) {
-    const opts = reader ? { reader } : {};
-    run.prRights = { url, read: Promise.all([runPr.readMergeRights({ url }, opts), runPr.readLogin({ url }, opts)]).then(([r, login]) => ({ ...r, login })) };
-  }
-  return run.prRights.read;
-}
-
-// #810: Merge (admin: ignoring the protection) and Close from the PR monitor's card, on a live run waiting in
-// it. The platform's command goes through host.runPrCommand when the host gives one (tests, UI checks), else
-// the run's machine (a simulated run reaches no platform). mergePr reads the PR again first and refuses what
-// the card should not have offered; the run records the outcome (WorkflowRun.prActedFromApp).
-function prActions(ctx, liveRun, active) {
-  const target = (runId) => {
-    const run = liveRun(runId);
-    if (!run) throw clientError(`Run ${runId} is not running in this app window.`);
-    const at = run.prMonitorTarget?.();
-    if (!at) throw clientError(`Run ${run.runId} is not waiting for its pull/merge request's merge.`);
-    return { run, at };
-  };
-  const runner = (run) => (cli, args) => (ctx.host?.runPrCommand ? ctx.host.runPrCommand(cli, args) : run.machine.prCommand({ cli, args }));
-  const projectOf = (run) => (run.projectId && ctx.ws ? projects.listProjects(ctx.ws.projects).find((p) => p.id === run.projectId) : null);
-
-  // #807: a live run stacked on this PR (its parent_pr) moves its own PR onto the base after the merge
-  // (transitions.js holdForStackParent): the parent's branch stays until then, or its PR would close
-  const hasStacked = (run, url) => {
-    const n = String(parseTargetId(url) ?? '');
-    return [...active.values()].some((r) => r !== run && [url, n].includes(String(r.ctx?.inputs?.parent_pr ?? '').trim()));
-  };
-
-  async function mergeRunPr(/** @type {{ runId?: string, admin?: boolean }} */ { runId, admin = false } = {}) {
-    const { run, at } = target(runId);
-    const rights = await prRights(ctx, run, at.url);
-    const fork = run.ctx?.inputs?.mode === 'fork';
-    const simulated = run.mock && !ctx.host?.readPrJson;
-    // the project's setting (project settings: "Delete the branch after a merge from the app")
-    const deleteBranch = projectOf(run)?.deleteBranchAfterMerge === true && !simulated && !hasStacked(run, at.url);
-    const r = simulated ? await simulatedMerge(run, at, { admin: !!admin, fork })
-      : await runPr.mergePr({ url: at.url }, { admin: !!admin, ...rights, fork, deleteBranch, reader: ctx.host?.readPrJson || undefined, run: runner(run) });
-    run.prActedFromApp({ action: 'merge', admin: !!admin, by: rights.login, merged: r.merged, commit: r.commit, error: r.error });
-    return { merged: !!r.merged, ...(r.commit ? { commit: r.commit } : {}), ...(r.error ? { error: r.error } : {}), ...(r.blockers ? { blockers: r.blockers } : {}) };
-  }
-
-  // a simulated run without the host's reader: the card's last choices decide, the machine merges nothing
-  async function simulatedMerge(run, at, { admin, fork }) {
-    const o = at.card?.merge_options || runPr.mergeOptions(at.card, { fork });
-    if (!(admin ? o.bypass : o.merge)) return { merged: false, blockers: o.blockers || [], error: `blocked: ${(o.blockers || []).join(', ') || 'not mergeable'}` };
-    await run.machine.prCommand({ cli: 'simulated', args: ['pr', 'merge'] });
-    return { merged: true };
-  }
-
-  async function closeRunPr(/** @type {{ runId?: string }} */ { runId } = {}) {
-    const { run, at } = target(runId);
-    if (run.ctx?.inputs?.mode === 'fork') throw clientError('Fork + PR: the upstream\'s maintainers close the pull request.');
-    const rights = await prRights(ctx, run, at.url);
-    const r = await runPr.closePr({ url: at.url }, { run: runner(run) });
-    run.prActedFromApp({ action: 'close', by: rights.login, closed: r.closed, error: r.error });
-    return { closed: !!r.closed, ...(r.error ? { error: r.error } : {}) };
-  }
-
-  // #811: "Ask for a fix" from the card: the requests the owner picked among the card's (only trusted authors'
-  // are sent, as quoted data: run-pr.js buildFixRequest) and their note; nothing to send → the run gets nothing
-  async function askRunPrFix(/** @type {{ runId?: string, ids?: any[], note?: string }} */ { runId, ids = [], note = '' } = {}) {
-    const { run, at } = target(runId);
-    const requests = at.card?.requests || [];
-    const r = runPr.buildFixRequest({ requests, ids: ids || [], note: note || '', round: (run.prFixRounds || 0) + 1 });
-    if (!r.ok) return { queued: false, refused: r.refused, error: r.error };
-    const rights = await prRights(ctx, run, at.url);
-    const sent = new Set(r.sent.map(String));
-    const out = await run.prFixFromApp({ prompt: r.prompt, ids: r.sent, note: String(note || '').trim(), by: rights.login, requests: requests.filter((q) => sent.has(String(q.id))) });
-    return { ...out, refused: r.refused };
-  }
-
-  // #811: a fix round that pushed a commit: the run replies on each thread it fixed (never resolving it)
-  function replyPrFix(run, ev) {
-    if (ev.type !== 'pr.fix' || ev.status !== 'fixed' || !ev.url || !(ev.requests || []).some((q) => q.thread)) return;
-    if (run.mock && !ctx.host?.runPrCommand) return; // a simulated run reaches no platform
-    runPr.replyToFixed({ url: ev.url }, { requests: ev.requests, commit: ev.commit || '', run: runner(run) })
-      .then((r) => {
-        for (const e of r.errors) run.emitEvent?.('log', { level: 'warn', step_id: ev.step_id, message: `Could not reply on the pull request's thread ${e.id}: ${e.error}` });
-      })
-      .catch((e) => console.error('PR reply:', e.message));
-  }
-
-  return { askRunPrFix, closeRunPr, mergeRunPr, replyPrFix };
-}
-const parseTargetId = (url) => parseTarget(url)?.id ?? null;
-
-// #809: a monitor read of a roadmap item's run changes its card on the Roadmap: the Backlog reloads it
-// (#810: and a merge tried from the app, its message on the card)
-function prCardChanged(ctx, run, ev) {
-  if (!['pr.fix', 'pr.merge', 'pr.monitor'].includes(ev.type) || !run.projectId) return;
-  ctx.events?.emit('backlog:changed', { projectId: run.projectId, file: 'roadmap', watching: !!ctx.backlogWatching?.() });
 }

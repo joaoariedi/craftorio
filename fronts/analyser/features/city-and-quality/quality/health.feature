@@ -181,7 +181,7 @@ Feature: A project's Health tab tells the owner where the code hurts and what to
     And the Health finding "Billing module changes in every commit" shows the link to its issue instead of its buttons
     And the Health finding "Billing module changes in every commit" names its issue and its roadmap stage, without "waiting"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     Then the roadmap's last stage comes after "Billing fixes", is enabled, has a name without "waiting" and holds "Billing module changes in every commit"
 
@@ -207,7 +207,7 @@ Feature: A project's Health tab tells the owner where the code hurts and what to
     And the Health finding "Billing module changes in every commit" shows the link to its issue instead of its buttons
     And the Health finding "Billing module changes in every commit" names its issue and its roadmap stage, without "aguardando"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     Then the roadmap's last stage comes after "Billing fixes", is enabled, has a name without "aguardando" and holds "Billing module changes in every commit"
 

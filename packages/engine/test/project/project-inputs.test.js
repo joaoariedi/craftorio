@@ -45,10 +45,35 @@ test('detectLanguage: one marker file per language', (t) => {
   }
 });
 
-test('detectLanguage: no marker file at all gives null', (t) => {
+// #577: PHP and Ruby are languages of their own; a project no marker names (a plain HTML site) is `other`
+// (the general skills), never js in silence.
+test('detectLanguage: composer.json is PHP and a Gemfile is Ruby (#577)', (t) => {
+  for (const [file, lang] of [['composer.json', 'php'], ['Gemfile', 'ruby']]) {
+    const dir = tmpDir(t);
+    write(dir, file);
+    assert.equal(detectLanguage(dir), lang, file);
+  }
+});
+
+test('detectLanguage: a folder no marker file names (a site without package.json) is other, not js (#577)', (t) => {
   const dir = tmpDir(t);
-  write(dir, 'README.md');
-  assert.equal(detectLanguage(dir), null);
+  write(dir, 'README.md', 'index.html', 'style.css');
+  assert.equal(detectLanguage(dir), 'other');
+});
+
+test('detectLanguage: a PHP project with a package.json for its front assets proposes both, PHP first (#577)', (t) => {
+  const dir = tmpDir(t);
+  write(dir, 'composer.json', 'package.json');
+  assert.equal(detectLanguage(dir), 'php,js');
+});
+
+test('inputHints: a Ruby project hints ruby and a plain site hints other (#577)', async (t) => {
+  const ruby = tmpDir(t);
+  write(ruby, 'Gemfile');
+  assert.equal((await inputHints(ruby)).language, 'ruby');
+  const site = tmpDir(t);
+  write(site, 'index.html');
+  assert.equal((await inputHints(site)).language, 'other');
 });
 
 // #340: a mixed repository proposes every language it detects, main one first, as one

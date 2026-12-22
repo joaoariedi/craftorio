@@ -90,6 +90,7 @@ function loadDock({ platform = 'win32', clipboardRead } = {}) {
   const Event = (type, init) => new classes.Event(type, init);
   return {
     open: (kind = 'cli') => sandbox.openTerminal({ kind, sessionId: 's1', runId: 'r1', label: 'Session' }),
+    openKey: () => sandbox.openTerminal({ kind: 'account-sign-in', sessionId: 'key', open: async () => ({ id: 'key-1', title: 'Claude API key' }) }),
     term: () => terms[terms.length - 1],
     // a keydown through xterm's custom key handler; returns how many times preventDefault was called
     key(init) {
@@ -229,4 +230,15 @@ test('#746: a paste event on a read-only (live) tab says "This terminal is read-
   dock.paste('echo hi');
   await tick();
   assert.equal(dock.message(), 'This terminal is read-only.');
+});
+
+test('Claude key paste replaces the hidden input and waits for explicit Enter', async () => {
+  const dock = loadDock({ platform: 'win32' });
+  await dock.openKey();
+  dock.key({ key: 'v', ctrlKey: true });
+  dock.paste(' fake-one\r\n');
+  dock.paste('fake-two');
+  dock.paste('bad\rdata');
+  assert.deepEqual(dock.calls.termInput, [['key-1', '\x15fake-one'], ['key-1', '\x15fake-two']]);
+  assert.equal(dock.calls.clipboardRead, 0);
 });

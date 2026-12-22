@@ -188,6 +188,24 @@ test('#609 a resumed run keeps the choice to go on without the design: no gate a
   assert.deepEqual(finished.summary.contract_missing?.map((m) => m.path), ['assets/issues/missing-609/']);
 });
 
+// #652 a run that writes the documents repository itself (write-doc: its worktree is on docs_repo) never has the clone
+// moved under it: a teammate's publish comes in with the act's own publish, a conflict when both changed the same lines
+test('#652 a run whose worktree is the documents repository leaves the clone where it was at its start', async (t) => {
+  const { service, api, origin, clone, product, project } = await docsSetup(t);
+  const writes = DOCS_WORKFLOW.replace('name: fixture-docs-609', 'name: fixture-docs-652')
+    .replace('agents:', 'orchestrator:\n  worktree:\n    repo: "{{ inputs.docs_repo }}"\n    base: "{{ inputs.docs_branch }}"\n    remote: false\nagents:');
+  fs.writeFileSync(path.join(service.workspace().workflows, 'fixture-docs-652.yaml'), writes);
+  origin.write({ 'intents/README.md': '# intents, a teammate\'s publish\n' });
+  origin.commit('a teammate publishes');
+  const before = headOf(origin, clone);
+  const watched = watchRuns(service);
+  const events = watchEvents(service);
+  const { runId } = await api['run:start']({ file: 'fixture-docs-652.yaml', inputs: { task: 'Fix the typo in the intro.', repo_path: product.dir }, mock: true, projectId: project.id });
+  assert.deepEqual(await settled(watched, runId), { gate: false, finished: 'success' });
+  assert.equal(headOf(origin, clone), before, 'the clone stays where it was');
+  assert.equal(events.some((e) => e.run_id === runId && e.kind === 'docs_refresh'), false, 'no refresh said');
+});
+
 // guard: what must not change
 test('#609 a design file the issue marks as new is not looked for: the run goes on to its agents', async (t) => {
   const { service, api, product, project } = await docsSetup(t);

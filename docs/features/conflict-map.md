@@ -16,6 +16,6 @@ in the background and saved, so the next Analyze uses it. One build per project 
 asked while it runs waits a few seconds for it at most. The Product Owner reads it to put groups that touch one hot file
 in different stages, and lists each hot spot (changed by more than half of the last 20 runs) under
 **Decongest** with a fix in the repository's terms; **File as issue** files one on your click. The
-project's page shows the map on its **Conflict map** tab (#354, merged with the repository
+sidebar's **Understand › Conflict map** shows the map of the chosen project (#354, merged with the repository
 performance of a date range; the Roadmap links to it): click a row to see the runs behind its count,
 the lines most changed in the file and the trend.

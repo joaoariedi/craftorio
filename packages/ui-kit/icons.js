@@ -5,7 +5,7 @@
 // check`'s inline-icons rule, scripts/inline-icons.js).
 // The icons are copied from Lucide (https://lucide.dev), only those in use, by scripts/lucide-icons.js (its
 // ICONS: kit name → Lucide name), rescaled from Lucide's 24 grid to this one, into the generated LUCIDE block
-// below; OWN holds the kit's own icons with no Lucide equivalent (none today).
+// below; OWN holds the kit's own icons with no Lucide equivalent.
 // Lucide's licence: ISC License. Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of
 // Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022. Permission to use,
 // copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided
@@ -134,8 +134,10 @@
     'zoom-out': ['zoom-out.svg', '<circle cx="7.333" cy="7.333" r="5.333"/><line x1="14" x2="11.1" y1="14" y2="11.1"/><line x1="5.333" x2="9.333" y1="7.333" y2="7.333"/>'],
   };
   // lucide:end
-  // the kit's own icons, drawn on the 16 × 16 grid: none has no Lucide equivalent today
-  const OWN = {};
+  // Original kit artwork on the 16 × 16 grid.
+  const OWN = {
+    comet: '<path d="M10.5 1 Q11 5 15 5.5 Q11 6 10.5 10 Q10 6 6 5.5 Q10 5 10.5 1Z M6 8 1.5 12.5 M8 10 4 14 M4 6 2 8"/>',
+  };
   const PATHS = {
     ...OWN,
     ...Object.fromEntries(Object.entries(LUCIDE).map(([name, [, markup]]) => [name, markup])),

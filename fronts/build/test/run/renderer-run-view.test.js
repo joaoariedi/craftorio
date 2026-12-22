@@ -21,13 +21,14 @@ function loadHelpers({ runs = new Map(), runView = 'details' } = {}) {
   const errMsg = /const errMsg = \(e\) => \{[\s\S]*?\n\};/.exec(src)[0];
   const isRunLive = /const isRunLive = [^\n]+;/.exec(src)[0];
   const selectRun = /function selectRun\(runId, \{ open = true \} = \{\}\) \{[\s\S]*?\n\}/.exec(src)[0];
+  const openGateOf = /function openGateOf\(runId\) \{[\s\S]*?\n\}/.exec(src)[0];
   const setRunView = /function setRunView\(view\) \{[\s\S]*?\n\}/.exec(src)[0];
-  const showRun = /function showRun\(runId, \{ workflow, running \} = \{\}\) \{[\s\S]*?\n\}/.exec(src)[0];
+  const showRun = /function showRun\([\s\S]*?\n\}/.exec(src)[0];
   for (const [name, code] of Object.entries({ runViewKey, needsRestart, missingChannel, errMsg, isRunLive, selectRun, setRunView, showRun })) {
     assert.ok(code, `${name} not found in app.js: the source moved`);
   }
 
-  const calls = { showView: [], showRunInList: [], openRunChat: [], openPastRun: [], showCodeBanner: 0 };
+  const calls = { showView: [], showRunInList: [], openRunChat: [], openPastRun: [], showCodeBanner: 0, gateFocus: [] };
   const storage = new Map();
   const sandbox = {
     state: { runs, runId: null, runView },
@@ -41,12 +42,13 @@ function loadHelpers({ runs = new Map(), runView = 'details' } = {}) {
     scheduleRender: () => {},
   };
   sandbox.window = sandbox;
+  sandbox.window.focusRunGate = () => calls.gateFocus.push(sandbox.state.runId);
   sandbox.window.openRunChat = (arg) => calls.openRunChat.push(arg);
   sandbox.window.showCodeBanner = () => { calls.showCodeBanner += 1; };
   vm.createContext(withI18n(sandbox));
   vm.runInContext(
-    `${runViewKey}\n${needsRestart}\n${missingChannel}\n${errMsg}\n${isRunLive}\n${selectRun}\n${setRunView}\n${showRun}\n`
-    + 'this.helpers = { NEEDS_RESTART, missingChannel, errMsg, selectRun, setRunView, showRun };',
+    `${runViewKey}\n${needsRestart}\n${missingChannel}\n${errMsg}\n${isRunLive}\n${selectRun}\n${openGateOf}\n${setRunView}\n${showRun}\n`
+    + 'this.helpers = { NEEDS_RESTART, missingChannel, errMsg, selectRun, openGateOf, setRunView, showRun };',
     sandbox,
   );
   return { helpers: sandbox.helpers, calls, state: sandbox.state, storage };
@@ -170,4 +172,23 @@ test('selectRun: opening honours the remembered view; not opening only updates t
   helpers.selectRun('r1');
   assert.equal(calls.openRunChat.length, 1);
   assert.deepEqual({ ...calls.openRunChat[0] }, { runId: 'r1', workflow: 'w', running: true });
+});
+
+test('A saved chat preference migrates to Overview and opening a gate focuses the right run', () => {
+  const store = new Map([['craftorio.runView', 'chat']]);
+  const pageState = fs.readFileSync(path.join(__dirname, '../../../../packages/ui-kit/page-state.js'), 'utf8');
+  const initial = vm.runInNewContext(pageState + '\nstate.runView', {
+    localStorage: { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) },
+  });
+  assert.equal(initial, 'details');
+  assert.equal(store.get('craftorio.runView'), 'details');
+  const runs = new Map([['r1', { run: { status: 'running' } }]]);
+  const { helpers, calls, state } = loadHelpers({ runs, runView: initial });
+  helpers.showRun('r1');
+  assert.equal(state.tab, 'summary');
+  state.runView = 'chat';
+  helpers.openGateOf('r1');
+  assert.deepEqual(calls.openRunChat, []);
+  assert.deepEqual(calls.gateFocus, ['r1']);
+  assert.deepEqual(calls.showView, ['run', 'run']);
 });

@@ -21,10 +21,18 @@ owner actions write to the platform (Save to issue, create, close, epics: `packa
 
 - `backlog/<project>.json`: the sync cache (`syncedAt`, every issue with its PRs/MRs and epic),
   rewritten by each sync (`syncBacklog`); a save to an issue re-reads that one issue into it.
+- `backlog/<project>.estimates.json` (#1048): the triage labels the platform did not take when the Product Owner
+  filed an issue (`packages/engine/domains/backlog/kept-estimates.js`), by issue number. `readBacklog`, the sync's
+  answer and `freshIssues` join them to the issue as labels marked `kept: true`, only for a group (complexity,
+  impact, area) the platform has no label of; they are never written into the synced cache.
 - Roadmap items (`<project>.roadmap.json`) keep a **copy** of each issue (`number`, `url`, `title`, `body`, `labels`, `updatedAt`,
   `knownPullRequests`) so the screen and the Product Owner can show it. Each sync refreshes the
   copies of the items not started yet (`roadmap.refreshCopies`); an item
   with a run keeps the text its run used.
+- #640: a planned item's `fileMap` (`{ files, changes: [{ kind, from, to }], review }`, its expected files checked
+  against the base's committed tree) and the roadmap's `fileOrder` (`{ waits, changes, clashes }`) are stored in the
+  roadmap file by the dispatch (`packages/engine/service/roadmap-files.js`), only when they changed; an edit keeps the
+  stored `fileMap` (`fileMapField`). A running item's `changedFiles` and the view's `freeLane` are never stored.
 - The roadmap file also holds the **Live roadmap** switch (#164, `packages/engine/domains/roadmap/live-roadmap.js`): `live`
   (true/false), `liveSince` and `liveBy` (when and who turned it on), `liveRefill` (the last refill:
   `status` refilling | added | empty | budget | failed | off, `at`, `added`, `costUsd`, `message`)

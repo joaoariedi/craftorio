@@ -28,11 +28,12 @@ function gitCommand(args) {
 }
 
 // the engine's git in a clone or worktree: no fsmonitor, no hook, the allowlisted environment (engine-git.js);
-// #198: `env` (the SSH probe's GIT_SSH_COMMAND, push-access.js sshProbe) is added on top; prompts stay off
-function git(args, cwd, { timeout = GIT_TIMEOUT_MS, auth = false, env: extraEnv = {} } = {}) {
+// #198: `env` (the SSH probe's GIT_SSH_COMMAND, push-access.js sshProbe) is added on top; prompts stay off;
+// #796 `maxBuffer` for a long output (docs-push.js' `git log -p` of the commits to push)
+function git(args, cwd, { timeout = GIT_TIMEOUT_MS, auth = false, env: extraEnv = {}, maxBuffer = 16 * 1024 * 1024 } = {}) {
   const env = engineGitEnv(process.env, extraEnv);
   return new Promise((resolve, reject) => {
-    execFile('git', withSafeGit([...(auth ? authArgs() : []), ...args]), { cwd, env, timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile('git', withSafeGit([...(auth ? authArgs() : []), ...args]), { cwd, env, timeout, windowsHide: true, maxBuffer }, (err, stdout, stderr) => {
       // no stderr: say how it ended (exit code, signal or timeout), not only the command line
       if (err) reject(new Error(`git ${gitCommand(args)} failed: ${gitStderr(stderr) || `${err.message.trim()} (${err.killed ? 'killed after the timeout' : `exit code ${err.code ?? '?'}${err.signal ? `, signal ${err.signal}` : ''}`})`}`));
       else resolve(String(stdout).trim());

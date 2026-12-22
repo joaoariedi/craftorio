@@ -50,7 +50,7 @@ function sandboxFor({ box, morning, report, opened = [] }) {
     setInterval: () => 0, console,
     showRun: (id) => opened.push(id),
     $: (sel) => (sel === '#nw-body' ? box : sel.startsWith('#') ? box.ids[sel.slice(1)] || element() : null),
-    document: { querySelectorAll: () => [] },
+    document: { querySelectorAll: (selector) => selector.startsWith('#nw-body ') ? box.querySelectorAll(selector) : [] },
     api: {
       nightWatchMorning: async () => morning,
       nightWatchState: async () => ({ oracle: true, watch: { on: false, active: false }, permissions: { catalog: night.PERMISSIONS, never: night.NEVER_ALLOWED, allowed: [], updatedAt: null, defaults: true }, runs: { active: 0, waiting: 0 }, loopCap: night.LOOP_CAP, simulation: false }),
@@ -112,7 +112,7 @@ test('#335 morning card: the regression line escapes the step name', async () =>
   assert.equal(html.includes('<b>x</b>'), false);
 });
 
-test('#335 Night watch screen: the incidents line names a regression with a label, not the raw kind', async () => {
+test('#335 Night watch report labels a regression and links to its recent runs', async () => {
   const log = [{
     ts: new Date(W0 + 60 * MIN).toISOString(), type: 'oracle.detected', id: 'g1', kind: 'regression', target: 'r3', runId: 'r3', projectId: 'p1',
     since: new Date(W0 + 50 * MIN).toISOString(), evidence: { step: 'test', regressed: ['cost'] },
@@ -120,10 +120,16 @@ test('#335 Night watch screen: the incidents line names a regression with a labe
   const m = night.nightMetrics({ night: { startedAt: new Date(W0).toISOString(), until: new Date(W0 + 540 * MIN).toISOString() }, log, runs: [], now: W0 + 540 * MIN });
   const box = body();
   // nightwatch:report's nights are metrics + summary (packages/engine/service/channels/nightwatch.js report)
-  const { view } = sandboxFor({ box, report: { nights: [{ ...m, summary: night.morningSummary(m) }], baseline: night.BASELINE } });
+  const opened = [];
+  const result = { ...night.morningSummary(m), regressions: ['test: +50% cost over 3 runs'], regressionRuns: [['r3', 'r2', 'r1']] };
+  const { view } = sandboxFor({ box, opened, report: { nights: [{ ...m, summary: result }], baseline: night.BASELINE } });
   view().mount();
   await view().show();
   // the other kinds have a capitalised label ('Memory guard', 'Cost gap'); the raw key is 'regression'
   assert.equal(box.html.includes('regression <b>1</b>'), false, 'the raw kind is shown');
   assert.match(box.html, /[A-Z][^<>]*\s<b>1<\/b>/);
+  assert.match(box.html, /test: \+50% cost over 3 runs/);
+  assert.equal(box.runButtons.length, 3);
+  box.runButtons[0].onclick();
+  assert.deepEqual(opened, ['r3']);
 });

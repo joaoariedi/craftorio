@@ -10,12 +10,13 @@ What each run, roadmap, gate and notification file holds, and how old runs upgra
   `supervisor/attachments/` the images of questions about the run, `tmp/` the temp folder of its
   agents' and suites' tests, #414, removed when the run ends),
   `backlog/<project>.json`, `projects/`, `agents/`, `skills/`, `workflows/`, `pipelines/` (#135), `settings.json`,
-  `active-run.json`: plain files, readable by the owner, agents and the supervisor, and portable.
+  `active-run.json`, `events/` (#1002, the only copy, not in the index: storage/events.md): plain files, readable by the owner, agents and the supervisor, and portable.
 - `runs/po-<project>-<stamp>/`: a Product Owner issue thread (#117: `conversation.jsonl`,
   `analysis/`, `attachments/`, `filed/`), not a run; it has no `events.jsonl` or `summary.json`,
   so run listings skip it.
 - `oracle/` (#122, `packages/engine/domains/oracle/oracle.js`): the Oracle's conversation `messages.jsonl` (kept across
-  resets), `state.json` (provider session, context size, compaction due), `memory.md` (saved only
+  resets), `state.json` (provider session, context size, compaction due; `accountId`, the account of the session, only with
+  `accountsV2` on, #913), `memory.md` (saved only
   by the owner), `session.md` (the current session's opening prompt), `handoffs/<stamp>-<reason>.md`,
   `usage.jsonl` (one line per real answer; added to Usage and the monthly budgets as one
   summary-like run per day, `usageRuns`) and `owner.json` (the one app process that answers, a
@@ -28,7 +29,7 @@ What each run, roadmap, gate and notification file holds, and how old runs upgra
   `tokens { input, output, cache_read, cache_write }` (#308: every model call of the turn, sub-agents
   included), `costUsd` (the turn's own cost), `sessionId` (the
   CLI session), `session` (`fresh` or `resumed`), `startReason` on a fresh session (`first`, `compaction`,
-  `model-change`, `idle`, `reset`, `cleared`, `one-shot`) and `contextTokens` (the context after the turn,
+  `model-change`, `account-change` (#896), `idle`, `reset`, `cleared`, `one-shot`) and `contextTokens` (the context after the turn,
   when known); the Oracle's and the Supervisor chat's lines also hold `cumulativeUsd` (the CLI session's total,
   #244) and the Oracle's `wake` (a wake-up's turn). Lines from
   before #280 lack `agent`, `session` and `startReason` (the Product Owner's, `sessionId` too) and are
@@ -41,6 +42,77 @@ What each run, roadmap, gate and notification file holds, and how old runs upgra
   `lastSeen`); Revoke removes the entry. `phone-gates/secret`: the key that signs the gate links,
   created once, so a link keeps working across restarts until it expires. Pairing codes live in
   memory only: a restart voids them.
+- `accounts/` (#899, `packages/engine/domains/accounts/store.js`): the new accounts' data, apart from the `providers`
+  accounts of `settings.json`. Nothing uses it while the flag `accountsV2` is off (`accountsAlternating` and
+  `accountsSmart` are the strategies' flags; all three are set in `settings.json` only), and the first write
+  creates the folder. `config.json`: `accounts` (`id`, `name`, `provider`, `type` `subscription | api`, or
+  null: to confirm, not available for distribution; `dir`, null for the CLI's own default folder;
+  `paused` (#906), optional: absent means not paused; Pause and Resume set it),
+  `order`, `strategy` (the saved one; with its flag off `readConfig` gives `strategyInForce: 'priority'`),
+  `threshold`, `reserve`, `policy`, `limits` per account id, `exclusiveUse` (#917: `accountId`, `since` and `until`, UTC ISO,
+  `until` null until turned off; null: none. From `until` on, or with its account not in the list, it does not apply,
+  although it stays in the file: no timer clears it), `importedAt` and `revision`. `state.json`: per
+  account id, `blockedUntil` (when a blocked account returns; a run writes it at a real provider's limit, #912, never at the account's own limits or in a simulation), `windows`, `signIn` (the next item) and `balance` (#905:
+  `usd` and `updatedAt`, UTC ISO, what the owner gave with `accounts:updateBalance`; absent: unknown), all optional, and its own
+  `revision`. The balance is not in `config.json` so that it can change during exclusive use, when the minimum is
+  locked. A write of these two names the
+  revision it was based on and an outdated one is refused (`STALE_REVISION`); `write.slot` and `*.wait` are the
+  lock between processes, gone after the write. A field the store's schemas do not list is refused, so no
+  credential is ever saved: a new field is added to the schema. A damaged file is reported and never replaced;
+  `<file>.bak` holds the version before the last write. The owner's changes (#907, the `accounts:*` channels,
+  `packages/engine/service/areas/accounts.js`) write `accounts`, `order`, `limits`, the distribution and the balance, each
+  on its own. While `exclusiveUse` is in force (#918) the distribution, `limits`, the removal of its account and turning
+  `accountsV2` off are refused; the balance is not. A removal clears an expired `exclusiveUse` of the account and keeps its
+  folder, its `state.json` entry and its ledger lines. An account added without a folder (#920) gets
+  `~/.craftorio/accounts/<id>`, where the provider's CLI keeps its sign-in (`dir: null` for a CLI with one account); its `signIn` starts as `sign-in-again`.
+- The import of the accounts the owner already has (#902, `packages/engine/domains/accounts/import.js`): runs once, in
+  the background, when `settings:set` turns `accountsV2` on or a workspace opens with it on and no `importedAt` (ISO
+  time) in `accounts/config.json`. It adds the `providers` accounts of `settings.json`, then each CLI signed in on its
+  default folder as `System default` with `dir: null`, all with `type: null`. An import that found nothing is recorded
+  too: later accounts are added by the owner. The settings' own list and the CLIs' folders are never changed, and runs
+  started with the flag off keep using that list. An error (a damaged `config.json`) is logged and the next opening tries again.
+- An account's readings in `accounts/state.json` (#904, `packages/engine/domains/accounts/readings.js`;
+  `accounts:resume` writes the `signIn` it found, and a usage limit in a run (#912) or in a call of the Oracle, the
+  Product Owner or the refactor ranking (#913) its `blockedUntil`): `windows["five-hour"]` and `windows.weekly`, each with `reading` (`usedPercent`, 0 to 100 or
+  null; `readAt`; `end`, the renewal or null; `noLimit`, true when the provider confirmed there is no such limit) and
+  `reference` (`end`, `tokens`, `unreported`: the last window that reached its limit, which the estimate compares
+  with). `signIn`: `state` (`signed-in | sign-in-again | unavailable`) and `at`. Only what was read is saved:
+  `readAccount` works out `source` (`official | estimate | unknown`), the window's start, its tokens and whether the
+  reading is outdated from `now` and the ledger. No message text or e-mail is saved.
+- `accounts/ledger.jsonl` (#903, `packages/engine/domains/accounts/ledger.js`): what each call used, one JSON line
+  per call. Runs with `accountsV2` on write it, one line per attempt (#909, `guarded-turn.js`), and so do
+  the calls outside a run of the Supervisor and the document helpers (#914, `support-turn.js`) and of the Oracle, the
+  Product Owner and the refactor ranking (#913, `agent-turn.js`; `oracle/usage.jsonl` and `product-owner.usage.jsonl` still
+  feed the monthly budgets), with `runId` null also when they are about a run. A line that could not be written waits in memory for
+  the next guarded call. Fields: `id`, `time` (UTC ISO), `accountId` (`simulation:<id>` for a
+  simulated call, apart from the real totals), `model`, `tokens` (`input`, `output`, `cache_read`, `cache_write`;
+  null when none were reported), `usd`, `source` and `runId` (null outside a run). `source`: `official` (the
+  reported cost, zero included), `estimate` (from the tokens, at the price of `settings.prices` or the CLI's table)
+  or `unknown` (`usd` null: the account's spending is incomplete). It is append-only, with no revision and no
+  `.bak`: the first record of an `id` stays, and the lock is a slot of its own (`ledger.slot`). Another field is
+  refused, as in the store. A damaged line is left as it is and counted in the totals' `unreadable`. `readTotals`
+  cuts the day, the week (from Monday) and the month in the workspace time zone and gives the period's `end`; `readSince`
+  adds up from an instant on, across months; `readWindow` (#904) adds up the tokens between two instants. None of them
+  creates the folder.
+- The limits of an API account (#905, `packages/engine/domains/accounts/limits.js`) have no file of their own: `checkLimits`
+  reads `limits` of `config.json` (set by `accounts:setLimits`), `balance` of `state.json` and the ledger on every
+  check, and writes nothing. With `accountsV2` on, a run (#909) and a call outside one (#913, #914) check them before each call.
+- The choice of an account (#906, `packages/engine/domains/accounts/choice.js`; runs and, since #914, calls outside one use it with `accountsV2` on) has no
+  file either: `chooseAccount` and `describeAccount` read `config.json`, `state.json`, the ledger and `prices` of
+  `settings.json` each time, and write nothing. A damaged file throws, never a pick or a wait. The states and the
+  reason codes are in the module's header.
+- `accounts/runs.json` (#908, `packages/engine/domains/accounts/run-choice.js`): the account of each run in progress that
+  started with `accountsV2` on, `{ runs: [...], turns: [...] }`, one entry per run and provider: `runId`, `provider`, `accountId`, `name`,
+  `reason` (the choice's), `time` (UTC ISO), `pid`, `host` and `simulated`. Never the account's folder. Choosing and
+  recording are one operation under a slot of its own (`runs.slot`). The entry changes when the run switches account and goes while it waits for one (#912), and when the run ends, whatever its
+  status; a failure to remove it is logged and changes nothing else in the run. An entry whose process is dead on this
+  host does not count and goes with the next write, and a simulated one never counts for a real run. It has no
+  revision; a damaged file fails the turn that needs an account and is left as it is. `turns` (#911, optional) has the
+  last account used, one per provider and `simulated` value: `provider`, `simulated`, `accountId` and `place` (its index
+  among all the accounts of the provider in the owner's order, paused ones included, when it was picked). Each new pick
+  writes it together with the run's entry, under every strategy, and it stays when the run ends. A call outside a run
+  (#913, #914) picks under an id of its own (`support-<uuid>`), released before the call starts: it moves the turn and leaves no
+  entry. One about a live run that has no account yet records the run's own entry.
 - `discovery/<project id>/` (#256, `packages/engine/domains/discovery/discovery.js`): the discovery cards, private to the
   workspace (`discovery/.gitignore` ignores everything; never committed, never sent to the git
   platform). `board.json` (columns `{ id, title, wip }`, the card order per column),

@@ -13,6 +13,7 @@
 //   naming it), or null: the Backlog and the Roadmap sync with it, never a global setting (#745);
 // - requestRef(name, number): "PR #12" / "MR !12";
 // - rawFileUrl(name, repo, file): a public raw read of one file, GitLab's form for an unknown host;
+// - pinnedFileUrl(name, repo, { commit, file }): the link of a file at a commit, GitLab's form for an unknown host (#938);
 // - REPO_VISIBILITIES / knownVisibility(v): a repository's visibility (#158: public, private, internal), else null.
 // Browser: window.Platforms (loads after the adapters); Node: module.exports.
 (function (/** @type {Record<string, any>} */ root) {
@@ -82,6 +83,11 @@
     return (findPlatform(name) || findPlatform('gitlab')).rawFileUrl(repo, file);
   }
 
+  // #938: the link of a file at a commit; an unknown host as in rawFileUrl
+  function pinnedFileUrl(name, repo, pin) {
+    return (findPlatform(name) || findPlatform('gitlab')).pinnedFileUrl(repo, pin);
+  }
+
   // #158: a repository's visibilities on every platform; knownVisibility(v): v (lower case) when it is one, else null
   const REPO_VISIBILITIES = Object.freeze(['internal', 'private', 'public']);
   function knownVisibility(value) {
@@ -89,7 +95,7 @@
     return v && REPO_VISIBILITIES.includes(v) ? v : null;
   }
 
-  const api = { DEFAULT_PLATFORM, findPlatform, knownVisibility, parseRepoUrl, platformOfRepoUrl, platformOfUrl, platformOrDefault, PLATFORMS, projectPlatform, rawFileUrl, REPO_VISIBILITIES, requestRef, resolvePlatform };
+  const api = { DEFAULT_PLATFORM, findPlatform, knownVisibility, parseRepoUrl, pinnedFileUrl, platformOfRepoUrl, platformOfUrl, platformOrDefault, PLATFORMS, projectPlatform, rawFileUrl, REPO_VISIBILITIES, requestRef, resolvePlatform };
   if (node) module.exports = api;
   else root.Platforms = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,5 +1,11 @@
 {
   "modules": {
+    "accounts": {
+      "layer": 3,
+      "paths": [
+        "domains/accounts/"
+      ]
+    },
     "agents": {
       "layer": 3,
       "paths": [
@@ -22,7 +28,6 @@
       "layer": 2,
       "paths": [
         "engine/affected-tests.js",
-        "engine/agent-test-report.js",
         "engine/build-cache.js",
         "engine/cargo-affected.js",
         "engine/check-findings.js",
@@ -32,15 +37,17 @@
         "engine/command-missing.js",
         "engine/deps-cache.js",
         "engine/e2e-wide.js",
+        "engine/flaky-tests.js",
         "engine/format-only.js",
         "engine/front-module-selection.js",
+        "engine/import-graph-worker.js",
+        "engine/import-graph.js",
+        "engine/json-file.js",
         "engine/measure-step.js",
         "engine/scenarios.js",
         "engine/server-commands.js",
         "engine/suite-command-line.js",
-        "engine/suite-counts.js",
         "engine/suite-environment.js",
-        "engine/suite-failures.js",
         "engine/suite-flaky.js",
         "engine/suite-last-green.js",
         "engine/suite-no-command.js",
@@ -53,11 +60,18 @@
         "engine/test-timeouts.js"
       ]
     },
+    "events": {
+      "layer": 3,
+      "paths": [
+        "domains/events/"
+      ]
+    },
     "evidence": {
       "layer": 3,
       "paths": [
         "domains/evidence/",
         "domains/mockup/",
+        "engine/project-pages.js",
         "engine/redact-baseline.js",
         "engine/source-text.js",
         "engine/test-ids.js",
@@ -121,11 +135,17 @@
         "domains/platform/",
         "domains/workspace/app-root.js",
         "domains/workspace/legacy-env.js",
-        "domains/workspace/worker-client.js",
+        "engine/base-ref.js",
+        "engine/blocking.js",
         "engine/child-env.js",
         "engine/engine-git.js",
+        "engine/git-head.js",
+        "engine/login-path.js",
         "engine/machine-slot.js",
+        "engine/manifests.js",
         "engine/push-access.js",
+        "engine/read-once.js",
+        "engine/run-log.js",
         "engine/run/field-rules.js",
         "engine/simulation.js",
         "engine/task-list.js"
@@ -160,9 +180,11 @@
         "engine/capabilities.js",
         "engine/mock-interview.js",
         "engine/mock-plan.js",
+        "engine/mock-spec.js",
         "engine/mock-tasks.js",
         "engine/provider-limits.js",
-        "engine/providers.js"
+        "engine/providers.js",
+        "engine/turn-account.js"
       ]
     },
     "refactor": {
@@ -225,7 +247,12 @@
         "engine/run/checkout.js",
         "engine/run/closing-issues.js",
         "engine/run/context-allowance.js",
+        "engine/run/corrections.js",
         "engine/run/costs.js",
+        "engine/run/delegation.js",
+        "engine/run/delivered-issues.js",
+        "engine/run/delivery-history.js",
+        "engine/run/first-agent.js",
         "engine/run/gate-shape.js",
         "engine/run/gates.js",
         "engine/run/human-text.js",
@@ -233,9 +260,14 @@
         "engine/run/orchestrator-choice.js",
         "engine/run/outputs.js",
         "engine/run/pr-auto-merge.js",
+        "engine/run/pr-conflict.js",
+        "engine/run/pr-draft.js",
+        "engine/run/pr-evidence.js",
         "engine/run/pr-fix.js",
         "engine/run/pr-footer.js",
         "engine/run/pr-monitor-seed.js",
+        "engine/run/pr-template-default.js",
+        "engine/run/project-commands.js",
         "engine/run/rebase-guard.js",
         "engine/run/resume.js",
         "engine/run/schema-text.js",
@@ -318,13 +350,16 @@
     "service-runs": {
       "layer": 4,
       "paths": [
+        "service/areas/accounts.js",
         "service/areas/app-update.js",
         "service/areas/artifacts.js",
         "service/areas/base-health.js",
         "service/areas/budget.js",
         "service/areas/chat-turns.js",
         "service/areas/conflict-map.js",
+        "service/areas/events.js",
         "service/areas/gates.js",
+        "service/areas/hotfix-verify.js",
         "service/areas/insights.js",
         "service/areas/keep-awake.js",
         "service/areas/local-push.js",
@@ -338,6 +373,7 @@
         "service/areas/sessions.js",
         "service/areas/terminals.js",
         "service/areas/usage.js",
+        "service/channels/accounts.js",
         "service/channels/analytics.js",
         "service/channels/app-update.js",
         "service/channels/app.js",
@@ -353,6 +389,8 @@
       "layer": 4,
       "paths": [
         "service/areas/cli-setup.js",
+        "service/areas/engine-load.js",
+        "service/areas/engine-stalls.js",
         "service/areas/findings.js",
         "service/areas/index-db.js",
         "service/areas/interface-language.js",
@@ -381,11 +419,23 @@
         "domains/supervisor/"
       ]
     },
+    "test-output": {
+      "layer": 2,
+      "paths": [
+        "engine/agent-test-report.js",
+        "engine/output-lines.js",
+        "engine/suite-command-parts.js",
+        "engine/suite-counts.js",
+        "engine/suite-failures.js"
+      ]
+    },
     "transport": {
       "layer": 4,
       "paths": [
         "bin/",
         "control/",
+        "domains/machine/engine-guard.js",
+        "domains/machine/instance-identity.js",
         "server/"
       ]
     },
@@ -410,11 +460,18 @@
         "domains/workspace/"
       ]
     },
+    "workspace-files": {
+      "layer": 3,
+      "paths": [
+        "domains/agents/learnings-inbox.js",
+        "domains/machine/platform-paths.js",
+        "domains/workspace-files/"
+      ]
+    },
     "worktree": {
       "layer": 3,
       "paths": [
         "domains/run/run-owner.js",
-        "engine/base-ref.js",
         "engine/closing-trailer.js",
         "engine/git-exec.js",
         "engine/pr-review.js",

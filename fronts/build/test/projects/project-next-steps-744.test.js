@@ -24,10 +24,10 @@ const PROPOSALS = [{ id: 'rf-1', title: 'Split checkout.js', target: 'src/checko
 const ISSUE_URL = 'https://github.com/o/demo/issues/812';
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
-async function projectPage({ proposals = PROPOSALS, storage = {} } = {}) {
+async function projectPage({ proposals = PROPOSALS, storage = {}, projects = PROJECTS } = {}) {
   const app = loadApp({
     api: {
-      listProjects: async () => clone(PROJECTS),
+      listProjects: async () => clone(projects),
       onboardingStatus: async () => null,
       refactorProposals: async () => clone(proposals),
       getBacklog: async () => ({ issues: [] }),
@@ -76,6 +76,7 @@ test('#744 once an issue was filed through it, the PO entry shows the issue\'s l
 test('#744 the refactors entry is left out when the project has no refactor proposal', { timeout: 30000 }, async () => {
   const app = await projectPage({ proposals: [] });
   assert.equal(card(app) === null, false, 'the card is shown');
+  assert.equal(entryIds(app).includes('cadence'), false, 'no recurring refactors without proposals');
   assert.equal(entryIds(app).includes('refactors'), false, `entries: ${entryIds(app).join(', ')}`);
 });
 
@@ -88,4 +89,12 @@ test('#744 a disabled step button carries its reason: a tooltip and a visible li
     const reason = byTestId(entry.inner, 'next-step-reason');
     assert.equal(H.visibleText(reason?.inner || '') !== '', true, `${id}: a visible reason line`);
   }
+});
+
+test('a repository release workflow gets a platform-neutral CI suggestion', async () => {
+  const projects = [{ ...PROJECTS[0], workflows: [{ name: 'release', origin: 'repository' }] }];
+  const app = await projectPage({ projects });
+  const entry = byTestId(card(app).outer, 'next-step-release-ci');
+  assert.ok(entry);
+  assert.doesNotMatch(entry.outer, /macOS|Linux|Windows/);
 });

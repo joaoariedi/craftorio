@@ -44,6 +44,6 @@ Where a run's state comes from, run titles and PRs, and how every way of opening
   Run screen it also holds the status (`run-screen-status`), the id, the run's actions
   (`#run-actions`, filled by `renderRunSummary`) and Pause / Stop (`run-controls.js`, #412). The
   chain banner (`run-chain-banner`) sits below the row, only with a chain, its editor or linked
-  runs. Opening another run resets `state.tab` to `'artifacts'` (the Details' first tab).
+  runs. Opening another run resets `state.tab` to `'summary'` (the Details' first tab).
   The top bar (#412) holds no run: Project select, 24/7 chip, usage, then the Oracle, the bell and
   the account at the right end.

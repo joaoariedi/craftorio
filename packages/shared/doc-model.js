@@ -17,17 +17,24 @@
 //   its own, a fenced code block is one block whatever its empty lines), front matter left out; 1-based.
 // - sections(markdown, blocks): [{ key, title, label, name, slug, blocks }], a new one at each heading
 //   and each labelled paragraph; name: the bold text after the label ("**R1. Documents.**" → Documents).
-// - lintDoc({ kind: 'intent' | 'spec' | 'plan' (#633), markdown, exists? }): { ok, problems: [{ rule, message, line? }] },
-//   rules front-matter, section (the playbook's sections, English source only), requirements (R1, R2…
+// - lintDoc({ kind: 'intent' | 'spec' | 'plan' (#633), markdown, exists?, translated? }): { ok, problems: [{ rule, message, line? }] },
+//   rules front-matter (#580 `translated: false`, a document without a translation: no `translation:` field asked),
+//   section (the playbook's sections, SECTION_NAMES: [English, Português (Brasil)] each, a source only), requirements (R1, R2…
 //   in order), recommended (a decision without its **Recommended:** line, #327 or its **Chosen:** /
 //   **Escolhido:** line, isChosenLine), image (a missing file).
 //   #299 the document's stage is `stage:` or, in a documents repository (craftorio-docs, where `stage` is the
 //   initiative's stage of the lead file), `doc_stage:`, one of DOC_STAGES (wins over `stage` when both are set).
+// - decisionEnd(rows, at) (#806): the index after a decision's rows (rows[at] its row), up to the next heading or
+//   decision (a **D3.** row or a NUMBERED_QUESTION, an older Intent's `1. <question>?`).
 // - lintTranslation(sourceMd, translationMd): [{ rule: 'translation', message }] when the headings or
 //   the labels of the pair differ.
 // - frontMatter(markdown): { key: value } of the front matter.
 // - setFrontMatter(markdown, fields): those keys replaced or added, every other line unchanged.
 // - replaceLines(markdown, { start, end }, text): 1-based inclusive lines replaced, the rest unchanged.
+// - selectionAnswer(markdown, { start, end }, text) (#858): { text, outside } the writer's answer to a request on those
+//   lines reduced to what replaces them (an answer holding the whole document gives its counterpart of the selected
+//   lines only); outside: the lines it changed elsewhere, never applied.
+// - lcsTable(a, b) (#858): the longest common subsequence table of two lists (lines, or the diff's words).
 // - version(markdown): the hash above.
 // - itemName(title): a work item's folder name (accents dropped, lowercase, a-z0-9 runs joined by '-', 100 characters).
 // - alignedLines(sourceMd, translationMd, { start }): { start, end } of the translation that match
@@ -60,6 +67,17 @@
 //   (the editor's verdict and the plan's sign-off band read them from here).
 // - #566 isWriteDocRun(run): a run row of the write-doc workflow (the Home's way back to the document, docs-run.js's
 //   past runs).
+// - #741 isDocItemRun(run): a write-doc run of a Documents screen item (inputs.item), on hold in the run queue.
+// - #797 the plan's parts an issue made from a step carries (docs-signoff.js issueBody): planFiles(markdown) → the
+//   paths of `## Files that change` / `## Arquivos que mudam` ([] without it); planProof(markdown) → the parts of
+//   `## Proof` / `## Prova` (its list items, else its paragraphs); stepFiles(files, step) → the files the step names
+//   ([] when none; the preview's per-step count); stepPlan({ files, proof }, step) → { files, proof }:
+//   the files the step names (all of them when it names none) and the Proof's parts about them or its requirements
+//   (else the whole Proof) as one sentence ('' without a Proof).
+// - bodyRows(markdown): [{ text, line, fenced }] the body's lines, front matter left out; alignRows(a, b): [[i, j]] the
+//   equal lines of two lists, in order.
+// - #829 automaticReviewSignature(markdown): what the automatic review may not change, as one string; #894
+//   protectedRows(markdown): the body's rows with the `kind` that protects each (doc-automatic-review.js reads them).
 // Browser: window.DocModel; Node: module.exports.
 (function (root) {
   'use strict';
@@ -70,11 +88,28 @@
   // the label and its bold name, "**R1. Documents screen.**"
   const LABEL_NAME = new RegExp(`${LABEL.source}\\s*([^*]*?)\\.?\\s*\\*\\*`);
   const FENCE = /^\s*(```|~~~)/;
-  const SECTIONS = {
-    intent: ['Problem', 'Proposed outcome', 'Affected users and systems', 'Constraints', 'Open questions'],
-    spec: ['Requirements', 'Design', 'Areas of concern', 'Open questions'],
+  // the playbook's sections per document, [English, Português (Brasil)] in order (the Documents service's skeletons)
+  const SECTION_NAMES = {
+    intent: [
+      ['Problem', 'Problema'],
+      ['Proposed outcome', 'Resultado proposto'],
+      ['Affected users and systems', 'Usuários e sistemas afetados'],
+      ['Constraints', 'Restrições'],
+      ['Open questions', 'Perguntas em aberto'],
+    ],
+    spec: [
+      ['Requirements', 'Requisitos'],
+      ['Design', 'Design'],
+      ['Areas of concern', 'Pontos de atenção'],
+      ['Open questions', 'Perguntas em aberto'],
+    ],
     // #633: the plan (skills/plan-writing), the developer's brief replaced
-    plan: ['Files that change', 'Order of work', 'Risks', 'Proof'],
+    plan: [
+      ['Files that change', 'Arquivos que mudam'],
+      ['Order of work', 'Ordem do trabalho'],
+      ['Risks', 'Riscos'],
+      ['Proof', 'Prova'],
+    ],
   };
   const FRONT_MATTER_KEYS = ['item', 'stage', 'status', 'date'];
   // #299 the values of a document's `doc_stage:` (a documents repository's per-document stage)
@@ -302,6 +337,18 @@
     return !row.fenced && /^\*\*D\d+\./.test(row.text);
   }
 
+  // an older Intent's numbered question (`1. <question>?`, its alternatives in it): a decision in an Open questions section
+  const NUMBERED_QUESTION = /^\s*(\d+)[.)]\s+([^~].*\?)\s*$/;
+
+  // #806 where a decision's rows end, in plain lines (`rows`, the decision's row at index `at`): the index of the next
+  // heading or the next decision (a `**D<n>.` row or a numbered question), rows.length at the end; the reader's open
+  // decision (docs-page.js) and a recorded choice's place (docs-decisions.js) read the same rows
+  function decisionEnd(rows, at) {
+    let end = at + 1;
+    while (end < rows.length && !HEADING.test(rows[end]) && !/^\*\*D\d+\./.test(rows[end]) && !NUMBERED_QUESTION.test(rows[end])) end += 1;
+    return end;
+  }
+
   // #327 a line that records a decision's answer (the decision cards' "Record N decisions" writes it)
   function isChosenLine(text) {
     return CHOSEN.test(String(text || ''));
@@ -313,12 +360,12 @@
     for (let j = i + 1; j < body.length; j += 1) {
       const next = body[j];
       if (!next.fenced && (HEADING.test(next.text) || LABEL.test(next.text))) break;
-      out.push(next.text);
+      if (!next.fenced) out.push(next.text);
     }
     return out;
   }
 
-  function lintDoc({ kind, markdown, exists }) {
+  function lintDoc({ kind, markdown, exists, translated = true }) {
     const problems = [];
     const fields = frontMatter(markdown);
     const hasFrontMatter = frontMatterEnd(lines(markdown)) > 0;
@@ -333,17 +380,18 @@
         const said = String(fields.doc_stage).trim() ? `"${fields.doc_stage}" is not a stage` : 'is empty';
         problems.push({ rule: 'front-matter', message: `the front matter's doc_stage ${said} (${DOC_STAGES.join(', ')})`, line: 1 });
       }
-      if (!fields.translation && !fields.source) {
+      if (translated && !fields.translation && !fields.source) {
         problems.push({ rule: 'front-matter', message: 'the front matter names neither its translation nor its source', line: 1 });
       }
     }
 
     const { headings, labels } = outline(markdown);
-    // A translation's headings are checked against its source by lintTranslation.
+    // A translation's headings are checked against its source by lintTranslation. #580: a source written in
+    // Portuguese names its sections as the translation does (SECTION_NAMES' second name)
     if (!fields.source) {
       const titles = headings.filter((h) => h.level === 2).map((h) => h.text);
-      for (const name of SECTIONS[kind] || []) {
-        if (!titles.includes(name)) problems.push({ rule: 'section', message: `the ${kind} has no "${name}" section` });
+      for (const names of SECTION_NAMES[kind] || []) {
+        if (!names.some((n) => titles.includes(n))) problems.push({ rule: 'section', message: `the ${kind} has no "${names[0]}" section` });
       }
     }
 
@@ -454,6 +502,73 @@
     return String(frontMatter(markdown).status || '').replace(/\s+#.*$/, '').trim();
   }
 
+  // #797 ---- the plan's "Files that change" and "Proof", for the issues made from its steps -----------------
+  const FILES = ['## Files that change', '## Arquivos que mudam'];
+  const PROOF = ['## Proof', '## Prova'];
+  const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/;
+  // a code span that reads as a path: no space, a folder in it or an extension
+  const isPath = (code) => !/\s/.test(code) && (code.includes('/') || /\.[\w-]+$/.test(code));
+  const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  // the section's body lines, [] when the plan has none
+  function sectionBody(markdown, headings) {
+    const rows = String(markdown ?? '').split('\n');
+    const range = sectionLines(rows, headings);
+    return range ? rows.slice(range[0], range[1]).map((l) => l.replace(/\r$/, '')) : [];
+  }
+
+  // the paths of "Files that change" (one line per file or module): each line's first code span, and the next ones
+  // with a folder in them ("`a/b.js`, `a/c.js`: …"), never a symbol the description names ("reads `window.api`")
+  function planFiles(markdown) {
+    const out = [];
+    for (const line of sectionBody(markdown, FILES)) {
+      const codes = [...line.matchAll(/`([^`\n]+)`/g)].map((m) => m[1].trim());
+      codes.forEach((code, i) => {
+        if (isPath(code) && (i === 0 || code.includes('/')) && !out.includes(code)) out.push(code);
+      });
+    }
+    return out;
+  }
+
+  // the parts of "Proof": its list items (a continuation line joins its item), else its paragraphs
+  function planProof(markdown) {
+    const out = [];
+    let open = false;
+    for (const line of sectionBody(markdown, PROOF)) {
+      const text = line.trim();
+      if (!text || /^#/.test(text)) { open = false; continue; }
+      if (LIST_ITEM.test(line) || !open) out.push(text.replace(LIST_ITEM, ''));
+      else out[out.length - 1] += ` ${text}`;
+      open = true;
+    }
+    return out.filter(Boolean);
+  }
+
+  // whether `text` names `path`: the path itself, or a file's name on its own ("cart.js" never names "src/my-cart.js")
+  function namesPath(text, path) {
+    const end = String.raw`(?![\w/-]|\.\w)`;
+    if (new RegExp(String.raw`(?<![\w./-])${escapeRe(path)}${end}`).test(text)) return true;
+    const base = path.replace(/\/+$/, '').split('/').pop() || '';
+    return path.includes('/') && /\.[\w-]+$/.test(base) && new RegExp(String.raw`(?<![\w.-])${escapeRe(base)}${end}`).test(text);
+  }
+
+  // a step's part of the plan: the files of `files` it names (all of them when it names none) and the Proof's parts
+  // that name one of those files or one of its requirements (R2), else the whole Proof, as one sentence
+  // the files of `files` the step names ([] when it names none: stepPlan then gives it all of them)
+  function stepFiles(files = [], step = '') {
+    const text = String(step ?? '');
+    return (files || []).filter((f) => namesPath(text, f));
+  }
+
+  function stepPlan({ files = [], proof = [] } = {}, step = '') {
+    const text = String(step ?? '');
+    const named = stepFiles(files, text);
+    const refs = text.match(/\bR\d+\b/g) || [];
+    const own = proof.filter((p) => named.some((f) => namesPath(p, f)) || refs.some((r) => new RegExp(String.raw`\b${r}\b`).test(p)));
+    const parts = (own.length ? own : proof).map((p) => p.trim().replace(/[.;]+$/, '')).filter(Boolean);
+    return { files: named.length ? named : [...files], proof: parts.length ? `${parts.join('; ')}.` : '' };
+  }
+
   // #12 an `issue:` front matter value: its first `[owner/repo]#N` or issue URL and the epic it names
   // (`epic owner/repo#N`, `epic <issue URL>`); a URL's ref keeps its `url`
   // a range or a pair glued to the first ref ("#835–#837", "#628/#629") reads as its first ref
@@ -541,12 +656,106 @@
     return rows.join('\n');
   }
 
+  // #858 lcs[i][j]: the length of the longest common subsequence of a[i..] and b[j..] (lists of lines or words; the
+  // diff's words, fronts/plan/views/docs/docs-diff.js, and alignRows walk it)
+  function lcsTable(a, b) {
+    const n = a.length;
+    const m = b.length;
+    const lcs = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i -= 1) {
+      for (let j = m - 1; j >= 0; j -= 1) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+    return lcs;
+  }
+
+  // #858 [[i, j]] the equal lines of a and b (longest common subsequence, in order); null past MAX_ALIGN pairs
+  const MAX_ALIGN = 4000000;
+  function alignRows(a, b) {
+    const n = a.length;
+    const m = b.length;
+    if (n * m > MAX_ALIGN) return null;
+    const lcs = lcsTable(a, b);
+    const pairs = [];
+    for (let i = 0, j = 0; i < n && j < m;) {
+      if (a[i] === b[j]) { pairs.push([i, j]); i += 1; j += 1; } else if (lcs[i + 1][j] >= lcs[i][j + 1]) i += 1; else j += 1;
+    }
+    return pairs;
+  }
+  const changedRows = (rows, answer, pairs) => Math.max(rows.length, answer.length) - pairs.length;
+
+  // #858 the writer's answer to a request on the lines start..end of `markdown`: { text, outside } where text replaces
+  // those lines (replaceLines) and outside counts the lines the answer changed elsewhere, left as they were. A passage
+  // (what the request asks for) is the text as is; an answer that holds the rest of the document too (most of the lines
+  // around the selection) gives only its counterpart of the selected lines: the lines between the ones matching the
+  // text before the selection and the ones matching the text after it. Throws when the two cannot be told apart.
+  function selectionAnswer(markdown, { start, end }, text) {
+    const rows = String(markdown).split('\n');
+    const answer = String(text).split('\n');
+    const before = rows.slice(0, start - 1);
+    const after = rows.slice(end);
+    if (!before.length && !after.length) return { text: String(text), outside: 0 };
+    let p = 0;
+    while (p < before.length && p < answer.length && answer[p] === before[p]) p += 1;
+    let q = 0;
+    while (q < after.length && q < answer.length - p && answer[answer.length - 1 - q] === after[after.length - 1 - q]) q += 1;
+    if (p === before.length && q === after.length) return { text: answer.slice(p, answer.length - q).join('\n'), outside: 0 };
+    const head = alignRows(before, answer);
+    const tail = alignRows([...after].reverse(), [...answer].reverse());
+    if (!head || !tail) throw new Error('The writer\'s answer is too long to match the selected lines: ask for the selected lines only.');
+    const nonBlank = (list, idx) => idx.filter((i) => list[i].trim()).length;
+    const around = nonBlank(before, before.map((_, i) => i)) + nonBlank(after, after.map((_, i) => i));
+    const kept = nonBlank(before, head.map(([i]) => i)) + nonBlank(after, tail.map(([i]) => i));
+    if (!around || kept * 2 <= around) return { text: String(text), outside: 0 }; // a passage
+    let lo = head.length ? head[head.length - 1][1] + 1 : 0;
+    let hi = tail.length ? answer.length - 1 - tail[tail.length - 1][1] : answer.length;
+    if (lo > hi) throw new Error('The writer\'s answer changed the lines around the selection: ask again for the selected lines only.');
+    // the lines right before (after) the selection that match none of the answer's (a table row or a list item the
+    // writer changed, no blank line between it and the selection) are the answer's lines next to the last match: they
+    // stay out of the selection, as many of them as there are (an answer's line changed in place, counted in outside)
+    const unmatchedBefore = before.length - (head.length ? head[head.length - 1][0] + 1 : 0);
+    const unmatchedAfter = after.length - (tail.length ? tail[tail.length - 1][0] + 1 : 0);
+    lo = Math.min(lo + unmatchedBefore, hi);
+    hi = Math.max(hi - unmatchedAfter, lo);
+    const outside = changedRows(before, answer.slice(0, lo), head) + changedRows(after, answer.slice(hi), tail);
+    return { text: answer.slice(lo, hi).join('\n'), outside };
+  }
+
   // #319 the open decisions a draft lists: its decision rows (isDecisionRow, the lint's rule), #327 the answered
   // ones (a **Chosen:** line) left out; null without text
   function decisionCount(markdown) {
     if (typeof markdown !== 'string') return null;
     const body = bodyRows(markdown);
-    return body.filter((row, i) => isDecisionRow(row) && !decisionTexts(body, i).some(isChosenLine)).length;
+    return body.filter((row, i) => isDecisionRow(row)
+      && !decisionTexts(body, i).some((text) => isChosenLine(text) && text.split(CHOSEN).at(-1).trim())).length;
+  }
+
+  // #829 Keep document metadata, section order, product decisions and plan risks through the
+  // automatic review. Compare these parts independently in the source and its translation.
+  function automaticReviewSignature(markdown) {
+    const all = lines(markdown);
+    return JSON.stringify([
+      all.slice(0, frontMatterEnd(all)).map((row) => row.text),
+      protectedRows(markdown).filter((row) => row.kind).map((row) => [row.kind, row.text]),
+    ]);
+  }
+
+  // #894 the body's rows with what protects each from the automatic review (the one list of protected parts):
+  // `kind` 'fence' | 'heading' | 'label' (a **R1.** / **D1.** line) | 'risk' | 'decision' (the rows of a decision), null
+  // for an ordinary row
+  function protectedRows(markdown) {
+    let inRisks = false;
+    let inDecision = false;
+    return bodyRows(markdown).map((row) => {
+      if (row.fenced) return { ...row, kind: 'fence' };
+      const heading = HEADING.test(row.text);
+      const label = LABEL.test(row.text);
+      if (/^#{1,2} /.test(row.text)) inRisks = /^## (Risks|Riscos)\s*$/i.test(row.text);
+      if (heading || label) inDecision = isDecisionRow(row);
+      if (heading) return { ...row, kind: 'heading' };
+      if (label) return { ...row, kind: 'label' };
+      if (inRisks) return { ...row, kind: 'risk' };
+      return { ...row, kind: inDecision ? 'decision' : null };
+    });
   }
 
   // #319 an item card's one-line summary: the first paragraph under the document's first H2, '' without one
@@ -575,22 +784,43 @@
   }
   const VERDICT_KEYS = Object.freeze({ good: 'docs.verdict_good', acceptable: 'docs.verdict_acceptable', weak: 'docs.verdict_weak' });
 
-  // #566 a run of the write-doc workflow (its row's `file` or `workflow`: `write-doc`, `write-doc.yaml`)
+  // #566 a run of the write-doc workflow (its row's `file` or `workflow`: `write-doc`, `write-doc.yaml`, a path to it).
+  // #741 a live engine run (it has `wf`) by its workflow's name, never by its file nor its title
   function isWriteDocRun(run) {
-    return [run?.file, run?.workflow].some((v) => /^write-doc(\.ya?ml)?$/.test(String(v || '')));
+    if (run?.wf) return run.wf.metadata?.name === 'write-doc';
+    return [run?.file, run?.workflow].some((v) => /(^|[\\/])write-doc(\.ya?ml)?$/.test(String(v || '')));
+  }
+
+  // #741 a write-doc run of a Documents screen item (`inputs.item`): on hold in the run queue, no attention badge, it
+  // opens its document. A write-doc run without an item (a docs issue started from the Backlog or the Roadmap) stays a
+  // common run (card, badge, gate on the run screen); its slot is still a document slot (isWriteDocRun).
+  function isDocItemRun(run) {
+    return isWriteDocRun(run) && typeof run?.inputs?.item === 'string' && !!run.inputs.item;
+  }
+
+  // #567 the commit subject of a document request (docs:apply-request writes it; the editor finds an applied
+  // review note again by it): one line, 120 characters at most
+  function requestSubject(request) {
+    return String(request ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
   }
 
   const api = {
     ACCEPTED,
+    NUMBERED_QUESTION,
     VERDICT_KEYS,
     addTableRow,
     alignedLines,
+    alignRows,
+    automaticReviewSignature,
     blocks,
+    bodyRows,
     datedItem,
     decisionCount,
+    decisionEnd,
     frontMatter,
     isChosenLine,
     isDecisionRow,
+    isDocItemRun,
     isItemName,
     issueRef,
     isWriteDocRun,
@@ -598,20 +828,29 @@
     itemFor,
     itemLabel,
     itemName,
+    lcsTable,
     lintDoc,
     lintTranslation,
     localDay,
     pickItem,
     planBuilt,
+    planFiles,
+    planProof,
     planStatus,
     progressRows,
+    protectedRows,
     replaceLines,
+    requestSubject,
     rowDone,
     scoreQuality,
+    SECTION_NAMES,
     sections,
+    selectionAnswer,
     selectionPayload,
     setFrontMatter,
     slug,
+    stepFiles,
+    stepPlan,
     summaryOf,
     tableCell,
     version,

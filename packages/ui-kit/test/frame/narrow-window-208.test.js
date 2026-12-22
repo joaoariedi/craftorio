@@ -62,18 +62,9 @@ const oracleRules = cssRules(read(page('views/oracle/oracle.css')));
 
 // ---- focus({ preventScroll: true }) ---------------------------------------------------------
 
-// `file:line` of every `.focus()` called with no argument (xterm's term.focus() excepted)
-function bareFocusCalls(files) {
-  const out = [];
-  for (const f of files) {
-    fs.readFileSync(f, 'utf8').split(/\r?\n/).forEach((line, i) => {
-      const code = line.replace(/\/\/.*$/, '');
-      const bare = code.match(/(\w*)\??\.focus\(\s*\)/g) || [];
-      if (bare.some((call) => !/^term\??\.focus/.test(call))) out.push(`${path.relative(root, f).replace(/\\/g, '/')}:${i + 1}`);
-    });
-  }
-  return out;
-}
+// `file:line` of every `.focus()` called with no argument (xterm's term.focus() excepted): the check
+// command's rule focus-scroll (#654) runs the same code
+const { bareFocusCalls } = require('../../../../scripts/focus-scroll');
 
 test('#208 the Oracle (views/oracle/oracle.js) never focuses a field without { preventScroll: true }', () => {
   const offenders = bareFocusCalls([page('views/oracle/oracle.js')]);

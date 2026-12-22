@@ -199,7 +199,7 @@ async function plan(o, po) {
   let turn = { raw: null, costUsd: 0, model: 'simulated', invalid: null };
   if (simulated) turn.raw = mock({ queue });
   else {
-    po.checkBudget(o.budget);
+    await po.checkBudget(o.budget);
     turn = await po.callAgent({ mode: 'prioritized', report: prompt({ queue, roadmap }), folder: o.folder, agent: o.agent, skillsDirs: o.skillsDirs, resolveCommand: o.resolveCommand, language: o.language ?? null });
     po.recordUsage(backlogDir, { projectId, model: turn.model, tokens: turn.tokens, costUsd: turn.costUsd, sessionId: turn.sessionId });
   }

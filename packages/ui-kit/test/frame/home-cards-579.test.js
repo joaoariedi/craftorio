@@ -56,7 +56,7 @@ test('without the plan front, Home\'s strip starts at Backlog To do and "What ne
   app.run("showView('dashboard')");
   await app.settle();
   const body = app.el('#home-body').innerHTML;
-  const stages = [...body.matchAll(/data-testid="home-flow-stage" data-stage="([a-z]+)"/g)].map((m) => m[1]);
+  const stages = [...body.matchAll(/data-testid="home-stage-card" data-home-phase="([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(stages, ['todo', 'running', 'merged', 'released'], 'the plan front\'s Inbox, Discovery and Ready stages are left out');
   assert.doesNotMatch(body, /data-kind="card"/, 'no discovery question without the plan front');
   assert.doesNotMatch(body, /data-home-card=/);
@@ -70,14 +70,11 @@ test('with every front, Home\'s strip runs from Inbox to Released and the questi
   app.run("showView('dashboard')");
   await app.settle();
   const body = app.el('#home-body').innerHTML;
-  const stages = [...body.matchAll(/data-testid="home-flow-stage" data-stage="([a-z]+)"/g)].map((m) => m[1]);
+  const stages = [...body.matchAll(/data-testid="home-stage-card" data-home-phase="([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(stages, ['inbox', 'discovery', 'ready', 'todo', 'running', 'merged', 'released']);
   assert.match(body, /data-kind="card"/);
   assert.match(body, /data-home-card="c1"[^>]*>Answer</);
-  // "Last 24 hours" (the Home redesign, 2026-11-28: it was "Today"): the shell's stats and the AI front's cost of the
-  // last watch, in that order; the build front's next stage left it (the Roadmap block names it)
-  const labels = [...app.el('#home-last24').innerHTML.matchAll(/<label>([^<]+)<\/label>/g)].map((m) => text(m[1]));
-  assert.deepEqual(labels, ['Cost', 'Cost of the last watch', 'Runs finished', 'Runs failed', '24/7 occupancy']);
+  assert.match(text(body), /Today in this project/);
 });
 
 test('without the analyser front, Home hides its Analytics tab', async () => {
@@ -91,7 +88,7 @@ test('without the analyser front, Home hides its Analytics tab', async () => {
   assert.equal(tab.classList.contains('hidden'), true, 'the tab is hidden without the Analytics screen');
 });
 
-test('with one front (ai), Home has no flow strip, "What needs you" holds the shell\'s rows only, and Last 24 hours has the AI front\'s stat', async () => {
+test('with one front (ai), Home has no flow strip, "What needs you" holds the shell\'s rows only, and the project summary is available', async () => {
   const app = loadApp({ api, fronts: ['ai'] });
   await app.boot();
   app.run("showView('dashboard')");
@@ -101,8 +98,7 @@ test('with one front (ai), Home has no flow strip, "What needs you" holds the sh
   assert.doesNotMatch(body, /data-testid="home-flow-strip"/, 'no stage, no strip');
   assert.doesNotMatch(body, /data-testid="home-needs-item"/, 'no gate here, no row from a card: nothing waits');
   assert.match(body, /home-none/, 'the "nothing waits for you" line');
-  const labels = [...app.el('#home-last24').innerHTML.matchAll(/<label>([^<]+)<\/label>/g)].map((m) => text(m[1]));
-  assert.deepEqual(labels, ['Cost', 'Cost of the last watch', 'Runs finished', 'Runs failed', '24/7 occupancy'], 'the shell\'s stats and the AI front\'s cost of the last watch');
-  assert.doesNotMatch(body, /data-testid="home-blocks"/, 'no build front, no Now / Roadmap / Next release blocks');
+  assert.match(text(body), /Today in this project/);
+  assert.doesNotMatch(body, /data-testid="home-live-run"/);
   assert.ok(!app.defs.has('backlog') && !app.defs.has('inbox') && app.defs.has('oracle'));
 });

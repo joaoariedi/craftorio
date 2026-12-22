@@ -86,7 +86,7 @@ test('#331 steps: a step the plan\'s Progress marks done files no issue and leav
   assert.deepEqual(Array.from(out, (s) => !!s.skip),[true, false, false]);
   const v = preview({ issues: out, language: 'en', epic: { isNew: true, title: 'Monthly summary' }, stage: 'new', roadmap: { state: 'planned', stages: [] } });
   assert.equal(v.count, 2);
-  assert.equal(v.acceptLabel, 'Approve the plan and create 2 issues'); // #566: "accept" became "approve" and the roadmap left the label
+  assert.equal(v.acceptLabel, 'Create issues'); // #746: the preview comes after the approve, its verb "Create issues"
 });
 
 // the rehearsal's plan (craftorio-demo, Exportar para CSV): steps with a bold name, requirements and Markdown
@@ -171,17 +171,17 @@ test('#331 preview: the issues\' language chosen right there gives the rows\' ti
   assert.deepEqual(v.rows.map((r) => r.title), STEPS.map((s) => s.titles['pt-BR']));
 });
 
-test('#331 preview: the accept button names the count, without the roadmap when left out', () => {
+test('#331 preview: the accept button is "Create issues" whatever the count (#746: the plan is approved before)', () => {
   const S = load();
-  assert.equal(S.preview(base({ stage: 'none' })).acceptLabel, 'Approve the plan and create 3 issues'); // #566: "accept" became "approve"
+  assert.equal(S.preview(base({ stage: 'none' })).acceptLabel, 'Create issues');
   const one = [STEPS[1]];
-  assert.equal(S.preview(base({ stage: 'none', issues: one })).acceptLabel, 'Approve the plan and create 1 issue'); // #566: "accept" became "approve"
+  assert.equal(S.preview(base({ stage: 'none', issues: one })).acceptLabel, 'Create issues');
 });
 
 test('#331 preview: the accept button no longer follows the stage choice (the Roadmap is its own step)', () => {
   const S = load();
-  assert.equal(S.preview(base({ stage: 'new' })).acceptLabel, 'Approve the plan and create 3 issues'); // #566: the roadmap stage choice left the sign-off label
-  assert.equal(S.preview(base({ stage: 'next' })).acceptLabel, 'Approve the plan and create 3 issues'); // #566: the roadmap stage choice left the sign-off label
+  assert.equal(S.preview(base({ stage: 'new' })).acceptLabel, 'Create issues'); // #746
+  assert.equal(S.preview(base({ stage: 'next' })).acceptLabel, 'Create issues'); // #746
 });
 
 test('#331 preview: with every step skipped the button is the plain accept', () => {
@@ -191,8 +191,8 @@ test('#331 preview: with every step skipped the button is the plain accept', () 
 
 test('#331 preview (pt-BR): the owner\'s button texts', () => {
   const S = load('pt-BR');
-  assert.equal(S.preview(base({ stage: 'none' })).acceptLabel, 'Aprovar o plano e criar 3 issues'); // #566: "aceitar" became "aprovar"
-  assert.equal(S.preview(base({ stage: 'new' })).acceptLabel, 'Aprovar o plano e criar 3 issues'); // #566: the roadmap stage choice left the sign-off label
+  assert.equal(S.preview(base({ stage: 'none' })).acceptLabel, 'Criar issues'); // #746
+  assert.equal(S.preview(base({ stage: 'new' })).acceptLabel, 'Criar issues'); // #746
 });
 
 // ---- Epic -----------------------------------------------------------------------------------------

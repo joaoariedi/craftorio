@@ -17,7 +17,7 @@
 // - Project (project-summary-project, #project-info): folder, repository, commits not pushed, the default
 //   workflow, and "Configure" for the Settings tab.
 // Read once per project page (show(pv, box, { reload }) again on the way back) and drawn as each answer arrives;
-// a failed read leaves its card with a short line. onData(cb) tells project.js the reports' count for its tab.
+// a failed read leaves its card with a short line. onData(cb) tells project.js the reports' count for the sidebar.
 // Uses app.js globals at call time: api, esc, t, fmtNum, StatusPill, runTitle, stepName, dateOf.
 // Browser: window.ProjectSummary.
 (() => {

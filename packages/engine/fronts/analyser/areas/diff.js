@@ -16,6 +16,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { engineGitEnv, withSafeGit } = require('@craftorio/engine/engine/engine-git');
 const { resolveCommand } = require('@craftorio/engine/engine/providers');
+const { effectiveWorktreeBase } = require('@craftorio/engine/engine/base-ref');
 const runs = require('@craftorio/engine/domains/run/runs');
 const supervisor = require('@craftorio/engine/domains/supervisor/supervisor');
 
@@ -58,6 +59,8 @@ module.exports = (ctx) => {
     return [];
   }
 
+  const startingBase = (ready) => ready?.base_commit || ready?.commit;
+
   // { dir, base } of the run's branch, or { problem } when there is nothing to diff.
   function diffSource({ runId, approvalId }) {
     const id = path.basename(ctx.runFolder(String(runId || '')));
@@ -67,9 +70,11 @@ module.exports = (ctx) => {
     if (mock) return { events, simulated: true };
     const gate = approvalId ? live?.pendingGates().find((g) => g.approval_id === approvalId) : null;
     if (gate?.diff_base && gate.work_dir) return { events, dir: gate.work_dir, bases: [gate.diff_base] };
-    const ready = events.find((e) => e.type === 'worktree.ready');
+    const ready = events.findLast((e) => e.type === 'worktree.ready');
+    const initial = events.find((e) => e.type === 'worktree.ready');
+    const effective = effectiveWorktreeBase(events, initial);
     const name = String(ready?.base || '').replace(/^origin\//, '');
-    const bases = [ready?.base, name, ready?.commit].filter(Boolean);
+    const bases = [effective.ref, effective.commit, ready?.base, name, startingBase(initial)].filter(Boolean);
     const ref = String(ready?.ref || '').replace(/^refs\/heads\//, '') || null;
     if (ready?.dir && fs.existsSync(ready.dir)) return { events, dir: ready.dir, head: 'HEAD', bases, branch: ref };
     // #202: an ended run's folder is gone, its branch keeps the work: read it in the repository
@@ -78,15 +83,15 @@ module.exports = (ctx) => {
     const inRepo = ready?.repo && fs.existsSync(ready.repo);
     if (removed?.branch_deleted) {
       // #289: the branch deleted after a local merge: its commits live on the base, read from the merge
-      // commit (worktree.merged) down to the base commit the run started from (ready.commit first: the
+      // commit (worktree.merged) down to the base commit the run started from (ready.base_commit first: the
       // base's name now points at the merge itself)
       const merged = [...events].reverse().find((e) => e.type === 'worktree.merged' && e.commit);
       if (merged && inRepo) {
         // resolveRange puts the base's tip right before the merge first (base_commit, recorded by the
-        // engine, or the base's reflog): after a rebase, ready.commit is below the commits the base
+        // engine, or the base's reflog): after a rebase, the starting base is below the commits the base
         // gained meanwhile, which are not the run's
         const mergedBase = String(merged.base || '').replace(/^origin\//, '') || name;
-        const bases = [ready.commit, ready.base, name].filter(Boolean);
+        const bases = [effective.commit, startingBase(initial), ready.base, name].filter(Boolean);
         return { events, dir: ready.repo, head: String(merged.commit), bases, branch, mergedRef: true, mergeCommit: String(merged.commit), mergedBase, baseCommit: merged.base_commit ? String(merged.base_commit) : null };
       }
       // nothing merged: a state, not a git error

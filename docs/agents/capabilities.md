@@ -74,7 +74,12 @@ composes them (`packages/engine/engine/project-instructions.js`) and passes the 
 `<run_dir>/instructions/<session>.md` with `--append-system-prompt-file` (the adapter's
 `instructionsFlags`):
 - **What**: the root's `CLAUDE.md` with its `@path` imports (from the importing file, five hops, each
-  file once, not in code or HTML comments), or `AGENTS.md` when there is no `CLAUDE.md`. Every file is
+  file once, not in code or HTML comments), or `AGENTS.md` when there is no `CLAUDE.md`. After the root,
+  the engine applies the same rule in each folder named by the run's `## Expected files` and its
+  ancestors, shallowest first. All issues in the task count, including paths marked `(new)`.
+  Without Expected files the engine reads only the root instructions and their imports. The nested
+  files and their imports share a 32 KiB budget. The engine omits whole files that exceed the
+  remaining budget and lists them under “left out: over the cap” in the instructions log. Every file is
   checked by its real path: an import or a link that leaves the repository (or enters `.git`) is not
   followed, and the log names it. Nothing above the root is searched (the workspace's `AGENTS.md`, #43).
 - **Where**: the root is the run's worktree; without one, the run's `worktree_dir`, `project_path` or
@@ -121,17 +126,10 @@ app auto-trusts only its own folders (`runs/`, `skills/`, `workflows/`, `trustWo
 `packages/engine/domains/cli/cli-trust.js`); `repos/`, `worktrees/` and project folders keep each CLI's own trust prompt,
 which a live "cli-new" terminal shows to the user.
 
-**Nested instructions files (#572)**: `packages/engine/`, `packages/ui-kit/`, each `fronts/<id>/`
-and `scripts/` carry an `AGENTS.md` (the engine also a `CLAUDE.md` with `@AGENTS.md`). Codex reads
-the nested `AGENTS.md` by its convention. **An isolated Claude agent does not get them**: a folder's
-`CLAUDE.md` / `AGENTS.md` is not loaded when it reads a file there. Checked on 2026-11-24 (#45, no
-model call) in the CLI transcripts of this repository's run worktrees (`~/.claude/projects`,
-2026-11-02 to 2026-11-24, Claude Code 2.1.316, `--setting-sources ''`): of 1,217 transcripts (165 of
-them sub-agents'), 562 read or edited a file under `packages/engine/`, and none holds a line of
-`packages/engine/AGENTS.md` (there since 2026-10-26) outside tool calls, tool results and assistant
-messages; 7 hold it in a tool result (the agent opened the file). The engine composes the root's
-files only (#45), so the root `AGENTS.md` names the folders that carry their own. `.claude/rules/*.md`
-is project configuration and is not used.
+**Nested instructions files (#572, #726)**: `packages/engine/`, `packages/ui-kit/`, each `fronts/<id>/`
+and `scripts/` carry an `AGENTS.md` (the engine also a `CLAUDE.md` with `@AGENTS.md`). Codex uses its
+own discovery. Isolated Claude sessions get the nested instructions selected from Expected files
+at session start. `.claude/rules/*.md` is project configuration and is not used.
 
 `--bare` would isolate Claude further but only accepts API keys (no OAuth/subscription), so it is
 not used. Measured on this repo (first request of a Claude agent, Haiku, "reply OK"): **41.1k
@@ -144,7 +142,10 @@ measured.
 none, always `~/.grok`); `packages/engine/domains/cli/cli-config-dirs.js` reads it from there. A session on one of Settings'
 accounts gets `{ <configDirEnv>: <folder> }` (`accountEnv` in `packages/engine/engine/providers.js`) added to the
 CLI process environment by `runCli`, after the agents' variables. It is never part of
-`capabilities.agentEnv`, which is printed in prompts and allow rules. Adding an account in Settings
+`capabilities.agentEnv`, which is printed in prompts and allow rules. A turn outside a run (the Product
+Owner, the Oracle, the supervisor, the mockup designer…) gets the same variable (#896): the first enabled
+account that is not out, never a disabled one; all disabled or all out refuses the turn
+([providers.md](engine/providers.md)). Adding an account in Settings
 shows its login command (`packages/engine/domains/cli/provider-accounts.js`, e.g. `CLAUDE_CONFIG_DIR=<folder> claude /login`)
 and whether the folder is signed in, read from that folder only (Claude: `claudeSignedIn` with only
 that variable and no Keychain; Codex: `auth.json` exists, never read); no credential is stored,

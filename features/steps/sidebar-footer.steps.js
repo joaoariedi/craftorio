@@ -6,9 +6,7 @@
 // - data-testid="sidebar-menu": the scrolling part of nav.sidebar, holding every menu entry and group
 //   (Home … Settings); the only part of the sidebar that scrolls.
 // - data-testid="sidebar-footer": the footer pinned to the bottom of the sidebar, holding
-//   #nav-keep-awake, #nav-run (the Run item) and #nav-runs (the runs in progress, never folded; one
-//   button per run with data-run="<run id>", data-gate="1" when it waits at a gate). Its height is
-//   capped (about half the window); past it only #nav-runs scrolls inside the footer.
+//   the run queue summary and pinned rows. The queue panel lists the full set by category.
 // The window's height is set at launch (Given the app is open in a WxH window, backlog.steps.js).
 
 const fs = require('fs');
@@ -21,7 +19,10 @@ const LOAD_TIMEOUT = 30000;
 const sidebar = (page) => page.locator('nav.sidebar');
 const menu = (page) => page.getByTestId('sidebar-menu');
 const footer = (page) => page.getByTestId('sidebar-footer');
-const runRows = (page) => footer(page).locator('#nav-runs [data-run]');
+const runRows = (page) => footer(page).getByTestId('run-queue-sidebar-item');
+const queueIndicator = (page) => footer(page).getByTestId('sidebar-queue-indicator');
+const queuePanel = (page) => page.getByTestId('run-queue-panel').filter({ visible: true }).first();
+const panelRows = (page) => queuePanel(page).getByTestId('run-queue-panel-item');
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // a sidebar entry by its label; a count badge may follow it (as in app.steps.js)
 const entryName = (name) => new RegExp(`^${escapeRe(name)}(\\s+LAB)?(\\s+(☾\\s+)?\\d+)?(\\s+LAB)?$`); // #215: a lab screen's LAB flag
@@ -42,19 +43,13 @@ Given('concurrent runs are on', async ({ e2e }) => {
   await e2e.window.waitForLoadState('domcontentloaded');
 });
 
-// opens every collapsed menu group (a group's title is a button with aria-expanded)
-When('every menu group is open', async ({ e2e }) => {
+Then('the sidebar queue lists {int} runs, {int} of them waiting at a gate', async ({ e2e }, runs, gates) => {
   const page = e2e.window;
-  const collapsed = menu(page).getByRole('button', { expanded: false });
-  while (await collapsed.count()) await collapsed.first().click();
-  await expect(collapsed).toHaveCount(0);
-  expect(await menu(page).getByRole('button', { expanded: true }).count(), 'the menu groups, open').toBeGreaterThanOrEqual(4);
-});
-
-Then('the sidebar lists {int} runs, {int} of them waiting at a gate', async ({ e2e }, runs, gates) => {
-  const page = e2e.window;
-  await expect(runRows(page)).toHaveCount(runs, { timeout: LOAD_TIMEOUT });
-  await expect(footer(page).locator('#nav-runs [data-run][data-gate="1"]')).toHaveCount(gates, { timeout: LOAD_TIMEOUT });
+  await expect(runRows(page).and(page.locator('[data-kind="decision"]'))).toHaveCount(gates, { timeout: LOAD_TIMEOUT });
+  await queueIndicator(page).click();
+  await expect(panelRows(page)).toHaveCount(runs, { timeout: LOAD_TIMEOUT });
+  await expect(panelRows(page).and(page.locator('[data-kind="decision"]'))).toHaveCount(gates);
+  await queuePanel(page).getByRole('button', { name: 'Close', exact: true }).click();
 });
 
 Then('the sidebar menu is taller than its space and scrolls', async ({ e2e }) => {
@@ -67,7 +62,7 @@ Then('the runs in the sidebar are in view without scrolling', async ({ e2e }) =>
   const page = e2e.window;
   const height = await windowHeight(page);
   expect(await menu(page).evaluate((el) => el.scrollTop), 'the menu is not scrolled').toBe(0);
-  await expect(footer(page).locator('#nav-run')).toBeInViewport({ ratio: 1 });
+  await expect(queueIndicator(page)).toBeInViewport({ ratio: 1 });
   const n = await runRows(page).count();
   expect(n, 'runs listed in the sidebar').toBeGreaterThan(0);
   for (let i = 0; i < n; i++) {
@@ -87,7 +82,9 @@ Then('the runs footer is pinned to the bottom of the sidebar', async ({ e2e }) =
   const nav = await sidebar(page).boundingBox();
   const foot = await footer(page).boundingBox();
   const list = await menu(page).boundingBox();
-  expect(Math.round(foot.y + foot.height), 'the footer\'s bottom is the sidebar\'s bottom').toBe(Math.round(nav.y + nav.height));
+  const oracle = await sidebar(page).getByTestId('sidebar-oracle').boundingBox();
+  expect(foot.y + foot.height, 'the queue footer ends above the Oracle control').toBeLessThanOrEqual(oracle.y);
+  expect(Math.round(oracle.y + oracle.height), 'the Oracle control is at the bottom of the sidebar').toBe(Math.round(nav.y + nav.height));
   expect(foot.y + foot.height, 'the footer\'s bottom, within the window').toBeLessThanOrEqual(height + 0.5);
   expect(list.y + list.height, 'the menu ends where the footer starts').toBeLessThanOrEqual(foot.y + 0.5);
   expect(foot.height, 'the footer\'s height, at most about half the window').toBeLessThanOrEqual(height / 2 + 1);
@@ -114,29 +111,26 @@ Then('the runs in the sidebar have not moved', async ({ e2e }) => {
   await expect(runRows(e2e.window).first()).toBeInViewport({ ratio: 1 });
 });
 
-// ---- #424: the run queue's indicator next to the Run item --------------------------------------------
-// What the sidebar exposes (new for #424, the renderer's contract for these steps):
-// - data-testid="sidebar-queue-indicator": in the sidebar footer, next to the Run item (#nav-run), a
-//   button reading "<n> queued · <m> waiting" (a part at zero may be left out: "1 queued", "1 waiting");
-//   hidden (or absent) when nothing is queued nor waiting. Clicking it opens the panel.
-// - data-testid="run-queue-panel": the small panel listing who is in the queue, in order; each entry
-//   (data-testid="run-queue-panel-item") names the queued run or roadmap item and is a link (a button or
-//   an <a>) to its run, or to its roadmap item while it has no run yet.
-// Simulated turns of a few seconds keep a queued item queued well past these checks (roadmap.steps.js).
-const queueIndicator = (page) => footer(page).getByTestId('sidebar-queue-indicator');
-const queuePanel = (page) => page.getByTestId('run-queue-panel').filter({ visible: true }).first();
+// #424 The queue summary reports pending counts and opens the panel of runs.
 const queuePanelItem = (page, title) => queuePanel(page).getByTestId('run-queue-panel-item').filter({ hasText: title });
 
 Then("the sidebar's queue indicator reads {string}", async ({ e2e }, text) => {
   const indicator = queueIndicator(e2e.window);
   await expect(indicator).toBeVisible({ timeout: LOAD_TIMEOUT });
   // "1 queued" matches "1 queued · 0 waiting" too, never "11 queued"
-  await expect(indicator).toContainText(new RegExp(`(^|\\D)${escapeRe(text)}\\b`), { timeout: LOAD_TIMEOUT });
+  await expect(indicator).toHaveAttribute('title', new RegExp(`(^|\\D)${escapeRe(text)}\\b`), { timeout: LOAD_TIMEOUT });
 });
 
-// nothing queued nor waiting: no indicator in view (#424: hidden when zero)
-Then("the sidebar's queue indicator is hidden", async ({ e2e }) => {
-  await expect(queueIndicator(e2e.window)).toBeHidden({ timeout: LOAD_TIMEOUT });
+Then('the sidebar queue has no queued or waiting runs', async ({ e2e }) => {
+  const indicator = queueIndicator(e2e.window);
+  await expect(indicator).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(indicator).toHaveAttribute('title', /^(?!.*\d+\s+(queued|waiting)\b).+$/i, { timeout: LOAD_TIMEOUT });
+});
+
+When('I open Runs from the sidebar queue', async ({ e2e }) => {
+  const page = e2e.window;
+  await queueIndicator(page).click();
+  await queuePanel(page).getByTestId('run-queue-all').click();
 });
 
 When("I open the run queue from the sidebar's indicator", async ({ e2e }) => {
@@ -148,6 +142,23 @@ When("I open the run queue from the sidebar's indicator", async ({ e2e }) => {
 
 Then('the run queue panel lists {string}', async ({ e2e }, title) => {
   await expect(queuePanelItem(e2e.window, title).first()).toBeVisible({ timeout: LOAD_TIMEOUT });
+});
+
+// #741: a document waiting for the person counts in Needs you and opens directly in its editor.
+// The queue panel shows that document and its reason in the Waiting group.
+Then('the run queue panel holds {string} under Waiting, counted under Needs you and waiting for the interview', async ({ e2e }, title) => {
+  const page = e2e.window;
+  const group = queuePanel(page).getByTestId('run-queue-panel-waiting');
+  await expect(group).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(group).toContainText(/Waiting · \d+/, { timeout: LOAD_TIMEOUT });
+  const row = group.getByTestId('run-queue-panel-item').filter({ hasText: title }).first();
+  await expect(row).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(row).toHaveAttribute('data-document', 'intent');
+  await expect(row).toContainText(/interview/i);
+  await expect(row).not.toContainText('write-doc');
+  await expect(queueIndicator(page)).toHaveAccessibleName(/^Needs you\b/);
+  await expect(queueIndicator(page)).toContainText('1');
+  await expect(group).toHaveAttribute('open', '');
 });
 
 // the entry is the link itself, or holds it (a button or an <a> named with the title)

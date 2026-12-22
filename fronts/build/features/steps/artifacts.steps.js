@@ -1,5 +1,5 @@
 // Steps of fronts/build/features/artifacts.feature and features/image-viewer.feature: a finished demo run's
-// artifacts on the Run screen's Artifacts tab and the Artifacts screen, Produced / Show all and the
+// artifacts on the Run screen's Deliveries tab and the Artifacts screen, Produced / Show all and the
 // category and kind chips (#225), the before/after screenshots with a new element (#185), and the
 // image viewer's previous / next navigation with its counter (#182), agent-written forms and local
 // links in a markdown artifact that never take the window off the app's page (#466), the Artifacts
@@ -10,15 +10,16 @@ const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
+const { openScreen } = require('../../../../features/support/area-menu');
 
 const LOAD_TIMEOUT = 30000;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// one run's artifact listing (the Run screen's Artifacts tab, a gate's panel, a run group of the
+// one run's artifact listing (the Run screen's Deliveries tab, a gate's panel, a run group of the
 // Artifacts screen): its Produced / Show all switch, its chips, its categories and its items
 const artifacts = (page) => page.getByTestId('artifact-list').filter({ visible: true }).first();
 // one screenshot of the listing (a pair or a single image), by its caption
-const shot = (page, caption) => artifacts(page).getByTestId('artifact-shot').filter({ hasText: caption }).first();
+const shot = (page, caption) => page.locator('#run-delivery-gallery').getByTestId('artifact-shot').filter({ hasText: caption }).first();
 // a shot's thumbnails: each opens the image viewer (ImageViewer.THUMB: role button)
 const thumbs = (page, caption) => shot(page, caption).getByRole('button');
 const viewer = (page) => page.getByTestId('image-viewer');
@@ -38,7 +39,7 @@ Given('a finished demo run {string} with {}', async ({ e2e }, fragment, _data) =
 // first: the list shows the latest 80), and its Open run button goes to the Run screen
 When('I open the demo run {string}', async ({ e2e }, fragment) => {
   const page = e2e.window;
-  await page.getByRole('navigation').getByRole('button', { name: /^Home(\s+\d+)?$/ }).click();
+  await openScreen(page, 'Home');
   await page.getByTestId('home-tab-analytics').click();
   await page.getByRole('tablist', { name: 'Analytics' }).getByRole('tab', { name: 'Run', exact: true }).click();
   await page.getByTestId('an-run-search').fill(fragment);
@@ -49,7 +50,7 @@ When('I open the demo run {string}', async ({ e2e }, fragment) => {
   await page.getByTestId('an-run-header').getByRole('button', { name: 'Open run', exact: true }).click();
 });
 
-When('I open the run\'s Artifacts tab', async ({ e2e }) => {
+When('I open the run\'s artifact list in Deliveries and comparison', async ({ e2e }) => {
   await e2e.window.getByTestId('run-tab-artifacts').click();
   await expect(artifacts(e2e.window)).toBeVisible({ timeout: LOAD_TIMEOUT });
 });
@@ -57,7 +58,7 @@ When('I open the run\'s Artifacts tab', async ({ e2e }) => {
 // #254: the Artifacts screen is the Artifacts tab of Workflows › Runs (no sidebar entry of its own)
 When('I open the Artifacts tab of Runs', async ({ e2e }) => {
   const page = e2e.window;
-  await page.getByRole('navigation').getByRole('button', { name: /^Runs(\s+\d+)?$/ }).click();
+  await openScreen(page, 'Runs');
   await page.getByRole('main').getByRole('tab', { name: 'Artifacts', exact: true }).click();
 });
 
@@ -104,7 +105,9 @@ Then('the artifacts do not list {string}', async ({ e2e }, name) => {
 const chip = (page, name) => artifacts(page).getByRole('group', { name: /^Filter by (category|kind)$/ }).getByRole('button', { name, exact: true });
 
 When('I filter the artifacts by {string}', async ({ e2e }, name) => {
-  await chip(e2e.window, name).click();
+  const deliveryFilter = e2e.window.locator('#tab-artifacts .rd-tools select');
+  if (await deliveryFilter.isVisible()) await deliveryFilter.selectOption({ label: name });
+  else await chip(e2e.window, name).click();
 });
 
 Then('the artifact filter {string} is on', async ({ e2e }, name) => {

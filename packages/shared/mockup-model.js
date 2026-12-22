@@ -24,7 +24,7 @@
 // focus, error shown by classes), colorTokens / fontTokens / spaceTokens (Foundations), pageBackground(tokensCss).
 // #194 the designer's model: DEFAULT_DESIGNER_MODEL (claude-fable-5-2, a new or recreated screen) and
 // estimateCost(action, { provider, model }) (the action's range scaled to the chosen model's assumed price, MODEL_FACTOR /
-// PROVIDER_FACTOR), defaultDesignerModel(providerId, models) (a CLI's model when none was chosen).
+// PROVIDER_FACTOR; modelFactor(model, provider), also issue-model.js's #885), defaultDesignerModel(providerId, models) (a CLI's model when none was chosen).
 // #195 mockupUrl(projectId, path, query, browser): the engine's /mockup/ route in a browser, else mockup://.
 // Browser: window.MockupModel; Node: module.exports. The domain is packages/engine/fronts/plan/domains/mockups.js.
 (function (root) {
@@ -553,6 +553,7 @@
     frozenThumbnail,
     lintMockup,
     mockupUrl,
+    modelFactor,
     normalizeFlow,
     parseAttachmentName,
     parseDesignerReply,

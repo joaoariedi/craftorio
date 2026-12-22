@@ -94,27 +94,39 @@ test('#245 pin: with no run, the sidebar lists none and Home shows the first-run
   const app = page();
   await app.boot();
   assert.equal(app.state().view, 'dashboard');
-  assert.equal(app.el('#nav-runs').innerHTML, '');
-  assert.equal(app.el('#nav-runs').classList.contains('hidden'), true);
-  assert.match(text(app.el('#home-body').innerHTML), /^Welcome: three steps to your first run/);
+  assert.doesNotMatch(app.el('#nav-runs').innerHTML, /data-testid="run-queue-sidebar-item"/);
+  assert.match(app.el('#nav-runs').innerHTML, /data-all>History/);
+  const welcome = text(app.el('#home-body').innerHTML);
+  assert.match(welcome, /^Welcome: two steps to your first run/);
+  assert.match(welcome, /2\. Run a workflow/);
+  assert.doesNotMatch(welcome, /3\. Run a workflow/);
   assert.equal(app.el('#btn-start').textContent, 'Start workflow');
 });
 
-test('#245 pin: an active run at a gate is listed in the sidebar, counted, and shown on Home', async () => {
+test('#245 pin: an active run at a gate is listed in the sidebar, counted, and shown on Home; View all opens Runs (#771)', async () => {
   const app = page({ active: ACTIVE });
   await app.boot();
   await app.settle(30);
   assert.deepEqual(scriptErrors(app), []);
   const nav = text(app.el('#nav-runs').innerHTML);
   assert.match(nav, /feature\.yaml/);
-  assert.match(nav, /Waiting for you · approve_plan/);
-  assert.match(String(app.el('#nav-runs').innerHTML), /data-run="r-1"/);
-  assert.equal(app.el('#nav-run-gates').textContent, '1');
-  assert.equal(app.el('#nav-run-gates').classList.contains('hidden'), false);
+  assert.match(nav, /Waiting for you · Approve plan/);
+  assert.match(app.el('#nav-runs').innerHTML, /data-rq="r-1" data-kind="decision"/);
+  assert.match(text(app.el('#nav-run-queue').innerHTML), /^Needs you\s*1$/);
   const home = text(app.el('#home-body').innerHTML);
-  assert.match(home, /^What needs you 1 waiting for you/);
+  assert.match(home, /^What needs you 1\b/);
   assert.match(home, /Approve plan Open run/);
   assert.equal(app.el('#btn-start').textContent, 'A workflow is already running');
+
+  // The only run is already selected. View all still opens the list, even from a different workflow tab.
+  app.run("showView('workflows', { tab: 'definitions' })");
+  assert.equal(app.state().workflowsTab, 'definitions');
+  await app.click('#nav-run-queue');
+  assert.match(app.el('#run-queue-panel').innerHTML, /data-testid="run-queue-all"/);
+  await app.click('#queue-view-all', { attrs: { 'data-all': '' }, within: ['#run-queue-panel'] });
+  assert.equal(app.state().view, 'workflows');
+  assert.equal(app.state().workflowsTab, 'runs');
+  assert.deepEqual(scriptErrors(app), []);
 });
 
 test('#245 pin: the first-run Setup opens on boot only while setupDone is false', async () => {
@@ -146,6 +158,6 @@ test('#245 pin: navigating to Settings and back to Home repaints Home', async ()
   app.run("showView('dashboard')");
   await app.settle(30);
   assert.equal(app.state().view, 'dashboard');
-  assert.match(text(app.el('#home-body').innerHTML), /^What needs you 1 waiting for you/);
+  assert.match(text(app.el('#home-body').innerHTML), /^What needs you 1\b/);
   assert.deepEqual(scriptErrors(app), []);
 });

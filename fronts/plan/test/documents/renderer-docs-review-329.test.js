@@ -1,3 +1,4 @@
+const { readSections } = require('./reading-steps.js');
 // #329 the reviewer's verdict and its notes in the Documents editor (Plan & Design › Documents,
 // fronts/plan/views/docs/docs.js with docs-review.js, DocsReview): the review score as its own element coloured by
 // quality (never amber) with a verdict in words; the open notes listed apart, pinned to the sections, each with
@@ -37,8 +38,8 @@
 //   Leaving the editor while those requests are on their way (another document opened, then this one again) loses
 //   no note and duplicates none: once the request in flight answers, each note was either sent or is still listed,
 //   exactly once.
-// - Discard shows the app's toast (#toast) with an action button (data-toast-action, common.undo); its click puts
-//   the note back in the open list and in its section's count.
+// - #567 a note left as it is stays in the list (docs-answer-done) with its own Undo, which puts it back among the open
+//   ones and in its section's count.
 // - a failed revise at the approval gate (resolveApproval rejecting) when applying a note: the note stays open
 //   (still listed, its section's count unchanged) and `#docs-editor-error`'s text holds the rejection's message.
 const test = require('node:test');
@@ -112,6 +113,7 @@ async function editorApp({ lang = 'en', api = {} } = {}) {
       ...api,
     },
   });
+  app.sandbox.DocsPrimary.MANUAL_REVIEW = true; // Exercise the dormant review controls.
   await app.boot();
   if (lang !== 'en') app.sandbox.I18n.setLanguage(lang);
   app.run("showView('docs')");
@@ -359,9 +361,11 @@ test('#329 at the approval gate with no open note the main button only applies t
 
 test('#329 the sign-off off while its answer is on its way has a title saying why', async () => {
   let release = () => {};
-  const app = await editorApp({ api: { acceptDoc: () => new Promise((resolve) => { release = resolve; }) } });
+  const app = await editorApp({ api: { readDoc: async () => ({ item: ITEM, doc: 'spec', status: 'draft', source: { file: 'spec.md', markdown: '## Design\nReady.' } }), acceptDoc: () => new Promise((resolve) => { release = resolve; }) } });
   await openSpec(app, [review(9.5, []), APPROVAL]);
-  const clicked = app.click('#docs-editor', { dataset: { docsGate: 'accept' } });
+  app.run('confirmDialog = async () => true');
+  await readSections(app);
+  const clicked = app.click('#docs-editor', { dataset: { docsRead: 'approve' } });
   await app.settle(10);
   const step = nextStep(app);
   release({});
@@ -395,18 +399,12 @@ test('#329 in pt-BR a pinned note\'s group is titled with its section\'s title',
 });
 
 // ---- Undo of a discard ------------------------------------------------------------------------------------
-test('#329 Discard offers Undo in the toast', async () => {
-  const app = await editorApp();
-  await openSpec(app, [review(8), APPROVAL]);
-  await clickNote(app, 'docs-note-discard', 'sandboxed');
-  assert.equal(toastAction(app), 'Undo');
-});
-
 test('#329 Undo of a discard puts the note back in the open list and in its section\'s count', async () => {
   const app = await editorApp();
   await openSpec(app, [review(8), APPROVAL]);
   assert.equal(await clickNote(app, 'docs-note-discard', 'sandboxed'), true, 'no Discard on the design note');
-  await clickToastAction(app);
+  const undo = attrsOf(byTestid(app, 'docs-answer-undo')[0] || '')['data-docs-answer-undo'];
+  await app.click('#t-note-undo', { dataset: { docsAnswerUndo: undo }, attrs: { 'data-docs-answer-undo': undo }, within: ['#docs-notes', '#docs-editor'] });
   await app.settle(10);
   assert.deepEqual(sectionCounts(app), { requirements: '2', design: '1' });
   assert.equal(notes(app).filter((n) => n.text.includes('sandboxed')).length, 1);

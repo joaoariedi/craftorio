@@ -1,0 +1,314 @@
+/* Settings › Agents and accounts (#919, settings-accounts-v2.js): the tabs over the section's parts and the list of
+   the accounts of every provider. The notices are style.css's .page-alerts, the rows' box its .s-group. Only a state
+   that asks for something or stops work has a strong colour, and every state is also in words.
+   A narrow page (#929): under 900 px of the space the page has (container queries acv2-page and acv2-list, never a @media on
+   the window: the sidebar and the Oracle take their share), the rows become stacked cards (name and state, then what is
+   left, then the actions), the tabs are Accounts, Distribution and More, and the details, Distribution's rows, the policy,
+   the next run's card, the banner and the dialogs stack their parts. Above 900 px everything stays as wide rows. */
+/* the tab row: the tablist, and beside it More (#929), under one rule */
+.acv2-tabs-row { display: flex; align-items: stretch; margin: 14px 0 16px; border-bottom: 1px solid var(--border); }
+.acv2-tabs { flex: 1 1 auto; min-width: 0; margin: 0; border-bottom: none; flex-wrap: wrap; gap: 0 28px; }
+.acv2-tabs .tab { padding-inline: 0; }
+/* the longer name of the page is whole in the app's menu at its narrow width */
+.sidebar-menu .nav-item[data-view="settings"][data-tab="agents"] { padding-right: 4px; }
+.acv2-page .settings-clis .s-subtitle:first-child, .acv2-page [data-agents-part] > .s-subtitle:first-child { margin-top: 4px; }
+.acv2-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 14px; }
+.acv2-head-title { display: grid; gap: 4px; }
+.acv2-head h3 { margin: 0; font-size: 15px; }
+.acv2-waits { display: grid; gap: 4px; margin: 4px 0 0; padding: 0; list-style: none; }
+
+.acv2-list { margin-top: 0; padding: 0; list-style: none; }
+/* the last column takes what the buttons need and still holds a figure and its renewal on one line each at 1366 px */
+.acv2-row { display: grid; grid-template-columns: 34px minmax(0, 1.1fr) minmax(0, .9fr) minmax(0, 2.7fr); gap: 4px 14px; align-items: center; padding: 16px; }
+.acv2-row + .acv2-row { border-top: 1px solid var(--border); }
+.acv2-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; border-radius: var(--radius); }
+.setup-logo.acv2-logo { width: 34px; height: 34px; margin-top: 0; border: 0; border-radius: 0; background: none; }
+.setup-logo.acv2-logo svg { width: 28px; height: 28px; }
+.acv2-who, .acv2-standing { display: grid; gap: 2px; min-width: 0; }
+/* The sticky Settings search field must not cover a focused action in a stacked card. */
+.acv2-row :is(button, summary) { scroll-margin-block-start: 56px; }
+.acv2-standing details { min-width: 0; }
+.acv2-standing details > summary { cursor: pointer; color: var(--accent); }
+.acv2-standing details:not([open]) > button { display: none; }
+.acv2-standing details > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.acv2-line { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+
+.acv2-state { display: flex; align-items: baseline; gap: 7px; overflow-wrap: anywhere; }
+.acv2-state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); }
+.acv2-state { color: var(--yellow); }
+.acv2-state[data-state="connected"], .acv2-state[data-state="exclusive-use"] { color: var(--text); }
+.acv2-state[data-state="connected"]::before { background: var(--green); }
+.acv2-state[data-state="exclusive-use"]::before { background: var(--accent); }
+.acv2-state[data-state="paused"] { color: var(--muted); }
+.acv2-state[data-state="paused"]::before { background: var(--muted); }
+
+/* #920: the row's buttons beside its use, under it when the two do not fit: the columns stay aligned */
+.acv2-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 14px; min-width: 0; }
+.acv2-end .acv2-use { flex: 1 1 200px; }
+.acv2-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; width: 172px; }
+.acv2-actions .btn { min-height: 28px; white-space: nowrap; }
+/* #921: one width for Pause, Resume and Sign in, so the figures beside them stay aligned; 172px (#922) holds the
+   expander, one of them and the ⋯ button */
+.acv2-actions { align-items: center; }
+.acv2-actions .btn { min-width: 100px; justify-content: center; }
+/* Confirm type goes above the expander, Pause and the ⋯ button, which stay on one line */
+.acv2-actions .btn:has(+ .acv2-toggle) { flex: 1 0 100%; }
+/* #921: in a list too narrow for both, the buttons stay on the name's line and the use goes under them, at full width */
+.acv2-list { container: acv2-list / inline-size; }
+/* #929: a stacked card: the name, its state under it, what is left, then the actions, each at the card's width */
+@container acv2-list (max-width: 900px) {
+  .acv2-row { grid-template-columns: 34px minmax(0, 1fr); grid-template-areas: "logo who" "logo standing" ". use" ". actions" "details details"; row-gap: 10px; }
+  .acv2-row > .acv2-logo { grid-area: logo; align-self: start; }
+  .acv2-row > .acv2-who { grid-area: who; }
+  .acv2-row > .acv2-standing { grid-area: standing; }
+  .acv2-end { display: contents; }
+  .acv2-row .acv2-use { grid-area: use; }
+  .acv2-row .acv2-actions { grid-area: actions; justify-content: flex-start; width: auto; }
+  .acv2-row > .acv2-usage { grid-area: details; }
+}
+.acv2-more { width: 28px; height: 28px; }
+.acv2-more[aria-expanded="true"] { background: var(--panel-2); color: var(--text); }
+.acv2-more:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.acv2-row[aria-busy="true"] :is(.acv2-actions, .acv2-usage) [aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.acv2-standing .activity-line { font-size: 12px; }
+.acv2-standing .activity-line-text { white-space: normal; }
+.acv2-use > .acv2-prepaid { grid-column: 1 / -1; }
+.acv2-threshold { font-size: 11px; font-variant-numeric: tabular-nums; }
+.acv2-use > .acv2-figure:only-child { grid-column: 1 / -1; }
+.acv2-use { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; min-width: 0; }
+.acv2-figure { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.acv2-figure-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; font-size: 12px; }
+.acv2-figure-head b { font-variant-numeric: tabular-nums; }
+.acv2-amount .acv2-figure-head { flex-direction: column; gap: 4px; }
+.acv2-amount .acv2-figure-head b { font-size: 14px; }
+.acv2-no-limit { align-self: center; }
+.acv2-hint { grid-column: 1 / -1; }
+.acv2-bar { display: block; height: 4px; overflow: hidden; border-radius: 99px; background: var(--border); }
+.acv2-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.acv2-bar[data-full] i { background: var(--yellow); }
+.acv2-row[data-state="paused"] .acv2-bar i { background: var(--muted); }
+.acv2-today { grid-column: 1 / -1; }
+
+/* #922 an open row (settings-accounts-usage.js): the details under it, at the list's full width, from the name's column on */
+.acv2-row[data-open] { background: var(--panel-2); }
+.acv2-toggle[aria-expanded="true"] { color: var(--accent); }
+.acv2-usage { display: grid; grid-column: 1 / -1; gap: 12px; min-width: 0; margin: 12px -16px -16px; padding: 16px 16px 16px 64px; border-top: 1px solid var(--border); background: var(--bg); }
+.acv2-row:first-child { border-top-left-radius: var(--radius); border-top-right-radius: var(--radius); }
+.acv2-row:last-child, .acv2-row:last-child .acv2-usage { border-bottom-left-radius: var(--radius); border-bottom-right-radius: var(--radius); }
+.acv2-usage p { margin: 0; }
+.acv2-usage-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
+.acv2-usage-lead { display: grid; flex: 1 1 280px; gap: 4px; min-width: 0; }
+.acv2-usage-quota { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.acv2-usage-quota b { font-size: var(--font-xl); line-height: var(--line-xl); font-variant-numeric: tabular-nums; }
+.acv2-usage-span { font-size: 13px; font-variant-numeric: tabular-nums; }
+.acv2-usage-window { font-size: 12px; }
+.acv2-usage-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.acv2-usage-total span { color: var(--muted); }
+.acv2-models { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.acv2-model { display: grid; grid-template-columns: minmax(0, 200px) minmax(40px, 1fr) 44px 104px; align-items: center; gap: 14px; color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.acv2-model-name { color: var(--text); font-family: var(--mono); text-align: left; }
+.acv2-note svg { flex: none; }
+/* #923 the details of an API account: Update balance beside the balance, the caps side by side, and the dollars of a model
+   as one more column */
+.acv2-usage-span b { color: var(--text); }
+.acv2-usage-update { display: grid; flex: 0 1 240px; justify-items: end; gap: 6px; text-align: right; }
+.acv2-usage-update .btn { min-height: 28px; }
+.acv2-periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin: 0; padding: 0; list-style: none; }
+.acv2-usage-head + .acv2-periods { padding-top: 12px; border-top: 1px solid var(--border); }
+.acv2-period { display: grid; align-content: start; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.acv2-period b { color: var(--text); }
+.acv2-usage-total .acv2-usage-day { margin-left: auto; }
+.acv2-spending .acv2-model { grid-template-columns: minmax(0, 200px) minmax(40px, 1fr) 44px 104px 124px; }
+.acv2-model-cost b { color: var(--text); }
+
+.acv2-times { display: flex; align-items: center; gap: 8px; margin: 0; }
+.acv2-times svg { flex: none; }
+.acv2-interval { margin-top: 16px; border-top: 1px solid var(--border); }
+.acv2-interval .s-row { padding: 16px 0; }
+
+/* #920 the dialog that adds an account or confirms a type (settings-accounts-add.js): its head and its buttons stay,
+   the fields scroll */
+.modal-card.acv2-dialog { display: flex; flex-direction: column; width: 490px; padding: 0; overflow: hidden; }
+.acv2-dialog-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 16px 24px; border-bottom: 1px solid var(--border); }
+.acv2-dialog-head h3 { flex: 1; min-width: 0; margin: 0; font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text); }
+.acv2-dialog-body { display: grid; gap: 16px; min-height: 0; padding: 20px 24px; overflow: auto; }
+.acv2-dialog-body .field { margin: 0; }
+.acv2-dialog-body > .s-row { padding: 0; }
+.acv2-dialog-body [aria-invalid="true"] { border-color: var(--red); }
+.acv2-dialog-foot { flex: none; padding: 14px 24px; border-top: 1px solid var(--border); }
+.acv2-dialog-foot .btn.ghost:not(:hover) { border-color: transparent; }
+.acv2-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--muted); font-size: 12px; }
+.acv2-limits { padding: 0 14px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.acv2-limits .s-row { padding: 10px 0; border-top: 1px solid var(--border); }
+.acv2-limits[data-part="prepaid"] .s-row { border-top: 0; }
+.acv2-limits > p { margin: 0; }
+.acv2-limits summary { display: flex; align-items: center; gap: 8px; padding: 12px 0; cursor: pointer; list-style: none; }
+.acv2-limits summary::-webkit-details-marker { display: none; }
+.acv2-limits summary:focus-visible { outline: var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
+.acv2-limits:not([open]) summary .ui-icon { rotate: -90deg; }
+.acv2-caps-set { margin-left: auto; color: var(--accent); font-size: 12px; font-weight: 600; }
+.acv2-money { position: relative; width: 134px; }
+.acv2-money > span { position: absolute; left: 10px; top: 50%; translate: 0 -50%; font-size: 12px; pointer-events: none; }
+.acv2-money input { padding-left: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* #924 Distribution (settings-accounts-distribution.js): the strategy, the policy at full width and the rows in priority order */
+.acv2-dist-section { margin-top: 24px; }
+.acv2-strategies { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.acv2-strategy { position: relative; display: grid; grid-template-columns: 1fr auto; align-content: start; align-items: center; gap: 8px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); cursor: pointer; }
+.acv2-strategy:hover { border-color: var(--check-border-hover); }
+.acv2-strategy input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.acv2-strategy-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.acv2-strategy-name b { font-size: 14px; }
+.acv2-strategy-check { color: var(--accent); visibility: hidden; }
+.acv2-strategy > .small { grid-column: 1 / -1; }
+.acv2-strategy:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+.acv2-strategy:has(input:checked) .acv2-strategy-name { color: var(--accent); }
+.acv2-strategy:has(input:checked) .acv2-strategy-check { visibility: visible; }
+.acv2-strategy:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: 2px; }
+.acv2-dist-locked { margin: 0 0 14px; }
+/* #925 the strategies still being tried, and the next run: the expected account leads, and only an expected one is tinted */
+.acv2-strategy-name { flex-wrap: wrap; }
+.acv2-beta { color: var(--accent); font-family: inherit; }
+.acv2-next { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px 14px; align-items: center; margin-bottom: 16px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+.acv2-next[data-pick] { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.acv2-next-of { display: flex; gap: 4px; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.acv2-next-of > span { flex: none; }
+.acv2-next-of > .text-cut { flex: 0 1 auto; }
+.acv2-next-of > span + span::before { content: "· "; }
+.acv2-next-head { font-size: 16px; }
+.acv2-next-sign { color: var(--muted); }
+.acv2-next-renews { display: flex; align-items: center; gap: 8px; color: var(--accent); font-weight: 600; white-space: nowrap; }
+.acv2-next > p { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.acv2-policy { display: grid; gap: 12px; padding: 16px; }
+.acv2-policy p { margin: 0; }
+.acv2-policy .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--bg); }
+.acv2-policy .seg label span { justify-content: center; width: 100%; padding-block: 8px; text-align: center; white-space: normal; }
+.acv2-policy .seg label input:checked + span { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.acv2-policy .seg label input:focus-visible + span { outline: var(--focus-ring); outline-offset: 2px; }
+
+.acv2-dist-row { position: relative; display: grid; grid-template-columns: 24px 34px minmax(0, 1fr) minmax(0, 2fr) 168px; gap: 4px 14px; align-items: center; padding: 12px 16px; }
+.acv2-dist-row + .acv2-dist-row { border-top: 1px solid var(--border); }
+/* beside the name at every width, also where the Accounts list puts the use under it */
+.acv2-dist-row .acv2-use { grid-area: auto; }
+.acv2-dist-row[draggable="true"] { cursor: grab; }
+.acv2-dist-moves { display: grid; }
+.acv2-dist-moves .icon-btn { width: 24px; height: 24px; padding: 0; }
+.acv2-dist-moves .icon-btn:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.acv2-dist-moves .icon-btn[aria-disabled="true"] { border-color: transparent; color: var(--muted); opacity: .35; cursor: not-allowed; }
+.acv2-dist-row .acv2-state { font-size: 12px; }
+.acv2-dist-row .acv2-state::before { display: none; }
+.acv2-dist-row .acv2-state[data-state="connected"] { color: var(--green); }
+.acv2-dist-row .acv2-state[data-state="exclusive-use"] { color: var(--accent); }
+/* #925 the account expected for the next run */
+.acv2-dist-row[data-next] { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); box-shadow: inset 3px 0 var(--accent); }
+.acv2-dist-row[data-next] .acv2-state[data-state="connected"] { color: var(--accent); }
+.acv2-dist-row[data-state="paused"] .acv2-bar i { background: var(--muted); }
+.acv2-dist-limit :is(select, .btn) { width: 100%; min-height: 36px; }
+/* as the selects beside it: "Restam US$ 10,00" fits on one line */
+.acv2-dist-limits { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-inline: 10px; font-weight: 400; text-align: start; }
+.acv2-dist-limits span { min-width: 0; overflow-wrap: anywhere; }
+.acv2-dist-limits .ui-icon { flex: none; width: 16px; height: 16px; }
+/* the tick of the switching threshold on a bar */
+.acv2-marked { position: relative; display: block; }
+.acv2-marked::after { content: ""; position: absolute; left: var(--mark); top: -4px; width: 2px; height: 12px; background: var(--text); }
+/* a drag: the row held, and the edge where it would land */
+.acv2-dist-row[data-dragging] { opacity: .45; }
+.acv2-dist-row[data-drop]::after { content: ""; position: absolute; right: 0; left: 0; z-index: 1; height: 2px; background: var(--accent); pointer-events: none; }
+.acv2-dist-row[data-drop="before"]::after { top: -1px; }
+.acv2-dist-row[data-drop="after"]::after { bottom: -1px; }
+
+.acv2-limit-fields .s-row { padding: 10px 0; border-top: 1px solid var(--border); }
+.acv2-limit-fields + .acv2-line { margin: 0; }
+
+/* #927 Use only this account (settings-accounts-exclusive.js): the account, the durations as cards with their end, what
+   waits and, for an API account, the box of the charges above the main action */
+.acv2-exclusive-who { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.acv2-durations { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.acv2-durations legend { margin-bottom: 8px; padding: 0; font-size: 13px; }
+.acv2-duration { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); cursor: pointer; }
+.acv2-duration:hover { border-color: var(--check-border-hover); }
+.acv2-duration input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.acv2-duration:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.acv2-duration:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: 2px; }
+.acv2-duration:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+.acv2-duration-text { display: grid; gap: 2px; min-width: 0; }
+.acv2-duration-text b { font-size: 13px; }
+.acv2-dialog-body .acv2-waits li { overflow-wrap: anywhere; font-size: 12px; }
+.acv2-charges { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--yellow) 45%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--yellow) 8%, var(--panel)); cursor: pointer; }
+.acv2-charges input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.acv2-charges input:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.acv2-charges > span { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
+.acv2-dialog-foot [type="submit"][aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.modal-card.acv2-dialog { max-width: calc(100vw - 32px); }
+
+/* #928 the banner of exclusive use, which leads both tabs, and Distribution read-only meanwhile */
+.acv2-exclusive-banner .alert-body { display: grid; gap: 4px; min-width: 0; }
+.acv2-exclusive-banner .alert-title { color: var(--text); }
+.acv2-exclusive-banner .alert-actions .btn { white-space: nowrap; }
+.acv2-exclusive-banner .error { font-size: 12px; }
+/* only what shows is faded: the inputs the kit hides in a radio card, a segment or a switch keep their opacity 0; the
+   chosen strategy and policy stay whole, the others fade */
+[data-acv2="distribution"] :is(select, .btn, input:not([type="radio"], [type="checkbox"]))[aria-disabled="true"],
+[data-acv2="distribution"] label:has(> input[type="radio"][aria-disabled="true"]:not(:checked)),
+[data-acv2="distribution"] label:has(> input[type="checkbox"][aria-disabled="true"]) { opacity: .55; cursor: not-allowed; }
+[data-acv2="distribution"] label:has(> input[aria-disabled="true"]:checked) { cursor: not-allowed; }
+.acv2-limit-fields input[aria-disabled="true"] { opacity: .7; cursor: not-allowed; }
+/* the account in exclusive use leads its list, marked with the accent's bar */
+.acv2-row[data-exclusive], .acv2-dist-row[data-exclusive] { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); box-shadow: inset 3px 0 var(--accent); }
+/* under the list: the strategy suspended meanwhile, a whole-width line that opens Distribution */
+.acv2-suspended { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 12px 16px; border: 1px dashed var(--border); border-radius: var(--radius); background: var(--panel); color: var(--muted); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+.acv2-suspended:hover { border-color: var(--check-border-hover); color: var(--text); }
+.acv2-suspended:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.acv2-suspended b { color: var(--text); }
+.acv2-suspended .ui-icon { flex: none; width: 16px; height: 16px; }
+.acv2-suspended-end { display: flex; align-items: center; gap: 6px; margin-left: auto; white-space: nowrap; }
+/* #927 what waits and the runs in progress read as one paragraph */
+.acv2-exclusive-waits { display: grid; gap: 4px; }
+.acv2-exclusive-waits p { margin: 0; }
+
+/* #929 More: a menu button at the end of the tab row, shown in a narrow page only, with the tabs it holds hidden */
+[data-acv2="top"] { container: acv2-page / inline-size; }
+.acv2-tabs-row .acv2-tab-more { display: none; }
+@container acv2-page (max-width: 900px) {
+  .acv2-tabs .tab[data-acv2-tab="tools"], .acv2-tabs .tab[data-acv2-tab="fallbacks"], .acv2-tabs .tab[data-acv2-tab="limits"] { display: none; }
+  .acv2-tabs-row .acv2-tab-more { display: inline-flex; flex: none; align-items: center; gap: 6px; padding-inline: 0; }
+  .acv2-tab-more:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+  .acv2-suspended { flex-wrap: wrap; }
+  .acv2-suspended-end { flex-basis: 100%; margin-left: 26px; white-space: normal; }
+  .acv2-tabs-row .acv2-tab-more svg { width: 14px; height: 14px; }
+  .acv2-tabs { gap: 0 20px; }
+  .acv2-usage { padding-left: 16px; }
+  .acv2-model, .acv2-spending .acv2-model { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 104px); }
+  .acv2-model .acv2-bar { display: none; }
+  .acv2-periods { grid-template-columns: minmax(0, 1fr); }
+  .acv2-usage-update { justify-items: start; text-align: left; }
+  .acv2-policy .seg { grid-template-columns: minmax(0, 1fr); }
+  .acv2-next { grid-template-columns: 34px minmax(0, 1fr); }
+  .acv2-next-renews { grid-column: 2; white-space: normal; }
+  .acv2-next-of { flex-wrap: wrap; white-space: normal; }
+  .acv2-exclusive-banner { flex-wrap: wrap; }
+  .acv2-exclusive-banner .alert-actions { flex-basis: 100%; }
+}
+/* Distribution's rows as cards too: the arrows and the logo, the name, then the use and the limit under it */
+@container acv2-list (max-width: 900px) {
+  .acv2-dist-row { grid-template-columns: 24px 34px minmax(0, 1fr); row-gap: 10px; }
+  .acv2-dist-row .acv2-use, .acv2-dist-row .acv2-dist-limit { grid-column: 3 / -1; }
+}
+/* a phone's width: the use and the limit take the card's whole width, under the arrows and the name */
+@container acv2-list (max-width: 520px) {
+  .acv2-row, .acv2-dist-row { padding-inline: 12px; column-gap: 10px; }
+  .acv2-row > .acv2-usage { margin-inline: -12px; padding-inline: 12px; }
+  .acv2-dist-row .acv2-use, .acv2-dist-row .acv2-dist-limit { grid-column: 1 / -1; }
+  .acv2-row .acv2-actions .btn { min-width: 0; }
+}
+@container acv2-page (max-width: 520px) {
+  .acv2-strategies { grid-template-columns: minmax(0, 1fr); }
+  .acv2-suspended-end { margin-left: 0; }
+  .acv2-tabs { gap: 0 14px; }
+}
+/* the dialogs at the width the window leaves them: their parts keep less padding and the durations stay whole */
+.modal-card.acv2-dialog { container: acv2-dialog / inline-size; }
+@container acv2-dialog (max-width: 480px) {
+  .acv2-dialog-head, .acv2-dialog-body, .acv2-dialog-foot { padding-inline: 16px; }
+  .acv2-duration, .acv2-charges { padding: 10px 12px; }
+}

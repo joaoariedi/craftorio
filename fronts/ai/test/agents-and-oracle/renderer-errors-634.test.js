@@ -160,10 +160,13 @@ function rowText(text, title) {
 
 const buttonsOf = (box, action) => box.buttons.filter((b) => b.dataset.action === action).map((b) => `${b.dataset.fingerprint} ${b.textContent}`);
 
-test('#634 the view registers as errors, in the Monitor group, labelled Errors', () => {
+// #622 the Monitor group gave way to Automation's Developer mode group (nav-groups.js AREAS)
+test('#634 the view registers as errors, in Automation\'s Developer mode group, labelled Errors', () => {
   const { view } = loadView();
   assert.equal(view.id, 'errors');
-  assert.equal(view.nav?.group, 'monitor');
+  assert.equal(view.nav?.area, 'automation');
+  const { AREAS } = require(path.join(ROOT, 'packages', 'ui-kit', 'nav-groups.js'));
+  assert.equal(AREAS.find((a) => a.id === 'automation').items.find((i) => i.view === 'errors')?.group, 'developer');
   assert.equal(view.nav?.label, 'Errors');
 });
 

@@ -611,12 +611,14 @@ function showWorkflowDefinition(file) {
 
 registerView({
   id: 'workflows',
-  // #254: one menu entry per tab, under the menu's Workflows group
+  // #254, #622: the tabs' labels and icons; Automation's items are Runs and Workflows (its Definitions, which
+  // Builder and Pipelines light), nav-groups.js
+  navTab: () => state.workflowsTab || 'runs',
   nav: [
-    { label: 'Definitions', order: 60, group: 'workflows', tab: 'definitions', icon: window.Icons.icon('document') },
-    { label: 'Runs', order: 61, group: 'workflows', tab: 'runs', icon: window.Icons.icon('circle-play') },
-    { label: 'Builder', order: 62, group: 'workflows', tab: 'builder', icon: window.Icons.icon('flow') },
-    { label: 'Pipelines', order: 63, group: 'workflows', tab: 'pipelines', icon: window.Icons.icon('route') },
+    { label: 'Definitions', area: 'automation', tab: 'definitions', icon: window.Icons.icon('document') },
+    { label: 'Runs', area: 'automation', tab: 'runs', icon: window.Icons.icon('circle-play') },
+    { label: 'Builder', area: 'automation', tab: 'builder', icon: window.Icons.icon('flow') },
+    { label: 'Pipelines', area: 'automation', tab: 'pipelines', icon: window.Icons.icon('route') },
   ],
   markup: () => `
       <section id="view-workflows" class="view hidden">

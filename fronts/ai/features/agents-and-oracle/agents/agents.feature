@@ -38,7 +38,7 @@ Feature: Agents, how the agents look
   # whose confirmation names the agents that use the skill. Assumes the bundled security.yaml, whose
   # agents "Dependency fixer" and "Code fixer" both use the bundled skill security-fix, and the
   # system agent "Oracle".
-  @issue-297 @issue-409
+  @issue-297 @issue-409 @issue-728
   Scenario: Workflow agents are painted in their role colours, and the Agents and Skills screens filter their lists
     Given the app is open
     When I open "Agents" in the sidebar
@@ -53,11 +53,28 @@ Feature: Agents, how the agents look
     When I filter the Agents screen by origin "System"
     Then the Agents screen lists "Oracle" and not "Developer"
     When I open "Skills" in the sidebar
-    And I search the Skills screen for "security-fix"
+    Then the learnings inbox says no learnings are waiting
+    When I search the Skills screen for "security-fix"
     Then the Skills screen lists "security-fix" and not "commit-message"
     And the skill "security-fix" is used by "Dependency fixer" and "Code fixer"
     When I choose "Move to trash" in the ⋯ menu of the skill "security-fix"
     Then the confirm dialog names "Dependency fixer" and "Code fixer"
+
+  @issue-728
+  Scenario: Review and close proposed edits from the learnings inbox
+    Given a retrospective has proposed three edits to my skills, one of which is stale
+    When I open "Skills" in the sidebar
+    Then the learnings inbox shows 3 waiting learnings
+    And the learning for "review-evidence" shows the failed command and the proposed diff
+    And my skill "review-evidence" still has its current instructions
+    When I choose "Apply" for the learning for "review-evidence"
+    Then my skill "review-evidence" has the proposed instructions
+    When I choose "Dismiss" for the learning for "review-logs"
+    Then the learnings inbox shows 1 waiting learning
+    And my skill "review-logs" still has its current instructions
+    When I choose "Apply" for the learning for "review-checks"
+    Then the learning for "review-checks" is shown as stale
+    And my skill "review-checks" still has its current instructions
 
   # #409: every action is a focusable button with an accessible name: from the search field, Tab
   # reaches the workflow agent's "Duplicate as mine" and Enter duplicates it, opening the copy in

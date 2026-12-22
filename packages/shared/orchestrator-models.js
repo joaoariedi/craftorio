@@ -12,6 +12,7 @@
 // - followsOrchestrator(wf): the workflow is one of the bundled defaults (metadata.name);
 // - applyOrchestrator(wf, provider, { bundled }) -> the workflow to run: a new object with Codex, the
 //   same `wf` with Claude, no provider or a custom workflow (bundled false; default followsOrchestrator);
+//   #580: a provider input offering both CLIs with Claude as its default gets Codex as its default too;
 // - mapRunInputs(wf, inputs, provider, { bundled }): a run's given values of a model input mapped the same way.
 // - #111 codexFallback(model, offered): the model a Codex agent runs on when the account (offered: the slugs of
 //   the CLI's model cache) lacks `model`: itself when offered; else the mapped models from its tier down
@@ -92,6 +93,15 @@
     return out;
   }
 
+  // #580: a provider input (write-doc's reviewer_provider, an enum offering both CLIs) whose default is Claude defaults
+  // to Codex: an agent whose provider is a template over it follows the orchestrator as the named ones do (moveAgent);
+  // a value given to the run is left as chosen
+  /** @param {any} def */
+  function mapProviderInput(def) {
+    const offers = Array.isArray(def?.enum) && def.enum.includes(CLAUDE) && def.enum.includes(CODEX);
+    return offers && def.default === CLAUDE ? { ...def, default: CODEX } : def;
+  }
+
   /**
    * @param {any} wf the loaded workflow (not changed)
    * @param {unknown} provider settings.orchestratorProvider
@@ -109,7 +119,7 @@
     addProviders(out);
     moveOrchestrator(out.orchestrator || (out.orchestrator = {}));
     for (const agent of Object.values(out.agents || {})) moveAgent(agent);
-    for (const [key, def] of Object.entries(out.inputs || {})) out.inputs[key] = mapModelInput(def);
+    for (const [key, def] of Object.entries(out.inputs || {})) out.inputs[key] = mapProviderInput(mapModelInput(def));
     if (out.models && typeof out.models === 'object') mapModelLimits(out.models);
     return out;
   }

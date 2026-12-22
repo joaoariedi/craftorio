@@ -41,7 +41,7 @@ test('refactor workflow: the bundled workflow loads, is named refactor, and star
 test('refactor workflow: the target is an issue or a free target, for any supported language', () => {
   const wf = load();
   for (const name of ['task', 'issue', 'repo_path', 'target', 'language']) assert.ok(wf.inputs[name], `input "${name}"`);
-  assert.equal(wf.inputs.language.default, 'js');
+  assert.equal(wf.inputs.language.default, 'other'); // #577: never js in silence
   for (const lang of ['js', 'python', 'go', 'java', 'csharp']) assert.ok(wf.inputs.language.enum.includes(lang), lang);
 });
 

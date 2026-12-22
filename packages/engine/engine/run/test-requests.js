@@ -9,12 +9,14 @@
 
 'use strict';
 
+const { suiteDidNotRun } = require('@craftorio/shared/suite-result');
 const fs = require('fs');
 const path = require('path');
 const { git } = require('../worktree');
 const capabilities = require('../capabilities');
 const { buildCommitMessage } = require('../conventional-commits');
-const { testMap, testMapMarkdown } = require('../affected-tests');
+const { testMapMarkdown } = require('../affected-tests');
+const { testMap } = require('../import-graph'); // #657: off the engine's thread
 const testPaths = require('../test-paths');
 const { render } = require('./templates');
 const {
@@ -35,10 +37,13 @@ const methods = {
   // machine adapter's affectedTests, packages/engine/engine/machine-actions.js). #553 `since`: a commit (the run's
   // whole suite) the changes are taken from instead of the base. #234 `failed`: the failed files to add
   // instead of every file that failed in the run (a red round's own failures). #175 `scope`: 'module' selects
-  // by module (affected-tests.js moduleSelection), 'affected' (default) by the import graph.
-  affectedSelection({ since = '', failed = null, scope = 'affected' } = {}) {
+  // by module (affected-tests.js moduleSelection), 'affected' (default) by the import graph. #657: it takes
+  // seconds on a big repository; Stop pressed meanwhile rejects with 'Cancelled', so no test starts after it.
+  async affectedSelection({ since = '', failed = null, scope = 'affected' } = {}) {
     const base = since || this.worktree?.base || render(this.wf.orchestrator?.worktree?.base || '', this.ctx).trim();
-    return this.machine.affectedTests({ root: this.ctx.worktree_dir, base, failed: failed || this.suiteFailedFiles, remote: this.worktree?.remote !== false, scope });
+    const selection = await this.machine.affectedTests({ root: this.ctx.worktree_dir, base, failed: failed || this.suiteFailedFiles, remote: this.worktree?.remote !== false, scope });
+    if (this.abort.signal.aborted) throw new Error('Cancelled');
+    return selection;
   },
 
   // The numbers of the run's issues, for the engine's own commits (`(#n)`, #279; also run/format-check-step.js)
@@ -110,17 +115,18 @@ const methods = {
   // The code → tests map of an agent's checkout (#219, a step's `test_map: true`), written to
   // <run_dir>/test-map.md for each turn (the graph of packages/engine/engine/affected-tests.js) → its path.
   // A mock run builds it once per folder: its agents never change the checkout, and the graph of a
-  // whole repository takes seconds per turn (#705).
-  writeTestMap(agentName) {
+  // whole repository takes seconds per turn (#705). The cache holds the promise: agents of a fan-out share it.
+  async writeTestMap(agentName) {
     const agent = { ...(this.wf.defaults || {}), ...this.wf.agents[agentName] };
     const file = path.join(this.runDir, 'test-map.md');
     const root = this.workingDir(agent);
     const cache = this.machine.simulated ? (this.mockTestMaps ||= new Map()) : null;
-    let map = cache?.get(root);
-    if (!map) {
-      try { map = testMap({ root }); } catch (e) { map = { mode: 'none', why: e.message.split('\n')[0], sources: {} }; }
-      cache?.set(root, map);
+    let building = cache?.get(root);
+    if (!building) {
+      building = testMap({ root }).catch((e) => ({ mode: 'none', why: e.message.split('\n')[0], sources: {} }));
+      cache?.set(root, building);
     }
+    const map = await building;
     fs.mkdirSync(this.runDir, { recursive: true });
     fs.writeFileSync(file, testMapMarkdown(map));
     return file;
@@ -149,14 +155,15 @@ const methods = {
   async runTestRequest(agentName, stepId, request) {
     const agent = { ...(this.wf.defaults || {}), ...this.wf.agents[agentName] };
     const cwd = render(agent.working_dir || '', this.ctx).trim() || this.ctx.worktree_dir;
-    this.testRequests = (this.testRequests || 0) + 1;
+    // #657: this request's own number: another agent's request may come while this one awaits its selection
+    const n = this.testRequests = (this.testRequests || 0) + 1;
     const root = path.dirname(path.dirname(this.runDir));
     let files = this.machine.existingFiles(cwd, request.files);
     const missing = request.files.filter((f) => !files.includes(f));
     const reasons = Object.fromEntries(files.map((f) => [f, `asked by ${agentName}`]));
     let why = `asked by ${agentName}`;
     if (request.affected) {
-      const sel = this.affectedSelection();
+      const sel = await this.affectedSelection();
       if (sel.mode !== 'affected') {
         return `The orchestrator did not run the affected tests: ${sel.why}. The whole suite runs in the workflow's suite step, not in your turn; ask for given test files instead (one per line in the run-tests block).`;
       }
@@ -164,10 +171,10 @@ const methods = {
       why = sel.why;
     }
     if (!files.length) return `The orchestrator ran no test: ${missing.length ? `these files do not exist in ${cwd}: ${missing.join(', ')}` : 'no test file reaches your change'}.`;
-    const name = `tests-${String(stepId || agentName).replace(/[^\w-]/g, '_')}-${this.testRequests}`;
+    const name = `tests-${String(stepId || agentName).replace(/[^\w-]/g, '_')}-${n}`;
     this.emitEvent('log', { level: 'info', kind: 'test_request', agent: agentName, step_id: stepId || null, message: `[${agentName}] asked to run ${files.length} test file(s): the orchestrator runs them (log logs/${name}.log)` });
     const output = await this.machine.runSuite({
-      command: this.suiteCommand(), cwd, runDir: this.runDir, round: this.testRequests, logName: name,
+      command: this.suiteCommand(), cwd, runDir: this.runDir, round: n, logName: name,
       env: { ...process.env, ...capabilities.agentEnv(null, null, { scripts: true }), ...(this.buildEnv || {}) }, passthrough: this.envPassthrough(), testWorkers: this.workers?.suite /* #272 */, preexisting: this.preexisting, signal: this.abort.signal,
       base: () => this.suiteBase(), lastGreenBase: () => this.suiteLastGreenBase(root), baseCacheDir: path.join(root, 'cache', 'base-tests'),
       confirmedOnBase: this.confirmedOnBase(root),
@@ -180,7 +187,7 @@ const methods = {
     }).catch((e) => ({ status: 'blocked', reason: e.message, failures: [], preexisting: [] }));
     if (output.log) this.emitEvent('file.saved', { step_id: stepId || null, path: path.join(this.runDir, output.log) });
     this.suiteRuns.requests = (this.suiteRuns.requests || 0) + 1;
-    if (['blocked', 'not_run'].includes(output.status)) return `The orchestrator could not run the tests: ${output.reason}`;
+    if (suiteDidNotRun(output.status)) return `The orchestrator could not run the tests: ${output.reason}`;
     const lines = [
       `The orchestrator ran ${files.length} test file(s) for you (\`${output.command}\`): ${output.status === 'pass' ? 'they passed' : 'they failed'}.`,
       `Passed: ${output.passed ?? '?'}, failed: ${output.failed ?? '?'}${output.timed_out ? ' (timed out)' : ''}. Log: ${path.join(this.runDir, output.log)} (read only the lines you need).`,

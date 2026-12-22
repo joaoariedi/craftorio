@@ -5,18 +5,30 @@
 // workflow, Open folder, the Settings and Remove project live; the card holds no button of its own but the two
 // that answer its state (Continue, Sync with the original). It shows the platform's mark (GitHub, GitLab, else
 // git or a folder), the repository as owner/name, the description, and chips read once per project
-// (api.projectInputHints: the kind the files say, the languages, the default branch; data-testid="project-chips"). #643: New project (the header
-// and the empty state, data-testid="projects-empty") opens the onboarding wizard (window.ProjectWizard,
-// project-wizard.js). #741: one editor for a project: creating is the wizard only, editing is the project
+// (api.projectInputHints: the kind the files say, the languages, the default branch; data-testid="project-chips"). #643, #607: New project (the header
+// and the empty state, data-testid="projects-empty") opens the project import (window.ProjectImport,
+// project-import.js). #741: one editor for a project: creating is the import only, editing is the project
 // page's Settings (data-testid="project-settings", project-settings.js); the old New / Edit project dialog is
 // gone. A card whose onboarding was closed before Finish reads "Onboarding not
-// finished" (data-testid="project-onboarding-unfinished") with Continue (data-act="continue"): the wizard
-// on that project's saved step. #742: Remove (project-remove.js) is asked from the project's Settings › Advanced. showProjects opens the screen, offered as an action (actions.js) to the kit and the
+// finished" (data-testid="project-onboarding-unfinished") with Continue (data-act="continue"): the import
+// on that project's saved screen. #607: an active project that never went through the import's questions (none, or
+// finished in the old dialog) offers them once (data-testid="project-questions"), filled in with what it has; left half way
+// through them, the same button goes on at the question it was on. #742: Remove (project-remove.js) is asked from the project's Settings › Advanced. showProjects opens the screen, offered as an action (actions.js) to the kit and the
 // other fronts; a card's click asks the openProject action (the project's page, when its front is shipped).
 // #197: a fork's card says how far it is behind the original, with Sync with the original (upstreamLine).
 // Registers itself with registerView (view-registry.js); uses app.js globals ($, esc, state, api, openDrawer).
 
 const onboardingUnfinished = (p) => p.onboarding?.finished === false;
+// #607: a project from before the import's questions: no onboarding on its record, or one finished in the old dialog
+// (the engine's finish keeps its last step, `review`) or half way through the questions (saveWizard keeps `finished`,
+// and its picks say `today`), the end included until Activate marks them `answered` (project-import-summary.js);
+// a new import finished on the end (`summary`, not `today`) answered them
+const questionsOffered = (p) => {
+  const o = p.onboarding;
+  if (p.error || p.exists === false || p.active === false) return false;
+  if (!o) return true;
+  return o.finished === true && !o.picks?.answered && (o.step !== 'summary' || o.picks?.today === true);
+};
 
 // #197: a fork's line (ForkSync.statusLine, packages/ui-kit/fork-sync.js), how far its base is behind (and ahead
 // of) the original, from the upstream facts projects:list adds to a fork's record, with Sync with the original
@@ -26,6 +38,7 @@ const upstreamLine = (p) => window.ForkSync.statusLine(p, { button: 'data-act="s
 
 async function refreshProjects() {
   state.projects = await api.listProjects();
+  window.LastState?.save('projects', state.projects);
   window.CurrentProject.refresh();
   renderProjects();
 }
@@ -52,6 +65,8 @@ const repoShort = (p) => {
 // what the folder says, read once per project and kept while the app is open: { kind, language, defaultBranch }
 const facts = new Map();
 const LANGUAGES = { js: 'JavaScript', ts: 'TypeScript', rust: 'Rust', go: 'Go', python: 'Python', java: 'Java', ruby: 'Ruby', php: 'PHP', csharp: 'C#', kotlin: 'Kotlin', swift: 'Swift' };
+// "js,go" as "JavaScript, Go"
+const languageNames = (codes) => String(codes || '').split(',').filter(Boolean).map((l) => LANGUAGES[l] || l).join(', ');
 function chipsHtml(p) {
   const f = facts.get(p.id) || {};
   const kind = p.kind || f.kind;
@@ -78,14 +93,14 @@ async function readFacts() {
   }
 }
 
-// Draws the cards from state.projects; the wizard (project-wizard.js) asks for it when it changes the
+// Draws the cards from state.projects; the import (project-import.js, project-import-tray.js) asks for it when it changes the
 // list while the screen is open (a project it created, its onboarding closed or finished)
 function renderProjects() {
   const box = $('#projects-list');
   if (!box) return;
   if (!state.projects.length) {
     box.innerHTML = `<div class="empty-state" data-testid="projects-empty"><b>${t('projects.no_projects_yet')}</b><p class="muted">${t('projects.create_a_project_that_points_to')}</p><button class="btn primary" id="empty-new-project">${t('projects.new_project')}</button></div>`;
-    $('#empty-new-project').onclick = () => window.ProjectWizard.open();
+    $('#empty-new-project').onclick = () => window.ProjectImport.open();
     return;
   }
   box.innerHTML = state.projects.map((p) => {
@@ -103,6 +118,7 @@ function renderProjects() {
       </div>
       ${p.description ? `<p class="muted small clamp pj-card-desc">${esc(p.description)}</p>` : ''}
       ${onboardingUnfinished(p) ? `<div class="row"><span class="badge warn" data-testid="project-onboarding-unfinished">${t('projects.onboarding_not_finished')}</span><button class="btn sm" data-act="continue">${t('projects.continue_onboarding')}</button></div>` : ''}
+      ${questionsOffered(p) ? `<div class="row"><button type="button" class="btn sm ghost" data-act="questions" data-testid="project-questions">${esc(t('project_import.questions_button'))}</button></div>` : ''}
       ${upstreamLine(p)}
       <div class="pj-card-foot">
         <div class="pj-card-chips" data-testid="project-chips" data-id="${esc(p.id)}">${chipsHtml(p)}</div>
@@ -113,7 +129,7 @@ function renderProjects() {
   readFacts();
 }
 
-// One delegated listener for the cards (they are drawn again on each refresh): its two buttons act, a
+// One delegated listener for the cards (they are drawn again on each refresh): its buttons act, a
 // click elsewhere on a card (or Enter / Space on it) opens the project's page
 async function onProjectsClick(e) {
   const act = e.target.closest('[data-act]');
@@ -125,7 +141,9 @@ async function onProjectsClick(e) {
     return;
   }
   if (act.dataset.act === 'sync-fork' && !window.ForkSync.blockReason(p) && (await window.ForkSync.confirmRoadmap(p))) openDrawer({ project: p.id, workflow: 'sync-fork.yaml' });
-  if (act.dataset.act === 'continue') window.ProjectWizard.open({ projectId: p.id });
+  if (act.dataset.act === 'continue') window.ProjectImport.open({ projectId: p.id });
+  // left on a question (a step that is not one of the old dialog's): the import goes on there, with its answers
+  if (act.dataset.act === 'questions') window.ProjectImport.open({ projectId: p.id, questions: !p.onboarding || window.OnboardingModel.CLASSIC_STEPS.includes(p.onboarding.step) });
 }
 function onProjectsKey(e) {
   if ((e.key !== 'Enter' && e.key !== ' ') || e.target?.dataset?.testid !== 'project-card') return;
@@ -139,13 +157,14 @@ function showProjects() {
 }
 window.Actions.register('showProjects', showProjects);
 window.ProjectsView = {
+  languageNames,
   refresh: refreshProjects,
   render: renderProjects,
 };
 
 registerView({
   id: 'projects',
-  nav: { label: 'Projects', order: 38, group: 'build', title: 'Your projects: each one\'s runs, conflict map, architecture and refactors', icon: window.Icons.icon('folder') },
+  nav: { label: 'Projects', area: 'projects', title: 'Your projects: each one\'s runs, conflict map, architecture and refactors', icon: window.Icons.icon('folder') },
   markup: () => `
       <section id="view-projects" class="view hidden" data-testid="projects-screen">
         <div class="page-head">
@@ -163,7 +182,7 @@ registerView({
   mount() {
     $('#projects-list').onclick = onProjectsClick;
     $('#projects-list').onkeydown = onProjectsKey;
-    $('#btn-new-project').onclick = () => window.ProjectWizard.open();
+    $('#btn-new-project').onclick = () => window.ProjectImport.open();
     $('#btn-projects-folder').onclick = () => api.openPath(state.ws.projects);
     // #197: a background fetch of `upstream` moved a fork's counts: the open screen lists again
     api.onProjectsChanged?.(() => { if (!$('#view-projects')?.classList.contains('hidden')) refreshProjects(); });

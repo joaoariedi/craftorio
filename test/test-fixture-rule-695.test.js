@@ -19,7 +19,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const REPO = path.join(__dirname, '..');
 // the rules of `npm run check` before #695
 const OLD_RULES = ['lint:lists', 'layers', 'file-size', 'code-health', 'decisions', 'docs', 'oracle-capabilities', 'workflows', 'typecheck'];
 
@@ -110,6 +109,6 @@ test('#695 a comment, a fixture key written into a temp folder and production co
   assert.deepEqual(await newRuleLines(root), []);
 });
 
-test('#695 no test of this repository reads a live document under docs/work/', async () => {
-  assert.deepEqual(await newRuleLines(REPO), []);
-});
+// #696: no test scans the live repository for this rule: `npm run check` runs it (rule test-fixtures,
+// scripts/check.js) on every run and in CI, so a test that reads docs/work/ is a finding there, not a
+// unit test that turns red when main moves.

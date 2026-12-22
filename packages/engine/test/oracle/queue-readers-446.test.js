@@ -100,10 +100,20 @@ function sources(dir, out = []) {
 test('#446 no production code writes the queue: no queue writer, no queue dispatcher', () => {
   const files = ['packages', 'fronts', 'apps'].flatMap((d) => sources(path.join(ROOT, d)));
   assert.ok(files.length > 50, 'the source folders were walked');
-  const writers = files
-    .map((f) => ({ f: path.relative(ROOT, f).split(path.sep).join('/'), m: QUEUE_WRITE.exec(fs.readFileSync(f, 'utf8')) }))
-    .filter((x) => x.m)
-    .map((x) => `${x.f}: ${x.m[0]}`);
+  // Same name, another thing: two calls invoke injected retrospective callbacks, and the event recorder (#999)
+  // has a private queue in memory. Only these texts are left out: the modules are still scanned for backlog queue writers.
+  const callbacks = new Map([
+    ['packages/engine/domains/agents/learnings-inbox.js', /\bawait enqueue\(\{\s*workflow: 'retrospective\.yaml',/],
+    ['packages/engine/domains/night/night-watch.js', /\(entry\) => enqueue\(entry, prepared\)/],
+    ['packages/shared/event-record.js', /\bfunction enqueue\(record\)|\benqueue\(build\(\)\)/g],
+  ]);
+  const writers = files.flatMap((file) => {
+    const rel = path.relative(ROOT, file).split(path.sep).join('/');
+    const source = fs.readFileSync(file, 'utf8');
+    const callback = callbacks.get(rel);
+    const match = QUEUE_WRITE.exec(callback ? source.replace(callback, '') : source);
+    return match ? [`${rel}: ${match[0]}`] : [];
+  });
   assert.deepEqual(writers, []);
 });
 

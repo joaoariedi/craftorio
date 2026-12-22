@@ -5,7 +5,8 @@ name: Unit nightly
 # (release.yaml's unit step) and here, on main, every night and by hand (Actions › Unit nightly › Run
 # workflow). This run catches what the runs' selections miss: a failure opens, or comments on, the issue
 # "Nightly unit suite failed on main" with the run link, as e2e-nightly.yml does for the E2E suite.
-# One job, not ci.yml's shards: one failure, one issue comment.
+# #696: Linux and Windows every night (macOS stays with the weekly pass); a matrix of the two, and one notice job
+# after it, so a failure on both still opens or comments on one issue.
 on:
   schedule:
     - cron: "47 5 * * *"   # 02:47 in Brasília (UTC-3), off the hour, before the E2E nightly
@@ -21,7 +22,12 @@ permissions:
 
 jobs:
   unit:
-    runs-on: ubuntu-latest
+    name: unit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false   # a red Linux leg must not hide what Windows says
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     timeout-minutes: 60   # a hung run must not eat the quota (ci.yml's three shards take ~7 min each)
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"   # the tests do not open the UI
@@ -44,8 +50,14 @@ jobs:
           workspaces: native
       - name: Unit suite (whole)
         run: npm test
+  notice:
+    needs: unit
+    if: ${{ always() && needs.unit.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: Open or update the issue
-        if: failure()
+        if: failure() || needs.unit.result == 'failure'   # the job runs only after a red unit leg (its own `if`)
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

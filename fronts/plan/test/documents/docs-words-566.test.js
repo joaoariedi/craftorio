@@ -55,9 +55,9 @@ test('#566 no pt-BR docs.* string says "Aceitar todas as recomendações" (aplic
   assert.deepEqual(found, []);
 });
 
-test('#566 no pt-BR docs.* string names the approval "aceito", "aceite", "aceitação" or "assinada"', () => {
+test('#566 only the signed Plan uses "assinado" in pt-BR, with no "aceito", "aceite" or "aceitação"', () => {
   const found = offending('pt-BR', [/\baceit[oe]s?\b/i, /\baceitaç/i, /\bassinad[oa]s?\b/i]);
-  assert.deepEqual(found, []);
+  assert.deepEqual(found, ['docs.plan_complete: Plan assinado']);
 });
 
 test('#566 no pt-BR docs.* string says sign-off, fila, veredito, Aceitar intenção or Assinar spec, nor queue, verdict or Details', () => {
@@ -79,6 +79,20 @@ test('#566 the en docs.* strings have the one word per act: Leave as it is, Ask 
 test('#566 the pt-BR docs.* strings have the one word per act: Deixar como está, Pedir uma mudança, Pausar este documento, Revisar de novo', () => {
   const words = ['Deixar como está', 'Pedir uma mudança', 'Pausar este documento', 'Revisar de novo'];
   assert.deepEqual(words.filter((w) => !hasText('pt-BR', w)), []);
+});
+
+// #806 one word for the writer in pt-BR: "Escritor", on the Documents screen and in the write-doc gates
+test('#806 no pt-BR string of the Documents screen or of the write-doc gates says "writer" or "redator"', () => {
+  const keep = (key) => key.startsWith('docs.') || key.startsWith('engine.write_doc_') || key.startsWith('workflow_texts.write_doc_') || key === 'nav.docs.title';
+  const found = Object.entries(catalog('pt-BR')).filter(([key]) => keep(key))
+    .flatMap(([key, value]) => (typeof value === 'string' ? [value] : Object.values(value || {})).filter((s) => /writer|redator/i.test(String(s).replace(/\{[^{}]*\}/g, ' '))).map((s) => `${key}: ${s}`));
+  assert.deepEqual(found, []);
+  assert.deepEqual([catalog('pt-BR')['docs.writer'], catalog('pt-BR')['docs.several_writers']], ['Escritor', 'Vários escritores']);
+});
+
+// #806 a toast names a write-doc run by its workflow name (run-meta.js runLabel): never "write-doc" in pt-BR
+test('#806 the pt-BR name of the write-doc workflow, the one toasts show, is not "write-doc"', () => {
+  assert.deepEqual([catalog('en')['workflow_names.write_doc'], catalog('pt-BR')['workflow_names.write_doc']], ['write-doc', 'Escrita de documento']);
 });
 
 // ---- no coloured stripe on one side ---------------------------------------------------------------------

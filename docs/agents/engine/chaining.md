@@ -12,7 +12,7 @@ Declared run outputs and `then`: what a finished run hands to the next one, and 
 - Bundled contracts: issue-tracker `issues`; writer-reviewer `document`, `issue`; ai-arena `document`;
   write-doc `document`, `issue`, `issues` (#651: the issues filed from an accepted plan's steps);
   feature and fix `branch`, `merged_commit`, `issues`, `pr_url`, `evidence` (#651: an object with the
-  `suite`, `e2e`, `screenshots` and `axe` of the run; a fix has no E2E, screenshots or axe);
+  `suite`, `e2e`, `screenshots` and `axe` of the run; a fix has no screenshots or axe);
   analyze-project `issues`, `report`; retrospective `findings`. #651, the SDLC post-flow: sdlc-record
   takes `run` (`type: run`, mapped with `'@run'`), `merged_commit`, `pr_url`, `issues` and `evidence`
   (a `then` from a successful feature/fix run, `then.inputs.item` the work item) and writes plan.md's

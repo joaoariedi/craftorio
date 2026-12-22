@@ -93,14 +93,14 @@ const RUN = [
 const upTo = (i) => RUN.slice(0, i + 1);
 const now = (events, s) => plain(load().current(events, S(s)));
 
-// ---- STEP_MOMENTS -------------------------------------------------------------------------------------
-test('#328 STEP_MOMENTS: the draft steps are the first draft, the review the reviewer reading, file_issues the issues', () => {
-  const { STEP_MOMENTS } = load();
-  assert.deepEqual(plain(STEP_MOMENTS), {
-    // #566: scope and evidence only read the code, a 'reading' moment of their own
-    scope: 'reading', evidence: 'reading', compete: 'first-draft', draft: 'first-draft',
-    review: 'reviewing', file_issues: 'filing-issues',
-  });
+test('#829 automatic review and application are preparation until the edit gate', () => {
+  const draft = { ts: at(150), type: 'step.finished', step_id: 'draft' };
+  const automaticReview = { ts: at(151), type: 'step.started', step_id: 'automatic_review' };
+  const automaticApply = { ts: at(180), type: 'step.started', step_id: 'automatic_apply' };
+  const edit = { ts: at(190), type: 'approval.requested', step_id: 'edit' };
+  assert.equal(now([draft, automaticReview], 156).id, 'reviewing');
+  assert.equal(now([draft, automaticReview, automaticApply], 184).id, 'reviewing');
+  assert.equal(now([draft, automaticReview, automaticApply, edit], 192), null);
 });
 
 // ---- current ------------------------------------------------------------------------------------------
@@ -330,7 +330,7 @@ test('#328 i18n: the pt-BR moments as the frames say them', () => {
   const pt = catalog('pt-BR');
   assert.match(String(pt['docs.run_moment_first_draft']), /escrevendo \{document\}/i); // #566: the first draft names the document
   assert.match(String(pt['docs.run_moment_applying']), /Aplicando pedidos/);
-  assert.match(String(pt['docs.run_moment_reviewing']), /revis/i);
+  assert.match(String(pt['docs.run_moment_reviewing']), /preparando o documento/i);
   assert.match(String(pt['docs.run_moment_merging']), /merge/i);
   assert.match(String(pt['docs.run_moment_filing_issues']), /issues/i);
   assert.match(String(pt['docs.run_usual']), /costuma levar/);

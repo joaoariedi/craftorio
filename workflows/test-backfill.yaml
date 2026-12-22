@@ -70,10 +70,10 @@ inputs:
   language:
     label: "Language"
     type: string
-    enum: [js, python, go, java, csharp, rust]
-    default: js
+    enum: [js, python, go, java, csharp, rust, php, ruby, other]
+    default: other
     multiple: true
-    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust }
+    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust, php: PHP, ruby: Ruby, other: "Other (general skills)" }
     description: The project's languages, main one first, for its tests. A repository that mixes several (e.g. JavaScript and Rust) takes them all; a run loads the skills of the languages whose files it changed.
   base_branch:
     label: "Base branch"
@@ -114,7 +114,7 @@ providers:
 
 x-tools:
   # every supported language toolchain: the language skill says which one to use
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:behave, bash:robot, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:behave, bash:robot, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
 
 defaults:
   # #320: a persistent agent idle past its prompt cache's lifetime (Claude on a subscription: 1 h,
@@ -189,9 +189,12 @@ agents:
       failing tests, not the whole suite (the orchestrator runs it). Commit on the run's branch
       (the one checked out in this worktree). Never fetch, pull, push or tag. The dependencies
       are linked from a shared cache: never run `npm ci` and never delete `node_modules`.
-      Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
+      {% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's recent
+      commits, with the issue's number (#<n>).
+      {% else %}Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
       convention: this run's start with `{{ commit_prefix('test-backfill') }}`, e.g.
       `{{ commit_prefix('test-backfill') }}: <imperative subject> (#<n>)`.
+      {% endif %}
 
 groups:
   - name: Tests

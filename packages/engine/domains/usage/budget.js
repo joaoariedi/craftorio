@@ -14,6 +14,9 @@
 // (packages/engine/service/areas/live-roadmap.js). Pure: the service passes the runs and the Night watch state.
 // #143: the caps can also be in tokens (`dailyTokens`, `nightlyTokens`: input + output of the real runs'
 // sessions, Codex included, the cache left out); a token cap's pause and meter speak in tokens.
+// #721: the agents' real turns (the Oracle's, the import's analyses among them, the Product Owner's, the Supervisor
+// chat's: their usage.jsonl lines, in no run folder) count too, each at its own time (the service passes them as
+// runs: packages/engine/domains/agents/agents-usage.js agentTurnRuns).
 
 const TimeZone = require('../analytics/time-zone');
 const I18n = require('@craftorio/shared/i18n');

@@ -16,6 +16,7 @@
 //   the language's separators; costs stay in US$ ('US$ 6,48' in Portuguese, '$6.48' in English);
 // - formatTokens(n, lang?): a token count, compact (950, 950k, 1.2M / 1,2M in Portuguese, #143);
 //   formatTokenCost(n, lang?, approx?): "1.2M tokens"; costsInTokens(settings): Settings › Show costs in;
+// - formatOrdinal(n, lang?): "4th" / "4ª" (#697);
 // - onChange(fn) / notify(): open screens redraw when the language changes (interface-language.js).
 // Browser: window.I18n and window.t, the catalogs read once with a sync request next to this file
 // (file:// and the server alike), the first language from localStorage 'interfaceLanguage' else
@@ -86,6 +87,14 @@
     return (current === ENGLISH && fallback) || text === key ? (fallback ?? '') : text;
   }
 
+  /** #926: the words of a recorded code under `prefix` (`<prefix>.<code>`), else the general `<prefix>.other`: a code the
+   * catalog does not know (or none) is never shown as it is. */
+  function coded(prefix, code) {
+    const key = `${prefix}.${code}`;
+    const said = code ? t(key) : key;
+    return said === key ? t(`${prefix}.other`) : said;
+  }
+
   /** #519: an English text written along with its catalog key (an engine line, a roadmap item's error): the key's text
    * in the current language while `text` is still the key's English (with `params`), else `text` as it is (it was
    * written otherwise since). `shown`: params that replace `params` in the translated text. */
@@ -125,6 +134,13 @@
   // #143: a cost in tokens, "1.2M tokens" ("≈ 1.2M tokens" when approx), and the one rule of Settings ›
   // Show costs in (settings.costUnit): tokens unless the owner chose dollars (no settings: tokens)
   const formatTokenCost = (n, lang, approx = false) => t('usage_widget.tokens_figure', { figure: `${approx ? '≈ ' : ''}${formatTokens(n, lang)}` }, lang);
+  // #697: an ordinal, "4th" (1st, 2nd, 3rd, 11th, 21st) in English, "4ª" in Portuguese
+  function formatOrdinal(n, lang) {
+    const v = Math.round(Number(n) || 0);
+    if (/^pt\b/i.test(lang || current)) return `${v}ª`;
+    const teen = v % 100 >= 11 && v % 100 <= 13;
+    return `${v}${teen ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[v % 10] || 'th'}`;
+  }
   const costsInTokens = (settings) => settings?.costUnit !== 'dollars';
 
   // open screens redraw when the language changes (packages/ui-kit/interface-language.js)
@@ -135,9 +151,11 @@
   }
 
   const api = {
+    coded,
     costsInTokens,
     formatCost,
     formatNumber,
+    formatOrdinal,
     formatPercent,
     formatTokenCost,
     formatTokens,

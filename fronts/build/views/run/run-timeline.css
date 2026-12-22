@@ -1,0 +1,51 @@
+/* The run's recorded phases and events. The legend exposes even subpixel visits. */
+.run-timeline { container-type:inline-size; min-width:0; margin-block:16px; }
+.run-timeline h3,.run-timeline-sheet h3 { margin:0; font-size:16px; }
+.run-timeline h4,.run-timeline-sheet h4 { margin:0 0 4px; font-size:13px; }
+.run-timeline button,.run-timeline-sheet button[data-visit] { font:inherit; color:inherit; cursor:pointer; padding:0; background:none; border:0; text-align:left; }
+.run-timeline button:focus-visible,.run-timeline-sheet button[data-visit]:focus-visible { outline:var(--focus-ring); outline-offset:2px; }
+.run-timeline-strip { position:relative; margin-top:8px; padding-top:calc(28px + var(--extra, 0px)); isolation:isolate; }
+.run-timeline-bars { height:24px; position:relative; }
+.run-timeline-bars::before,.run-timeline-bars span::before { content:''; position:absolute; inset:8px 0; background:var(--border); border-radius:2px; }
+.run-timeline-bars span { position:absolute; height:100%; min-width:1px; container-type:inline-size; }
+.run-timeline-bars span::before { background:var(--phase); box-shadow:inset -1px 0 var(--bg); pointer-events:none; }
+.run-timeline-bars button { width:100%; height:100%; }
+.run-timeline-bars span:has(button:is(:hover,:focus-visible))::before { inset-block:6px; }
+/* Preserve elapsed-time proportions. Narrow segments are display only; the legend opens every visit without overlapping adjacent targets. */
+@container (width < 24px) { .run-timeline-bars button { display:none; } }
+@container (width < 2px) { .run-timeline-bars span::before { box-shadow:none; } }
+.run-timeline .run-timeline-mark { display:grid; place-items:center; position:absolute; bottom:calc(26px + var(--lift, 0px)); left:clamp(13px, var(--at), 100% - 13px); margin-left:-13px; width:26px; height:26px; border-radius:50%; background:var(--panel); border:1px solid currentColor; }
+.run-timeline-mark::after { content:''; position:absolute; width:1px; height:calc(11px + var(--lift, 0px)); top:100%; background:currentColor; z-index:-1; pointer-events:none; }
+.run-timeline .run-timeline-mark[hidden] { display:none; }
+.run-timeline .run-timeline-more { margin-left:12px; min-height:24px; color:var(--accent); font-size:13px; }
+.run-timeline-mark:is(:hover,:focus-visible) { box-shadow:0 0 0 3px var(--border); }
+.run-timeline-ticks { display:flex; justify-content:space-between; color:var(--muted); font-size:12px; }
+.run-timeline-legend { display:flex; flex-wrap:wrap; gap:4px 20px; margin:8px 0 12px; font-size:13px; }
+.run-timeline-legend button { min-width:24px; display:flex; gap:6px; min-height:24px; align-items:center; }
+.run-timeline-legend i { width:8px; height:8px; border-radius:2px; }
+.run-timeline-info { display:grid; grid-template-columns:minmax(0,1fr) 34%; gap:20px; align-items:center; border-top:1px solid var(--border); padding-top:12px; font-size:13px; }
+.run-timeline-events button { display:grid; grid-template-columns:auto 18px minmax(0,1fr) 16px; gap:8px; width:100%; align-items:center; padding:6px 0; }
+.run-timeline-events i { display:flex; }
+.run-timeline-events time,.run-timeline-events button>svg,.run-timeline-events summary { color:var(--muted); }
+.run-timeline-events summary { cursor:pointer; min-height:24px; }
+.run-timeline-events button:hover,.run-timeline-legend button:hover,.run-timeline-sheet button[data-visit]:hover { color:var(--accent); }
+.run-timeline-info dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 16px; background:var(--panel); padding:10px 16px; border-radius:var(--radius); margin:0; }
+.run-timeline-info dt { font-size:12px; color:var(--muted); }
+.run-timeline-info dd { margin:2px 0 0; font-weight:600; }
+.run-timeline-info:not(:has(.run-timeline-events>*)) { display:block; }
+.run-timeline-info:not(:has(.run-timeline-events>*)) dl { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.run-timeline-sheet { margin:0 0 0 auto; max-width:100%; width:430px; height:100dvh; max-height:100dvh; padding:20px; color:var(--text); background:var(--panel); border:0; border-left:1px solid var(--border); overflow:auto; box-sizing:border-box; }
+.run-timeline-sheet header,.run-timeline-sheet button[data-visit] { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; }
+.run-timeline-sheet header { margin-bottom:16px; }
+.run-timeline-sheet h4 { margin-top:16px; }
+.run-timeline-sheet button[data-visit] { border-bottom:1px solid var(--border); padding:12px 0; }
+.run-timeline-sheet small { display:block; color:var(--muted); margin-top:4px; }
+@container (max-width:760px) {
+  .run-timeline-info { grid-template-columns:1fr; gap:8px; }
+  .run-timeline-info dl { grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+  .run-timeline-legend { gap:4px 12px; }
+}
+@container (max-width:480px) {
+  .run-timeline-info dl,.run-timeline-info:not(:has(.run-timeline-events>*)) dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .run-timeline-ticks span:nth-child(even) { display:none; }
+}

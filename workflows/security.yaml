@@ -226,6 +226,76 @@ inputs:
     type: string
     default: claude-opus-5-5
     description: "The model of the code review."
+  # #619 (owner 2026-12-11): a security fix runs the project's E2E suite before the merge, whole by default, with
+  # feature.yaml's settings (the same project values); nobody writes scenarios here, so Write runs none
+  e2e_tests:
+    type: string
+    enum: ["off", write, write_and_run]
+    default: write_and_run
+    label: E2E tests
+    label_key: workflow_texts.feature_e2e_tests_label
+    help_key: workflow_texts.code_e2e_tests_desc
+    options_key: workflow_texts.feature_e2e_tests_opt
+    group: Tests
+    project: true
+    options: { "off": "Off", write: Write, write_and_run: Write and run }
+    description: "Write and run: after a green unit suite the orchestrator runs the project's E2E suite (no agent while it passes); a change of documents only runs none. Write or Off: no E2E suite here."
+  e2e_command:
+    type: string
+    default: ""
+    label: E2E command
+    label_key: workflow_texts.feature_e2e_command_label
+    help_key: workflow_texts.code_e2e_command_desc
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    description: "The project's E2E command. Empty: the project's own (its run defaults), else npm run test:e2e."
+  e2e_selection:
+    type: string
+    enum: [full, changed, smoke]
+    default: full
+    label: E2E selection
+    label_key: workflow_texts.feature_e2e_selection_label
+    help_key: workflow_texts.code_e2e_selection_desc
+    options_key: workflow_texts.feature_e2e_selection_opt
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    options: { full: Whole suite, changed: Changed screens, smoke: Smoke only }
+    description: "Whole suite (the default): every scenario. Changed screens: @smoke and the suites of the screens the branch changed. Smoke only: no E2E suite here (it adds only an issue's own scenarios, which this workflow does not write)."
+  # #619, #614: a project that leaves its tests to the pull request runs no E2E suite here (the unit suite
+  # still runs on this computer in this workflow); the same project value as feature.yaml's
+  tests_where:
+    label: "Where the tests run"
+    label_key: workflow_texts.feature_tests_where_label
+    help_key: workflow_texts.code_tests_where_desc
+    options_key: workflow_texts.feature_tests_where_opt
+    group: Tests
+    project: true
+    type: string
+    enum: [local, ci]
+    default: local
+    options: { local: "On this computer", ci: "Leave the tests to the pull request" }
+    show_if: "mode != 'local'"
+    refuse:
+      - when: "tests_where == 'ci' and mode == 'local'"
+        reason: "The tests can be left to the pull request only in the Remote or Fork + PR mode: Local mode opens no pull request."
+      - when: "tests_where == 'ci' and ci != 'pr+release'"
+        reason: "The tests can be left to the pull request only when the project's CI runs on pull requests (CI on pull requests: Runs on pull requests)."
+    description: "On this computer (the default): the E2E suite runs here after the unit suite. Leave the tests to the pull request (Remote and Fork + PR, a CI that runs on pull requests): the E2E suite runs on the pull request's checks, not here; the unit suite still runs on this computer in this workflow."
+  # #396, #619: set before the run, never changed by an agent while it runs
+  suite_red_outside_change:
+    type: string
+    enum: [ask, continue]
+    default: ask
+    label: Suite red outside the change
+    label_key: workflow_texts.feature_suite_red_outside_change_label
+    help_key: workflow_texts.code_suite_red_outside_change_desc
+    options_key: workflow_texts.feature_suite_red_outside_change_opt
+    group: Tests
+    project: true
+    options: { ask: Ask, continue: Continue }
+    description: "When the E2E suite fails only outside the change (every failing scenario fails or hangs on the base too): no round of fixes. Ask: the gate waits for you. Continue: the run goes on, reported as not tested green. A scenario that passes on the base and fails on the branch is the change's own."
 
 providers:
   claude:
@@ -237,7 +307,7 @@ providers:
     skill_args: ["--add-dir", "{{ skill_dir }}"]
 
 x-tools:
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:go, bash:mvn, bash:gradle, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   vcs: &vcs [bash:git, bash:gh, bash:glab]
 
 defaults:
@@ -281,10 +351,13 @@ agents:
     skills: [security-fix, dependency-audit-policy, commit-message, gate-text]
     system_prompt: |
       You are the security fixer for dependencies. Follow the security-fix skill for the finding's kind and the
-      dependency-audit-policy skill for every upgrade. Work on the run's branch, commit, never push, never write
-      under docs/work/. Commit messages are Conventional Commits (commit-message skill), unless the project
+      dependency-audit-policy skill for every upgrade. Work on the run's branch, commit, never push.{% if worktree_dir | project_has('docs/work') %} Never write under docs/work/.{% endif %}
+      {% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's recent
+      commits, with the issue's number (#<n>).
+      {% else %}Commit messages are Conventional Commits (commit-message skill), unless the project
       keeps its own convention: this run's start with `{{ commit_prefix('security') }}`, e.g.
       `{{ commit_prefix('security') }}: <imperative subject> (#<n>)`.
+      {% endif %}
   code_fixer:
     provider: claude
     model: "{{ inputs.code_model }}"
@@ -296,10 +369,14 @@ agents:
     skills: [security-fix, commit-message, gate-text]
     system_prompt: |
       You are the security fixer for code findings and leaked secrets. Follow the security-fix skill for the
-      finding's kind. Work on the run's branch, commit, never push, never write under docs/work/. Never print,
-      log or commit a secret's value. Commit messages are Conventional Commits (commit-message skill), unless
+      finding's kind. Work on the run's branch, commit, never push.{% if worktree_dir | project_has('docs/work') %} Never write under docs/work/.{% endif %} Never print,
+      log or commit a secret's value.
+      {% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's recent
+      commits, with the issue's number (#<n>).
+      {% else %}Commit messages are Conventional Commits (commit-message skill), unless
       the project keeps its own convention: this run's start with `{{ commit_prefix('security') }}`, e.g.
       `{{ commit_prefix('security') }}: <imperative subject> (#<n>)`.
+      {% endif %}
   reviewer:
     provider: claude
     model: "{{ inputs.review_model }}"
@@ -848,6 +925,10 @@ steps:
     fragment: dev-pipeline
     command: "{{ inputs.test_command }}"
     transitions:
+      # #619: the project's E2E suite (E2E on, the tests run here, a change of code: e2e-wide.js e2eDue)
+      - when: "output.status == 'pass' and (inputs | e2e_due(worktree_dir))"
+        goto: e2e
+        set: { tested: "" }
       # #573: no tests, or test files with no known command, go on only with no_tests: continue (ask is the default)
       - when: "(output.status == 'pass' or (output.status == 'not_run' and inputs.no_tests != 'ask')) and inputs.kind == 'secret'"
         goto: rotation_gate
@@ -888,6 +969,49 @@ steps:
         goto: remove_malicious
         max_visits: 2
         on_exhausted: verify_failed
+
+  # #619: the project's E2E suite, no agent (fragments/dev-pipeline.yaml). A red in the change goes to the code
+  # fixer (2 rounds, then verify_failed); a red only outside the change (#396: in_change 0) takes no round. Green,
+  # or red only outside it with suite_red_outside_change: continue, lands as the green unit suite does
+  - id: e2e
+    fragment: dev-pipeline
+    display_key: workflow_texts.code_step_e2e
+    transitions:
+      # nothing ran, or it stopped with no failing scenario (#570), or the environment: nothing to repair
+      - when: "output.status == 'blocked' or (output.status == 'fail' and (output.no_failed_test or output.failure_kind == 'environment'))"
+        goto: verify_failed
+      - when: "output.status == 'fail' and output.in_change == 0 and inputs.suite_red_outside_change != 'continue'"
+        goto: verify_failed
+        set: { tested: "not green" }
+      - when: "output.status == 'fail' and output.in_change != 0"
+        delegate:
+          agent: code_fixer
+          prompt: |
+            The project's E2E suite fails after the security fix on the run's branch:
+            {{ output | suite_failures }}
+            The whole log: {{ run_dir }}/{{ output.log }} (read only the failing scenarios' part).
+            Fix the production code only (never a scenario), keeping the vulnerability fixed, run only the failing
+            scenarios, commit and report the commit hash.
+        goto: suite
+        max_visits: 2
+        on_exhausted: verify_failed
+      - when: "inputs.kind == 'secret'"
+        goto: rotation_gate
+        set: { tested: "{{ 'not green' if output.status == 'fail' else '' }}" }
+      - when: "inputs.mode != 'local' and inputs.ci != 'pr+release' and (worktree_dir | commits_ahead(inputs.base_branch)) == 0"
+        goto: end
+        message: "Nothing to merge (already on {{ inputs.base_branch }}): the run's branch has no commit ahead of it."
+      - when: "inputs.mode != 'local' and inputs.ci != 'pr+release'"
+        goto: pr_open
+        set: { tested: "{{ 'not green' if output.status == 'fail' else '' }}" }
+      - when: "inputs.mode != 'local'"
+        goto: ci
+        set: { tested: "{{ 'not green' if output.status == 'fail' else '' }}" }
+      - when: "true"
+        merge: local
+        goto: push_main
+        on_error: resolve_merge
+        set: { tested: "{{ 'not green' if output.status == 'fail' else '' }}" }
 
   - id: verify_failed
     fragment: dev-pipeline
@@ -1039,7 +1163,7 @@ groups:
   - name: Fix
     steps: [confirm_finding, fix_dependency, try_major, major_tests, major_gate, fix_code, fix_secret, remove_malicious]
   - name: Check
-    steps: [final_check, still_reported, unproven_gate, dependency_check, dependency_found, dependency_gate, code_review, suite, verify_failed]
+    steps: [final_check, still_reported, unproven_gate, dependency_check, dependency_found, dependency_gate, code_review, suite, e2e, verify_failed]
   - name: Secret
     steps: [rotation_gate, history_gate, rewrite_history]
   - name: Merge

@@ -13,14 +13,15 @@ const productOwner = require('@craftorio/engine/domains/po/product-owner');
 
 const P = 'demo';
 const REPO = 'https://github.com/example/repo';
-const DRAFT = { title: 'Export the notes', body: 'The owner exports **every** note.\n\n- [ ] As CSV', labels: ['bug', 'area:ui'], related: [], epic: '#5' };
+// #1048: both labels are free ones: a missing triage label (area:ui) is created, po-triage-labels.test.js
+const DRAFT = { title: 'Export the notes', body: 'The owner exports **every** note.\n\n- [ ] As CSV', labels: ['bug', 'customer-x'], related: [], epic: '#5' };
 const EPICS = [{ id: '#5', number: 5, kind: 'issue', title: 'Run reports', url: `${REPO}/issues/5` }];
 const ENGLISH = /\bFiled\b|\blocal backlog\b|the repository does not have|left out|Placed in|could not be placed|Commented on|Added to|dated section|description|conversation and the analysis|are kept|nothing was filed|The app would|then place/i;
 
 test.afterEach(() => I18n.setLanguage('en'));
 
 // `labels`: the repository's labels; `fails`: the epic's commands fail
-function cli({ labels = ['bug', 'area:ui'], fails = false } = {}) {
+function cli({ labels = ['bug', 'customer-x'], fails = false } = {}) {
   const calls = [];
   const exec = async (_cli, args) => {
     calls.push(args);
@@ -70,9 +71,9 @@ test('#70 pt-BR: the message after filing in the local backlog says backlog loca
 
 test('#70 pt-BR: the labels left out are told in Portuguese, by name', async (t) => {
   const { text, skippedLabels } = await file(t, 'pt-BR', { exec: cli({ labels: ['other'] }).exec });
-  assert.deepEqual(skippedLabels, ['bug', 'area:ui']);
+  assert.deepEqual(skippedLabels, ['bug', 'customer-x']);
   assert.equal(english(text), false, text);
-  assert.equal(text.includes('bug, area:ui'), true, text);
+  assert.equal(text.includes('bug, customer-x'), true, text);
 });
 
 test('#70 pt-BR: the epic the issue was placed in is told in Portuguese', async (t) => {
@@ -114,7 +115,7 @@ test('#70 the issue itself is filed as drafted, whatever the interface language'
 
 test('#70 English unchanged: filed, labels left out, placed in an epic', async (t) => {
   const { text } = await file(t, 'en', { exec: cli({ labels: ['bug'] }).exec, placeEpic: true });
-  assert.equal(text, `Filed [#42](${REPO}/issues/42): Export the notes. Labels the repository does not have were left out: area:ui. Placed in the epic #5 Run reports. The conversation and the analysis are kept in \`<folder>\`.`);
+  assert.equal(text, `Filed [#42](${REPO}/issues/42): Export the notes. Labels the repository does not have were left out: customer-x. Placed in the epic #5 Run reports. The conversation and the analysis are kept in \`<folder>\`.`);
 });
 
 test('#70 English unchanged: the local backlog, an epic that failed, a comment and an addition', async (t) => {

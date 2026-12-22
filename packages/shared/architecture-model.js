@@ -113,6 +113,10 @@
     return p.split(' => ');
   }
 
+  // The `git log` options whose output parseLog reads (renames paired, one status line per path): the city's
+  // facts and the Roadmap's file check (#640) both run them.
+  const LOG_ARGS = ['--no-merges', '-M', '--name-status', '--format=%x01%H %cI'];
+
   // [{ hash, date, changes: [{ status, paths }] }], newest first.
   function parseLog(text) {
     const commits = [];
@@ -515,6 +519,7 @@
     languageOf,
     LIZARD_EXTENSIONS,
     LIZARD_INSTALL,
+    LOG_ARGS,
     median,
     parseIgnoreRevs,
     parseLog,

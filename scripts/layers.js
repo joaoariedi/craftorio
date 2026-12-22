@@ -44,6 +44,7 @@ const ROOT = path.join(__dirname, '..');
 // and packages/shared/ (area `utility`). A domain file that needs more is a domain module (area `root`).
 const ENGINE_ROOT_UTILITIES = [
   'packages/engine/domains/workspace/legacy-env.js',
+  'packages/engine/domains/agents/learnings-inbox.js',
   'packages/engine/domains/cli/cli-config-dirs.js',
   'packages/engine/domains/cli/cli-models-cache.js',
   'packages/engine/domains/evidence/coverage-summary.js',
@@ -56,6 +57,7 @@ const ENGINE_ROOT_UTILITIES = [
   'packages/engine/domains/machine/pool.js',
   'packages/engine/domains/machine/shell.js',
   'packages/engine/domains/machine/tool-download.js',
+  'packages/engine/domains/machine/worker-client.js',
   'packages/engine/domains/project/lock-entries.js',
   'packages/engine/domains/project/npm-workspaces.js',
   'packages/engine/domains/run/run-owner.js',
@@ -67,6 +69,8 @@ const ENGINE_ROOT_UTILITIES = [
   'packages/engine/domains/security-store/security-store.js',
   'packages/engine/domains/session/app-sessions.js',
   'packages/engine/domains/session/session-cache.js',
+  'packages/engine/domains/workspace-files/atomic-state.js',
+  'packages/engine/domains/workspace-files/settings.js',
   'packages/engine/domains/workspace/app-root.js',
   'packages/engine/domains/workspace/json-schema.js',
   'packages/engine/domains/workspace/settings.js',
@@ -450,7 +454,6 @@ function frontEnginePaths(root = ROOT) {
 const MODULE_PATHS = {
   checks: [
     'engine/affected-tests.js',
-    'engine/agent-test-report.js',
     'engine/build-cache.js',
     'engine/cargo-affected.js',
     'engine/check-findings.js',
@@ -460,15 +463,17 @@ const MODULE_PATHS = {
     'engine/command-missing.js',
     'engine/deps-cache.js',
     'engine/e2e-wide.js',
+    'engine/flaky-tests.js',
     'engine/format-only.js',
     'engine/front-module-selection.js',
+    'engine/import-graph-worker.js',
+    'engine/import-graph.js',
+    'engine/json-file.js',
     'engine/measure-step.js',
     'engine/scenarios.js',
     'engine/server-commands.js',
     'engine/suite-command-line.js',
-    'engine/suite-counts.js',
     'engine/suite-environment.js',
-    'engine/suite-failures.js',
     'engine/suite-flaky.js',
     'engine/suite-last-green.js',
     'engine/suite-no-command.js',
@@ -482,9 +487,10 @@ const MODULE_PATHS = {
   ],
   // #177: the UI review's checks and the text helpers they read, and the secret redaction of the findings,
   // move down to evidence (domains/evidence/ui-review-checks.js re-exports the engine's file); the test and UI
-  // file patterns (test-ids.js, a leaf on shared) too, so project and evidence require nothing of checks for them
+  // file patterns (test-ids.js, a leaf on shared, and project-pages.js on it) too, so project and evidence require nothing of checks for them
   evidence: [
     'domains/mockup/',
+    'engine/project-pages.js',
     'engine/redact-baseline.js',
     'engine/source-text.js',
     'engine/test-ids.js',
@@ -499,14 +505,25 @@ const MODULE_PATHS = {
     'domains/machine/',
     'domains/workspace/app-root.js',
     'domains/workspace/legacy-env.js',
-    'domains/workspace/worker-client.js',
+    'engine/base-ref.js',
+    'engine/blocking.js',
     'engine/child-env.js',
     'engine/engine-git.js',
+    'engine/git-head.js',
+    'engine/login-path.js',
     'engine/machine-slot.js',
+    'engine/manifests.js',
     'engine/push-access.js',
+    'engine/read-once.js',
+    'engine/run-log.js',
     'engine/run/field-rules.js',
     'engine/simulation.js',
     'engine/task-list.js',
+  ],
+  // Workspace-local path checks, atomic state writes, and the learnings store built on them.
+  'workspace-files': [
+    'domains/agents/learnings-inbox.js',
+    'domains/machine/platform-paths.js',
   ],
   // #179: each front's engine side (fronts/<id>/: its areas, channels and domains) is its own module, `front-<id>`
   ...frontEnginePaths(),
@@ -514,7 +531,7 @@ const MODULE_PATHS = {
   po: ['domains/discovery/discovery-commit.js'],
   project: ['domains/discovery/', 'domains/local/', 'domains/seed/'],
   // #177: the agents' capabilities and the mock provider's plan are the providers' own; #584: their limits too
-  providers: ['engine/capabilities.js', 'engine/mock-interview.js', 'engine/mock-plan.js', 'engine/mock-tasks.js', 'engine/provider-limits.js', 'engine/providers.js'],
+  providers: ['engine/capabilities.js', 'engine/mock-interview.js', 'engine/mock-plan.js', 'engine/mock-spec.js', 'engine/mock-tasks.js', 'engine/provider-limits.js', 'engine/providers.js', 'engine/turn-account.js'],
   // #177: the push of local work (the base pushed, the issues it closes and the platform left open) is what a
   // release ships (releases.js re-exports it), so project requires no backlog file for it
   releases: ['domains/local/local-push.js'],
@@ -550,8 +567,13 @@ const MODULE_PATHS = {
     'engine/run/accounts.js',
     'engine/run/checkout.js',
     'engine/run/closing-issues.js',
+    'engine/run/corrections.js',
     'engine/run/context-allowance.js',
     'engine/run/costs.js',
+    'engine/run/delegation.js',
+    'engine/run/delivered-issues.js',
+    'engine/run/delivery-history.js',
+    'engine/run/first-agent.js',
     'engine/run/gate-shape.js',
     'engine/run/gates.js',
     'engine/run/human-text.js',
@@ -559,9 +581,14 @@ const MODULE_PATHS = {
     'engine/run/orchestrator-choice.js',
     'engine/run/outputs.js',
     'engine/run/pr-auto-merge.js',
+    'engine/run/pr-conflict.js',
+    'engine/run/pr-draft.js',
+    'engine/run/pr-evidence.js',
     'engine/run/pr-fix.js',
     'engine/run/pr-footer.js',
     'engine/run/pr-monitor-seed.js',
+    'engine/run/pr-template-default.js',
+    'engine/run/project-commands.js',
     'engine/run/rebase-guard.js',
     'engine/run/resume.js',
     'engine/run/schema-text.js',
@@ -583,13 +610,28 @@ const MODULE_PATHS = {
   service: ['service/'],
   ...serviceGroupPaths(),
   shared: ['../shared/'],
-  transport: ['bin/', 'control/', 'server/'],
+  // #714: suite evidence is parsed by both execution and read-only run analysis.
+  'test-output': [
+    'engine/agent-test-report.js',
+    'engine/output-lines.js',
+    'engine/suite-command-parts.js',
+    'engine/suite-counts.js',
+    'engine/suite-failures.js',
+  ],
+  // #975: engine-guard.js is the served process's parent: it starts the bin and stops its process tree;
+  // #1001: instance-identity.js is the identity it claims and gives to the engine
+  transport: [
+    'bin/',
+    'control/',
+    'domains/machine/engine-guard.js',
+    'domains/machine/instance-identity.js',
+    'server/',
+  ],
   // #177: cli-trust.js trusts the workspace's own folders (its layout): a workspace rule, not a platform one
   workspace: ['domains/account/', 'domains/cli/cli-trust.js', 'domains/session/'],
-  // #177: the git runner, the base ref, the closing trailer and the run's owner are what worktrees build on
+  // #177: the git runner, the closing trailer and the run's owner are what worktrees build on
   worktree: [
     'domains/run/run-owner.js',
-    'engine/base-ref.js',
     'engine/closing-trailer.js',
     'engine/git-exec.js',
     'engine/pr-review.js',

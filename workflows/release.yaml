@@ -40,8 +40,11 @@
 #           issue type, #280: Breaking changes / Features / Fixes / Performance / Other, `#n` per item) on top of each file of its `changelog` (the source first,
 #           then its translations; default <folder>/CHANGELOG.md), drafted from the changesets and the
 #           merged issues the version step read (an issue with no changeset from its title), committed
-#           on `release-fix-<run id>` before the suites. The Ship gate shows the section. No product:
-#           skipped. A simulation writes nothing and says what it would write.
+#           on `release-fix-<run id>` before the suites. The Ship gate shows the section. #685 No products:
+#           the repository is a single product, its root CHANGELOG.md gets the section (an `## [Unreleased]`
+#           section becomes it, its items kept, the merged issues added once); no CHANGELOG.md: none is
+#           created and the Ship gate says so. The notes saved in Code & Build › Releases (release_notes)
+#           are the ones written. A simulation writes nothing and says what it would write.
 # 1. unit:  a suite step (#177: no agent, no tokens): the project's WHOLE unit suite in the run's own
 #           worktree of the local base, every round.
 # 2. e2e:   a suite step: the project's end-to-end suite (`e2e_command`; skipped with `e2e_suite:
@@ -89,6 +92,10 @@
 #           ship commits nobody checked. Hold:
 #           the run ends, nothing is pushed or tagged; its branch keeps the version commit and a fix
 #           (the local base and origin are untouched), resume the run from this gate to ship later.
+#           #687 Remote and Fork modes on one branch: Ship never pushes the base; it opens the version's pull
+#           request to it (from release/<tag>), the run waits for the team's checks and merge (wait_approval), then
+#           tags the team's merge. The mode is the project's runs' (the app fills it, releases.js projectRunMode), and
+#           release_ci is wait when the repository has a CI file a version tag starts.
 # The release notes are edited in Code & Build › Releases until you ship; shipping records the
 # release there and marks its issues Released.
 # =============================================================================
@@ -146,6 +153,14 @@ inputs:
     options: { merge: "Merge", pull_request: "Pull request" }
     default: merge
     description: "How a version goes up to the production branch: merge (a protected branch refusing the push gets a pull request) or pull_request (a team working by pull request). The tag goes on once it landed."
+  # #613: the project's mode (filled by the app): Remote and Fork make the version from origin's work branch
+  mode:
+    label: "Mode"
+    type: string
+    enum: [local, remote, fork]
+    options: { local: "Local", remote: "Remote (pull request)", fork: "Fork + PR" }
+    default: local
+    description: "Local: the version is made from the local base branch (a remote that is ahead is asked about before the suites). Remote and Fork: from origin's work branch, fetched at the start; the local branch is not needed nor changed, except a fast-forward when it has nothing of its own."
   unit_command:
     label: "Unit test command"
     group: Tests
@@ -161,7 +176,7 @@ inputs:
     enum: [run, skip]
     default: run
     options: { run: Run, skip: "Skip (the project has none)" }
-    description: "Skip only for a project without an end-to-end suite: the unit suite alone then decides. A roadmap's cut line skips it when the project has no test:e2e script."
+    description: "Skip only for a project without an end-to-end suite: the unit suite alone then decides. A roadmap's cut line skips it when the project has no E2E script and no E2E framework (Playwright, Cypress)."
   e2e_command:
     label: "E2E command"
     group: Tests
@@ -171,17 +186,18 @@ inputs:
     default: ""
     show_if: "e2e_suite == 'run'"
     description: "The command that runs the whole E2E suite, run by the orchestrator (no agent). Empty: the project's own (its run defaults), else npm run test:e2e. After a fix, its failed feature files are passed to it first (npm/pnpm/yarn run <script>), then the whole suite."
-  # #218: every lane by default (the slow and WebGL scenarios a development run leaves out)
+  # #218: `all` adds the slow and WebGL scenarios a development run leaves out; #580: --all-lanes is Craftorio's own
+  # runner's, so `default` unless the release's start found that runner (releases.js e2eLanesInput)
   e2e_lanes:
     label: "E2E lanes"
     group: Tests
     project: true
     type: string
     enum: [all, default]
-    default: all
+    default: default
     show_if: "e2e_suite == 'run'"
     options: { all: "All lanes", default: "Default lanes" }
-    description: "All lanes: the command gets --all-lanes (scripts/e2e.js: the @slow and @webgl scenarios too). Default lanes: the command as is; a roadmap's cut line picks it when the project has no e2e-suites.json."
+    description: "Default lanes: the command as is. All lanes: the command gets --all-lanes (the slow and WebGL scenarios too), only for an E2E runner that knows the option; the Releases screen and a roadmap's cut line pick it for such a runner."
   # #222: the exploratory suite after the whole E2E suite (Craftorio: the onboarding battery in simulation).
   # Off by default (most projects have none: a missing script would read as a red suite); the Releases
   # screen and a roadmap's cut line turn it on for a project with a test:e2e:exploratory script.
@@ -242,6 +258,12 @@ inputs:
     type: string
     default: ""
     description: "#224: the titles of the issues merged since the last release, one \"#n Title\" line each, for the release notes (filled by the app; a commit's subject stands in for a missing one)."
+  # #685: the notes the owner saved in Code & Build › Releases (filled by the app only when edited there)
+  release_notes:
+    label: "Release notes"
+    type: string
+    default: ""
+    description: "#685: the release notes saved on the Releases screen, written as the changelog section instead of the drafted one (filled by the app when the owner edited them; empty: drafted from what merged)."
   time_budget_minutes:
     label: "E2E time budget (minutes)"
     group: Tests
@@ -267,7 +289,7 @@ providers:
 
 x-tools:
   # every supported language toolchain: the project's files say which one is used
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
 
 defaults:
   # the run's own git worktree of the local base
@@ -282,12 +304,13 @@ defaults:
 orchestrator:
   provider: claude
   model: claude-sonnet-5-5
-  # <workspace>/worktrees/<run_id>, detached at the LOCAL <base> (remote: false: origin/<base> is fetched only to compare);
+  # <workspace>/worktrees/<run_id>, detached at the LOCAL <base> in Local mode (origin/<base> is fetched only to
+  # compare, remote_ahead asks about it); #613 in Remote and Fork modes at origin/<base>, fetched at the start;
   # dependencies linked from the shared cache (#198)
   worktree:
     repo: "{{ inputs.repo_path }}"
     base: "{{ inputs.base_branch }}"
-    remote: false
+    remote: "{{ inputs.mode != 'local' }}"
   supervisor:
     enabled: true
     on_call: true
@@ -340,7 +363,7 @@ agents:
       push or tag, and never answer a gate. Work from the facts in your prompt; write in the
       language the Language line names, short, and say "unknown" rather than guess.
 
-  # #224: the release notes' summary line and pt-BR translation, in the notes step of a real run only.
+  # #224: the release notes' summary line and a translated changelog's section, in the notes step of a real run only.
   # Cheap by construction like the reviewer: one turn (about one Sonnet call per release), read-only,
   # the drafted sections in its prompt; a failed turn keeps the draft.
   notes_writer:
@@ -353,7 +376,7 @@ agents:
     system_prompt: |
       You write a product's release notes for its changelog from a drafted section per file: a
       one-line summary of the release for its users, the items reworded for users (each keeps its
-      `#n`), and the Brazilian Portuguese translation of a `.pt-BR.md` file. You only answer: never
+      `#n`), each file in its own language (a translated changelog gets the section's translation). You only answer: never
       edit, write, commit, push or tag. Never invent a change the draft does not list. Keep the
       draft's sections by type (Breaking changes, Features, Fixes, Performance, Other, or their
       translation): each item stays under the section of its issue's type.
@@ -370,11 +393,11 @@ agents:
 
 groups:
   - name: Regression
-    steps: [version, production_diverged, notes, unit, e2e, exploratory, suite_blocked, secret_scan, secret_found, secret_scan_error]
+    steps: [version, remote_ahead, production_diverged, notes, unit, e2e, exploratory, suite_blocked, secret_scan, secret_found, secret_scan_error]
   - name: Fix
     steps: [triage, fix_tests, fix, regression_failed]
   - name: Ship
-    steps: [review, ship, ship_failed, release_ci, release_ci_failed]
+    steps: [review, ship, ship_failed, wait_approval, release_pr_closed, release_ci, release_ci_failed]
 
 # -----------------------------------------------------------------------------
 steps:
@@ -391,11 +414,62 @@ steps:
     branch: "release-fix-{{ run_id }}"
     transitions:
       # #588: production changed by hand (commits on origin/<production> the run's branch lacks) is said before the
-      # suites
-      - when: "inputs.production_branch and inputs.production_branch != inputs.base_branch and (worktree_dir | git_only_on('origin/' ~ inputs.production_branch))"
+      # suites (#613: after remote_ahead when the team is also ahead, which then comes here)
+      # #613 `origin_at`: the run's reading of origin's work branch, so the Ship gate says only what came after it
+      # (remote_moved), not what the person chose to leave out at remote_ahead
+      - when: "inputs.production_branch and inputs.production_branch != inputs.base_branch and (worktree_dir | git_only_on('origin/' ~ inputs.production_branch)) and not (inputs.mode == 'local' and (worktree_dir | git_only_on('origin/' ~ inputs.base_branch)))"
+        set: &origin_at { origin_at: "{{ worktree_dir | git_rev('origin/' ~ inputs.base_branch) }}" }
         goto: production_diverged
+      # #613: Local mode with a remote that is ahead (the team merged on the platform): asked before anything is tested
+      - when: "inputs.mode == 'local' and (worktree_dir | git_only_on('origin/' ~ inputs.base_branch))"
+        set: *origin_at
+        goto: remote_ahead
       - when: "true"
+        set: *origin_at
         goto: notes
+
+  # #613: Local mode, origin's work branch has changes the local one has not (the team merged pull requests on the
+  # platform). Asked before anything is tested, never only in the log: bring them (a merge of origin/<base> into the
+  # release's branch, never forced, nothing pushed; then production is checked and the suites run on the result), or
+  # test the local branch as it is, or stop.
+  - id: remote_ahead
+    display: The team has new changes
+    type: human_approval
+    recommend: "bring: {% filter translated('engine.release_remote_ahead_recommend') %}bring them, so the version holds what the team already has.{% endfilter %}"
+    summary: "{% set n = worktree_dir | git_count_only_on('origin/' ~ inputs.base_branch) %}{% filter translated('engine.release_remote_ahead_summary', { count: n }) %}The team has {{ n }} {{ 'change' if n == 1 else 'changes' }} you do not have here.{% endfilter %}"
+    message: |
+      These changes are on origin/{{ inputs.base_branch }} and not on the local {{ inputs.base_branch }}:
+      {{ worktree_dir | git_only_on('origin/' ~ inputs.base_branch) }}
+      Bring them: merge origin/{{ inputs.base_branch }} into the release's branch (nothing is pushed now; a conflict changes nothing and says so), then the suites run on it.
+      Test the local one: the version is made from the local {{ inputs.base_branch }} without them; Ship pushes it only when origin has nothing it lacks.
+      Stop: end the run; nothing is merged, pushed or tagged.
+    choices:
+      - { id: bring, label: "Bring them", label_key: engine.release_remote_ahead_bring, help: "Merges them into the release's branch, never forced, nothing pushed; the suites run on the result.", help_key: engine.release_remote_ahead_bring_help }
+      - { id: local, label: "Test the local one", label_key: engine.release_remote_ahead_local, help: "Makes the version from the local branch as it is, without the team's changes.", help_key: engine.release_remote_ahead_local_help }
+      - { id: stop, label: Stop, label_key: engine.release_diverged_stop, help: "Ends the run: nothing is merged, pushed or tagged.", help_key: engine.release_diverged_stop_help }
+    # production changed by hand is still said before the suites (#588): production_diverged after the answer
+    transitions:
+      - when: "choice == 'bring' and inputs.production_branch and inputs.production_branch != inputs.base_branch and (worktree_dir | git_only_on('origin/' ~ inputs.production_branch))"
+        action: &bring_team "git merge-tree --write-tree HEAD origin/{{ inputs.base_branch | shell_quote }} && git merge --no-edit -m {{ ('Merge origin/' ~ inputs.base_branch ~ ' into the release') | shell_quote }} origin/{{ inputs.base_branch | shell_quote }}"
+        goto: production_diverged
+        on_error: remote_ahead
+        max_visits: 3
+        on_exhausted: end
+        status: failed
+      - when: "choice == 'bring'"
+        action: *bring_team
+        goto: notes
+        on_error: remote_ahead
+        max_visits: 3
+        on_exhausted: end
+        status: failed
+      - when: "choice == 'local' and inputs.production_branch and inputs.production_branch != inputs.base_branch and (worktree_dir | git_only_on('origin/' ~ inputs.production_branch))"
+        goto: production_diverged
+      - when: "choice == 'local'"
+        goto: notes
+      - when: "choice == 'stop'"
+        goto: end
+        status: cancelled
 
   # #588: the production branch has commits the work branch has not (somebody changed it by hand). Said before
   # anything runs, never overwritten nor forced: bring them into the release (a merge on the run's branch, refused
@@ -428,14 +502,16 @@ steps:
   # #224: the product's release notes, a new section of each of its `changelog` files (the source and its
   # translations), drafted from what the version step read before its command consumed the changesets:
   # one item per changeset, a merged issue with no changeset from its title. One commit on the run's
-  # branch, before the suites; the Ship gate shows the section. No product: skipped. A simulation writes
-  # nothing and says what it would write. Items take the issues' real titles (issue_titles); in a real
+  # branch, before the suites; the Ship gate shows the section. #685 No products: the root CHANGELOG.md (its
+  # Unreleased section becomes the version's); no CHANGELOG.md: none created, said. The owner's saved notes
+  # (release_notes) win over the draft and the agent. A simulation writes nothing and says what it would write. Items take the issues' real titles (issue_titles); in a real
   # run notes_writer writes the summary line and the translation (one paid call per release).
   - id: notes
     display: Release notes
     type: release_notes
     agent: notes_writer
     titles: "{{ inputs.issue_titles }}"
+    owner_notes: "{{ inputs.release_notes }}"
     branch: "release-fix-{{ run_id }}"
     transitions:
       - when: "true"
@@ -467,13 +543,13 @@ steps:
 
   # the E2E suite, once the unit suite is green: whole in round 1; after a fix, the feature files that
   # failed first, then the whole suite in the same visit when they pass (#324), unless nothing changed
-  # since the last whole run (#364). #218: every lane (`--all-lanes`: scripts/e2e.js sets
+  # since the last whole run (#364). #218: e2e_lanes `all` runs every lane (`--all-lanes`: scripts/e2e.js sets
   # CRAFTORIO_E2E_SLOW=1 and CRAFTORIO_E2E_WEBGL=1, so the @slow and @webgl scenarios a run leaves out
-  # run here); e2e_lanes `default` drops it for an E2E command that does not know the option
+  # run here); #580: any other E2E command runs as is
   - id: e2e
     display: E2E scenarios
     type: suite
-    command: '{{ inputs.e2e_command or "npm run test:e2e" }}{% if inputs.e2e_lanes != "default" %} -- --all-lanes{% endif %}'
+    command: '{{ inputs.e2e_command or "npm run test:e2e" }}{% if inputs.e2e_lanes == "all" %} -- --all-lanes{% endif %}'
     scope: failed
     timeout: "{{ inputs.time_budget_minutes }}m"
     base_check: false
@@ -574,10 +650,10 @@ steps:
       {{ steps.e2e.output | suite_failures }}
       Its whole output: {{ run_dir }}/{{ steps.e2e.output.log }} (read the failures from it, not the whole file); the
       failed scenarios' traces and screenshots are where the project's E2E config writes them.
-      {% elif vars.red_suite == 'exploratory' %}The exploratory suite (`{{ steps.exploratory.output.command }}`, round {{ steps.exploratory.visits }}: the onboarding battery in simulation, docs/agents/testing/exploratory.md) fails: {{ steps.exploratory.output.message }}
+      {% elif vars.red_suite == 'exploratory' %}The exploratory suite (`{{ steps.exploratory.output.command }}`, round {{ steps.exploratory.visits }}) fails: {{ steps.exploratory.output.message }}
       {{ steps.exploratory.output | suite_failures }}
       Its whole output: {{ run_dir }}/{{ steps.exploratory.output.log }} (read the failures from it, not the whole file); each
-      scenario's tags name the battery codes it covers (@C12, @P4…).
+      scenario's tags name what it covers.
       {% else %}The whole unit suite (`{{ steps.unit.output.command }}`, round {{ steps.unit.visits }}) fails: {{ steps.unit.output.message }}
       {{ steps.unit.output | suite_failures }}
       Its whole output: {{ run_dir }}/{{ steps.unit.output.log }} (read the failures from it, not the whole file).
@@ -707,10 +783,10 @@ steps:
       {{ steps.e2e.output | suite_failures }}
       Its whole output: {{ run_dir }}/{{ steps.e2e.output.log }} (read the failures from it, not the whole file); the
       failed scenarios' traces and screenshots are where the project's E2E config writes them.
-      {% elif vars.red_suite == 'exploratory' %}The exploratory suite (`{{ steps.exploratory.output.command }}`, round {{ steps.exploratory.visits }}: the onboarding battery in simulation, docs/agents/testing/exploratory.md) fails: {{ steps.exploratory.output.message }}
+      {% elif vars.red_suite == 'exploratory' %}The exploratory suite (`{{ steps.exploratory.output.command }}`, round {{ steps.exploratory.visits }}) fails: {{ steps.exploratory.output.message }}
       {{ steps.exploratory.output | suite_failures }}
       Its whole output: {{ run_dir }}/{{ steps.exploratory.output.log }} (read the failures from it, not the whole file); each
-      scenario's tags name the battery codes it covers (@C12, @P4…).
+      scenario's tags name what it covers.
       {% else %}The whole unit suite (`{{ steps.unit.output.command }}`, round {{ steps.unit.visits }}) fails: {{ steps.unit.output.message }}
       {{ steps.unit.output | suite_failures }}
       Its whole output: {{ run_dir }}/{{ steps.unit.output.log }} (read the failures from it, not the whole file).
@@ -845,6 +921,7 @@ steps:
       properties:
         release_summary: { type: string }
     save_as: { path: release-summary.md, content: "{{ output.release_summary }}" }
+    # #613: origin's work branch is read again when the Ship gate opens (its `remote_moved`, run/gates.js openGate)
     transitions:
       - when: "true"
         goto: ship
@@ -859,16 +936,22 @@ steps:
     report: "{{ steps.review.output.release_summary }}"
     # #588: to which branch the version goes (the production branch of a two-branch project) and what goes up
     ship_target: "{{ inputs.production_branch or inputs.base_branch }}"
-    goes_up: "{{ (worktree_dir | git_commits('origin/' ~ (inputs.production_branch or inputs.base_branch))) or inputs.history }}"
+    # #613: the changes and the issues they close since production (also before the first version), and "N changes are
+    # not in this version" when origin's work branch has commits the version has not. A simulation has no worktree (the
+    # repository itself): in Remote and Fork modes its version is origin's work branch, not the local checkout
+    goes_up: "{{ (worktree_dir | git_goes_up('origin/' ~ (inputs.production_branch or inputs.base_branch), 'origin/' ~ inputs.base_branch, ('origin/' ~ inputs.base_branch) if (inputs.mode and inputs.mode != 'local' and worktree_dir == inputs.repo_path) else 'HEAD')) or inputs.history }}"
+    # #613: what origin's work branch got while the suites ran (fetched on the way to this gate): Test again or ship
+    # what was tested
+    remote_moved: "{% set moved = worktree_dir | git_only_on('origin/' ~ inputs.base_branch, vars.origin_at) %}{% if moved %}{% set n = worktree_dir | git_count_only_on('origin/' ~ inputs.base_branch, vars.origin_at) %}{% filter translated('engine.release_remote_moved_summary', { base: inputs.base_branch, count: n }) %}origin/{{ inputs.base_branch }} got {{ n }} {{ 'change' if n == 1 else 'changes' }} while the suites ran.{% endfilter %}\n{{ moved }}{% endif %}"
     summary: |
-      {% set release_name = steps.version.output.tag or inputs.version or ('The release' | translated('engine.release_ship_the_release')) %}{% set suites = ('the unit suite is green' | translated('engine.release_ship_suites_unit')) if inputs.e2e_suite == 'skip' else (('the suites are green' | translated('engine.release_ship_suites_all')) if steps.exploratory.output else ('both suites are green' | translated('engine.release_ship_suites_both'))) %}{% if steps.fix.visits %}{% filter translated('engine.release_ship_what_after', { release: release_name, suites: suites, base: inputs.base_branch, rounds: steps.fix.visits }) %}{{ release_name }}: {{ suites }} on the local {{ inputs.base_branch }} after {{ steps.fix.visits }} fix round(s).{% endfilter %}{% else %}{% filter translated('engine.release_ship_what', { release: release_name, suites: suites, base: inputs.base_branch }) %}{{ release_name }}: {{ suites }} on the local {{ inputs.base_branch }}.{% endfilter %}{% endif %}
+      {% set release_name = steps.version.output.tag or inputs.version or ('The release' | translated('engine.release_ship_the_release')) %}{% set suites = ('the unit suite is green' | translated('engine.release_ship_suites_unit')) if inputs.e2e_suite == 'skip' else (('the suites are green' | translated('engine.release_ship_suites_all')) if steps.exploratory.output else ('both suites are green' | translated('engine.release_ship_suites_both'))) %}{% if inputs.mode and inputs.mode != 'local' %}{% if steps.fix.visits %}{% filter translated('engine.release_ship_what_after_remote', { release: release_name, suites: suites, base: inputs.base_branch, rounds: steps.fix.visits }) %}{{ release_name }}: {{ suites }} on origin/{{ inputs.base_branch }} as the run read it, after {{ steps.fix.visits }} fix round(s).{% endfilter %}{% else %}{% filter translated('engine.release_ship_what_remote', { release: release_name, suites: suites, base: inputs.base_branch }) %}{{ release_name }}: {{ suites }} on origin/{{ inputs.base_branch }} as the run read it.{% endfilter %}{% endif %}{% elif steps.fix.visits %}{% filter translated('engine.release_ship_what_after',{ release: release_name, suites: suites, base: inputs.base_branch, rounds: steps.fix.visits }) %}{{ release_name }}: {{ suites }} on the local {{ inputs.base_branch }} after {{ steps.fix.visits }} fix round(s).{% endfilter %}{% else %}{% filter translated('engine.release_ship_what', { release: release_name, suites: suites, base: inputs.base_branch }) %}{{ release_name }}: {{ suites }} on the local {{ inputs.base_branch }}.{% endfilter %}{% endif %}
       Unit: {{ steps.unit.output.message | one_line(160) }}
       E2E: {{ 'skipped (the project has no E2E suite)' if inputs.e2e_suite == 'skip' else (steps.e2e.output.message | one_line(160)) }}
       Exploratory: {{ 'skipped' if (inputs.e2e_suite == 'skip' or inputs.exploratory_suite == 'skip' or not steps.exploratory.output) else (steps.exploratory.output.message | one_line(160)) }}
       {% if steps.secret_scan.output and steps.secret_scan.output.status == 'skipped' %}{{ steps.secret_scan.output.message | one_line(160) }}{% endif %}
     message: |
       {% if steps.review.output and not steps.review.output.release_summary %}The release summary is missing: its step failed ({{ steps.review.output.error | one_line(200) }}); the run's chat has the rounds.
-      {% endif %}Release {{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }}: the whole unit suite {{ 'passes (the E2E suite was skipped: the project has none)' if inputs.e2e_suite == 'skip' else 'and the whole E2E suite pass' }} on the local {{ inputs.base_branch }}.
+      {% endif %}Release {{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }}: the whole unit suite {{ 'passes (the E2E suite was skipped: the project has none)' if inputs.e2e_suite == 'skip' else 'and the whole E2E suite pass' }} on {{ ('origin/' ~ inputs.base_branch ~ ' as the run read it') if (inputs.mode and inputs.mode != 'local') else ('the local ' ~ inputs.base_branch) }}.
       {% if steps.version.output.tag and inputs.version and steps.version.output.tag != inputs.version %}Tag: Ship creates `{{ steps.version.output.tag }}`, the form of the repository's {{ 'product tags' if steps.version.output.product else 'existing tags' }} (the release was named `{{ inputs.version }}`).
       {% endif %}Unit: {{ steps.unit.output.message }}
       {% if inputs.e2e_suite != 'skip' %}E2E: {{ steps.e2e.output.message }}{% endif %}
@@ -879,6 +962,7 @@ steps:
       {% endif %}{% if steps.version.output.missing_changesets | length %}Merged issues of {{ steps.version.output.product }} with no changeset (listed in the notes from their titles): #{{ steps.version.output.missing_changesets | join(', #') }}. You can ship anyway.
       {% endif %}{% if steps.notes.output.notes %}
       {{ steps.notes.output.notes }}
+      {% elif steps.notes.output.message %}Release notes: {{ steps.notes.output.message | one_line(300) }}
       {% endif %}
       {% if steps.fix.visits %}
       {{ 'A regression was fixed' if vars.red_suite else 'The secret scan\'s findings were handled' }} on branch `release-fix-{{ run_id }}` ({{ steps.fix.visits }} round(s)): {{ steps.fix.output.summary }}
@@ -893,29 +977,48 @@ steps:
       Not on origin yet:
       {{ worktree_dir | git_commits('origin/' ~ inputs.base_branch) }}
       The release history's notes are in Code & Build › Releases: edit them there before you ship.{% if steps.notes.output.written %} The changelog section above is committed on `release-fix-{{ run_id }}`: to change it before it ships, Hold, commit your edit of {{ steps.notes.output.files | join(', ') }} on that branch and resume the run from this gate.{% endif %}
-      {% set branch_has = (['the version commit'] if steps.version.output.written else []).concat(['the release notes'] if steps.notes.output.written else []).concat(['the fix'] if (steps.fix.visits or steps.fix_tests.visits) else []) | join(' and ') %}Ship: {% if branch_has %}merge {{ branch_has }} into the local {{ inputs.base_branch }}, {% endif %}push the local {{ inputs.base_branch }} to origin{% if inputs.production_branch and inputs.production_branch != inputs.base_branch and inputs.production_landing == 'pull_request' %}, open a pull request from {{ inputs.base_branch }} to {{ inputs.production_branch }} with exactly that commit (the run then waits: merge it and Try again){% elif inputs.production_branch and inputs.production_branch != inputs.base_branch %}, take exactly that commit up to {{ inputs.production_branch }} (never forced: a {{ inputs.production_branch }} changed by hand is said, not overwritten){% endif %} and tag it `{{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }}`{% if inputs.production_branch and inputs.production_branch != inputs.base_branch %} on {{ inputs.production_branch }}{% endif %}{% if inputs.build_command %}, then run `{{ inputs.build_command }}`{% endif %}.
+      {% set branch_has = (['the version commit'] if steps.version.output.written else []).concat(['the release notes'] if steps.notes.output.written else []).concat(['the fix'] if (steps.fix.visits or steps.fix_tests.visits) else []) | join(' and ') %}Ship: {% if inputs.mode and inputs.mode != 'local' and not (inputs.production_branch and inputs.production_branch != inputs.base_branch) %}push the tested commit from the run's own copy to release/{{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }} and open the version's pull request to {{ inputs.base_branch }} (never pushed to {{ inputs.base_branch }} itself); the run then waits for the team's checks and merge and tags the merged commit{% elif inputs.mode and inputs.mode != 'local' %}push the tested commit from the run's own copy to origin/{{ inputs.base_branch }} (never forced; the local {{ inputs.base_branch }} only moves by a fast-forward){% else %}{% if branch_has %}merge {{ branch_has }} into the local {{ inputs.base_branch }}, {% endif %}push the local {{ inputs.base_branch }} to origin{% endif %}{% if inputs.production_branch and inputs.production_branch != inputs.base_branch and inputs.production_landing == 'pull_request' %}, open a pull request from {{ inputs.base_branch }} to {{ inputs.production_branch }} with exactly that commit ({% if inputs.mode and inputs.mode != 'local' %}the run then waits for the team's approval and sees the merge by itself{% else %}the run then waits: merge it and Try again{% endif %}){% elif inputs.production_branch and inputs.production_branch != inputs.base_branch %}, take exactly that commit up to {{ inputs.production_branch }} (never forced: a {{ inputs.production_branch }} changed by hand is said, not overwritten){% endif %} and tag it `{{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }}`{% if inputs.production_branch and inputs.production_branch != inputs.base_branch %} on {{ inputs.production_branch }}{% endif %}{% if inputs.build_command %}, then run `{{ inputs.build_command }}`{% endif %}.
+      {% set origin_ahead = worktree_dir | git_count_only_on('origin/' ~ inputs.base_branch) %}{% if (not inputs.mode or inputs.mode == 'local') and origin_ahead %}Ship is refused while origin/{{ inputs.base_branch }} has {{ origin_ahead }} change(s) this version has not (the push of the local {{ inputs.base_branch }} would be refused): Test again brings them first.
+      {% endif %}Test again: bring what origin/{{ inputs.base_branch }} got since into the release's branch and run the suites again; nothing is pushed now.
       Hold: end the run; nothing is pushed or tagged{% if branch_has %} (the branch keeps {{ branch_has }}: resume the run from this gate to ship it later){% endif %}.
     diff_base: "{{ inputs.base_branch }}"
     choices:
-      - { id: ship, label: Ship, label_key: engine.release_ship_ship, help: "{% if inputs.production_branch and inputs.production_branch != inputs.base_branch and inputs.production_landing == 'pull_request' %}Pushes the local {{ inputs.base_branch }} and opens a pull request from {{ inputs.base_branch }} to {{ inputs.production_branch }}; once it is merged, Try again tags {{ inputs.production_branch }}.{% elif inputs.production_branch and inputs.production_branch != inputs.base_branch %}Pushes the local {{ inputs.base_branch }}, takes that commit up to {{ inputs.production_branch }} and tags it there; the release's issues become Released.{% else %}Pushes the local {{ inputs.base_branch }} to origin and tags it; the release's issues become Released.{% endif %}", help_key: "engine.release_ship_ship_help{{ ('_pull_request' if inputs.production_landing == 'pull_request' else '_production') if (inputs.production_branch and inputs.production_branch != inputs.base_branch) else '' }}", help_params: { base: "{{ inputs.base_branch }}", production: "{{ inputs.production_branch }}" } }
+      # #613: "Ship what was tested" when origin's work branch moved while the suites ran (the gate's remote_moved);
+      # Remote and Fork modes ship from the run's own copy (the `_remote` helps)
+      - { id: ship, label: Ship, label_key: "engine.release_ship_ship{{ '_what_was_tested' if (worktree_dir | git_count_only_on('origin/' ~ inputs.base_branch, vars.origin_at)) else '' }}", help: "{% if inputs.mode and inputs.mode != 'local' %}{% if inputs.production_branch and inputs.production_branch != inputs.base_branch and inputs.production_landing == 'pull_request' %}Pushes the tested commit from the run's own copy and opens the version's pull request from {{ inputs.base_branch }} to {{ inputs.production_branch }}; the run waits for the team's approval and tags {{ inputs.production_branch }} once it is merged.{% elif inputs.production_branch and inputs.production_branch != inputs.base_branch %}Pushes the tested commit from the run's own copy to origin/{{ inputs.base_branch }}, takes it up to {{ inputs.production_branch }} and tags it there; the local {{ inputs.base_branch }} only moves by a fast-forward.{% else %}Opens the version's pull request to {{ inputs.base_branch }} from the run's own copy (never a push to {{ inputs.base_branch }}); the run waits for the team's checks and merge, then tags the merged commit.{% endif %}{% elif inputs.production_branch and inputs.production_branch != inputs.base_branch and inputs.production_landing == 'pull_request' %}Pushes the local {{ inputs.base_branch }} and opens a pull request from {{ inputs.base_branch }} to {{ inputs.production_branch }}; once it is merged, Try again tags {{ inputs.production_branch }}.{% elif inputs.production_branch and inputs.production_branch != inputs.base_branch %}Pushes the local {{ inputs.base_branch }}, takes that commit up to {{ inputs.production_branch }} and tags it there; the release's issues become Released.{% else %}Pushes the local {{ inputs.base_branch }} to origin and tags it; the release's issues become Released.{% endif %}", help_key: "engine.release_ship_ship_help{{ ('_pull_request' if inputs.production_landing == 'pull_request' else '_production') if (inputs.production_branch and inputs.production_branch != inputs.base_branch) else '' }}{{ '_remote' if (inputs.mode and inputs.mode != 'local') else '' }}", help_params: { base: "{{ inputs.base_branch }}", production: "{{ inputs.production_branch }}" } }
+      - { id: test_again, label: "Test again", label_key: engine.release_ship_test_again, help: "Brings what origin got since into the release's branch and runs the suites again; nothing is pushed now.", help_key: engine.release_ship_test_again_help }
       - { id: hold, label: Hold, label_key: releases.hold, help: "Ends the run: nothing is pushed or tagged. Stages after the roadmap's cut line keep waiting.", help_key: engine.release_ship_hold_help }
     transitions:
+      # #613 Remote/Fork with a production reached by pull request: Ship pushes the tested commit from the run's own
+      # copy and opens the version's pull request; the run then waits for the team's approval (wait_approval)
+      - when: "choice == 'ship' and inputs.mode and inputs.mode != 'local' and inputs.production_landing == 'pull_request' and inputs.production_branch and inputs.production_branch != inputs.base_branch"
+        ship: &ship { tag: "{{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }}", build: "{{ inputs.build_command }}", production: "{{ inputs.production_branch }}", landing: "{{ 'pull_request' if (inputs.mode and inputs.mode != 'local' and not (inputs.production_branch and inputs.production_branch != inputs.base_branch)) else inputs.production_landing }}" }
+        goto: wait_approval
+        on_error: ship_failed
+      # #687 Remote/Fork on one branch: the version never goes straight to the base (a protected base refuses it, an
+      # open one would bypass the team's rule): Ship pushes it to release/<tag> and opens its pull request to the base;
+      # the run waits for the team's checks and merge (wait_approval), then tags the team's merge
+      - when: "choice == 'ship' and inputs.mode and inputs.mode != 'local' and not (inputs.production_branch and inputs.production_branch != inputs.base_branch)"
+        ship: *ship
+        goto: wait_approval
+        on_error: ship_failed
       # the worktree has commits the local base has not (a fix of any round): they are what the
-      # suites passed on, so they merge before the push
+      # suites passed on, so they merge before the push (Local mode only, #613: Remote and Fork ship from the run's
+      # own copy of origin's work branch, the local base is not needed nor changed)
       # #630: with release_ci wait, the run then waits for the release CI the tag starts (release_ci)
       # #588 keep_merges: a local base that moved meanwhile is merged into the branch, never rebased:
       # a rebase would replay the production commits "Bring them" merged as copies (diverged again)
-      - when: "choice == 'ship' and inputs.release_ci == 'wait' and (worktree_dir | git_commits(inputs.base_branch))"
+      - when: "choice == 'ship' and inputs.release_ci == 'wait' and (not inputs.mode or inputs.mode == 'local') and (worktree_dir | git_commits(inputs.base_branch))"
         merge: local
         keep_merges: true
-        ship: &ship { tag: "{{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }}", build: "{{ inputs.build_command }}", production: "{{ inputs.production_branch }}", landing: "{{ inputs.production_landing }}" }
+        ship: *ship
         goto: release_ci
         on_error: ship_failed
       - when: "choice == 'ship' and inputs.release_ci == 'wait'"
         ship: *ship
         goto: release_ci
         on_error: ship_failed
-      - when: "choice == 'ship' and (worktree_dir | git_commits(inputs.base_branch))"
+      - when: "choice == 'ship' and (not inputs.mode or inputs.mode == 'local') and (worktree_dir | git_commits(inputs.base_branch))"
         merge: local
         keep_merges: true
         ship: *ship
@@ -925,6 +1028,12 @@ steps:
         ship: *ship
         goto: end
         on_error: ship_failed
+      # #613 Test again: what origin's work branch got while the suites ran is merged into the release's branch
+      # (never forced, nothing pushed; a conflict changes nothing and comes back here), then the suites run again
+      - when: "choice == 'test_again'"
+        action: *bring_team
+        goto: unit
+        on_error: ship
       - when: "choice == 'hold'"
         goto: end
         status: cancelled
@@ -935,17 +1044,29 @@ steps:
     type: human_approval
     recommend: "retry: {% filter translated('engine.release_ship_failed_recommend') %}part of the release is out; trying again finishes the rest.{% endfilter %}"
     # #588: a version waiting for its pull request to production is an expected stop, said as such
-    summary: "{% if action_error and action_error.code == 'pull_request' %}{% filter translated('engine.release_ship_waits_pull_request_summary', { production: inputs.production_branch }) %}The version waits for its pull request to {{ inputs.production_branch }}: merge it, then Try again.{% endfilter %}{% else %}{% filter translated('engine.release_ship_failed_summary') %}The release was not shipped completely.{% endfilter %}{% endif %}"
+    summary: "{% if action_error and action_error.code == 'pull_request' %}{% filter translated('engine.release_ship_waits_pull_request_summary', { production: inputs.production_branch }) %}The version waits for its pull request to {{ inputs.production_branch }}: merge it, then Try again.{% endfilter %}{% elif action_error and action_error.code == 'origin_ahead' %}{% filter translated('engine.release_ship_origin_ahead_summary', { base: inputs.base_branch }) %}origin/{{ inputs.base_branch }} has changes this version has not: Test again brings them; nothing was pushed.{% endfilter %}{% else %}{% filter translated('engine.release_ship_failed_summary') %}The release was not shipped completely.{% endfilter %}{% endif %}"
     message: |
       The release was not shipped completely: {{ action_error.message if action_error else 'unknown error' }}
       Try again: {% if worktree_dir | git_commits(inputs.base_branch) %}merge the run's branch ({{ (['the version commit, ' ~ steps.version.output.change] if steps.version.output.written else []).concat(['the fix'] if steps.fix.visits else []) | join(' and ') or 'its commits' }}) into the local {{ inputs.base_branch }}, {% endif %}push the local {{ inputs.base_branch }}{% if inputs.production_branch and inputs.production_branch != inputs.base_branch %}, take it up to {{ inputs.production_branch }}{% endif %} and the tag again (what already went out is kept: a {{ inputs.production_branch or inputs.base_branch }} already at the release's commit only gets the tag){% if inputs.build_command %}, then the build{% endif %}.
+      Test again: bring what origin/{{ inputs.base_branch }} got since into the release's branch and run the suites again (#613: Local mode's Ship is refused while origin has changes the version has not); nothing is pushed now.
       Stop: end the run as failed; what was not pushed stays local.
     choices:
       - { id: retry, label: "Try again", label_key: engine.check_environment_retry, help: "Runs Ship again; safe to repeat: a push or a tag already on origin is left as it is.", help_key: engine.release_ship_failed_retry_help }
+      - { id: test_again, label: "Test again", label_key: engine.release_ship_test_again, help: "Brings what origin got since into the release's branch and runs the suites again; nothing is pushed now.", help_key: engine.release_ship_test_again_help }
       - { id: stop,  label: "Stop the run as failed", label_key: engine.check_environment_stop, help: "Ends the run as failed; nothing more is pushed.", help_key: engine.release_ship_failed_stop_help }
     transitions:
+      # #613: the version's pull request again, then the wait for the team
+      - when: "choice == 'retry' and inputs.mode and inputs.mode != 'local' and inputs.production_landing == 'pull_request' and inputs.production_branch and inputs.production_branch != inputs.base_branch"
+        ship: *ship
+        goto: wait_approval
+        on_error: ship_failed
+      # #687: a one-branch Remote / Fork version's pull request again
+      - when: "choice == 'retry' and inputs.mode and inputs.mode != 'local' and not (inputs.production_branch and inputs.production_branch != inputs.base_branch)"
+        ship: *ship
+        goto: wait_approval
+        on_error: ship_failed
       # the fix is not merged yet (the merge itself failed)
-      - when: "choice == 'retry' and inputs.release_ci == 'wait' and (worktree_dir | git_commits(inputs.base_branch))"
+      - when: "choice == 'retry' and inputs.release_ci == 'wait' and (not inputs.mode or inputs.mode == 'local') and (worktree_dir | git_commits(inputs.base_branch))"
         merge: local
         keep_merges: true
         ship: *ship
@@ -955,7 +1076,7 @@ steps:
         ship: *ship
         goto: release_ci
         on_error: ship_failed
-      - when: "choice == 'retry' and (worktree_dir | git_commits(inputs.base_branch))"
+      - when: "choice == 'retry' and (not inputs.mode or inputs.mode == 'local') and (worktree_dir | git_commits(inputs.base_branch))"
         merge: local
         keep_merges: true
         ship: *ship
@@ -964,6 +1085,55 @@ steps:
       - when: "choice == 'retry'"
         ship: *ship
         goto: end
+        on_error: ship_failed
+      # #613: origin's work branch has changes the version has not (Local mode's push is refused): bring them, test again
+      - when: "choice == 'test_again'"
+        action: *bring_team
+        goto: unit
+        on_error: ship_failed
+      - when: "choice == 'stop'"
+        goto: end
+        status: failed
+
+  # #613: a version going up by pull request waits for the team's approval (a wait, not a failure). The link is the
+  # one the platform's CLI returned when Ship opened it (ctx.release.pr_url), never an agent's answer. The merge is
+  # seen by itself (pr_monitor, #809) and only puts the tag on it; a closed pull request is asked about.
+  - id: wait_approval
+    type: pr_monitor
+    display: Waiting for the team's approval
+    target: "{{ release.pr_url }}"
+    # the team approves and merges the version: never the project's auto-merge (nor its squash)
+    auto_merge: false
+    transitions:
+      - when: "output.state == 'merged' and inputs.release_ci == 'wait'"
+        ship: *ship
+        goto: release_ci
+        on_error: ship_failed
+      - when: "output.state == 'merged'"
+        ship: *ship
+        goto: end
+        on_error: ship_failed
+      - when: "output.state == 'closed'"
+        goto: release_pr_closed
+
+  # #613: the version's pull request was closed (refused) without its merge: open it again, or stop. A decision gate:
+  # Try again ships, so only the owner answers it.
+  - id: release_pr_closed
+    display: Version's pull request closed
+    type: human_approval
+    recommend: "stop: {% filter translated('engine.release_pr_closed_summary') %}The version's pull request was closed without merging.{% endfilter %}"
+    summary: "{% filter translated('engine.release_pr_closed_summary') %}The version's pull request was closed without merging.{% endfilter %}"
+    message: |
+      The version's pull request {{ release.pr_url }} was closed without merging: nothing went up to {{ inputs.production_branch if (inputs.production_branch and inputs.production_branch != inputs.base_branch) else inputs.base_branch }} and no tag was put.
+      Try again: open the version's pull request again and wait for the team.
+      Stop: end the run as failed; nothing more is pushed.
+    choices:
+      - { id: retry, label: "Try again", label_key: engine.check_environment_retry, help: "Runs Ship again: opens the version's pull request again and waits for it.", help_key: engine.release_pr_closed_retry_help }
+      - { id: stop, label: "Stop the run as failed", label_key: engine.check_environment_stop, help: "Ends the run as failed; nothing more is pushed and no tag is put.", help_key: engine.release_pr_closed_stop_help }
+    transitions:
+      - when: "choice == 'retry'"
+        ship: *ship
+        goto: wait_approval
         on_error: ship_failed
       - when: "choice == 'stop'"
         goto: end
@@ -991,7 +1161,6 @@ steps:
       required: [ci_status]
       properties:
         ci_status:   { type: string, enum: [pending, failed, success] }
-        run_url:     { type: string }
         failure_log: { type: string }
     transitions:
       - when: "output.ci_status == 'success'"
@@ -1006,10 +1175,12 @@ steps:
     type: human_approval
     recommend: "reject: {% filter translated('engine.release_release_ci_failed_recommend') %}the release CI is red; the tag stays unpublished.{% endfilter %}"
     kind: escalation   # the supervisor on call tries first
+    # #613: the tag's CI run read from the platform when the gate opens (release.ci_run), never the agent's answer
+    ci_run: "{{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }}"
     summary: "{% filter translated('engine.gate_release_ci_failed_summary', { tag: steps.version.output.tag or inputs.version or ('release-' ~ run_id) }) %}The release CI of {{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }} did not pass.{% endfilter %}"
     message: |
       The release CI for `{{ steps.version.output.tag or inputs.version or ('release-' ~ run_id) }}` did not pass (status: {{ steps.release_ci.output.ci_status }}).
-      {% if steps.release_ci.output.run_url %}Run: {{ steps.release_ci.output.run_url }}
+      {% if release.ci_run and release.ci_run.url %}Run: {{ release.ci_run.url }}{% if release.ci_run.conclusion or release.ci_run.status %} ({{ release.ci_run.conclusion or release.ci_run.status }}){% endif %}
       {% endif %}Last error: {{ steps.release_ci.output.failure_log or '(none reported)' }}
       Approve: check the release CI again (after a re-run). Reject: end the run as failed (the tag stays on the remote).
     transitions:

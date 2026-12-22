@@ -17,6 +17,7 @@ Feature: A project's workflows, as cards on its Settings tab
     When I open "Projects" in the sidebar
     And I open the project "demo-app" from the Projects screen
     And I open the "Settings" project tab
+    And I open the "Workflows" section of the project settings
     Then the project's Workflows block shows exactly the cards "feature" and "fix"
     And the project's Workflows block lists no workflow as a checkbox
     And the workflow card "feature" has the "Default" badge
@@ -31,6 +32,7 @@ Feature: A project's workflows, as cards on its Settings tab
     When I open "Projects" in the sidebar
     And I open the project "demo-app" from the Projects screen
     And I open the "Settings" project tab
+    And I open the "Workflows" section of the project settings
     And I click "+ Add a workflow" in the project's Workflows block
     Then the add-a-workflow dialog offers "issue" and "refactor"
     And the add-a-workflow dialog does not offer "feature" or "fix"
@@ -45,6 +47,7 @@ Feature: A project's workflows, as cards on its Settings tab
     And I open "Projects" in the sidebar
     And I open the project "demo-app" from the Projects screen
     And I open the "Settings" project tab
+    And I open the "Workflows" section of the project settings
     Then the project's Workflows block shows exactly the cards "feature", "fix" and "refactor"
 
   @issue-729
@@ -54,6 +57,7 @@ Feature: A project's workflows, as cards on its Settings tab
     When I open "Projects" in the sidebar
     And I open the project "demo-app" from the Projects screen
     And I open the "Settings" project tab
+    And I open the "Workflows" section of the project settings
     Then the project's Workflows block says "No workflow yet"
     And the project's Workflows block shows no workflow card
     And the project's Workflows block offers "+ Add a workflow"

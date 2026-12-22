@@ -8,6 +8,7 @@
 const {
   checkCommitMessages,
   commitConvention,
+  commitSubjectMax,
   parseCommitMessage,
 } = require('./conventional-commits');
 const {
@@ -53,14 +54,16 @@ async function wipCommits({ dir, base, own = null }) {
     .filter((c) => isWipSubject(c.subject));
 }
 
-// #425: why cleanHistory refuses the merge agent's messages, null when they can be used
-function cleanMessagesProblem(commits, convention) {
+// #425: why cleanHistory refuses the merge agent's messages, null when they can be used; #703: a subject longer than
+// the project's limit (conventional-commits.js commitSubjectMax) is refused too, so the engine's own squashed commit
+// never turns the team's commit subject check red
+function cleanMessagesProblem(commits, convention, subjectMax) {
   if (!Array.isArray(commits) || !commits.length) return 'no clean commits were given';
   const messages = commits.map((c) => String(c?.message || '').replace(/\r\n?/g, '\n').trim());
   if (messages.some((m) => !m)) return 'a clean commit has no message';
   const wip = messages.find((m) => isWipSubject(m.split('\n')[0]));
   if (wip) return `"${wip.split('\n')[0]}" is itself a work-in-progress message`;
-  const check = checkCommitMessages(messages, { convention });
+  const check = checkCommitMessages(messages, { convention, subjectMax });
   return check.status === 'pass' ? null : check.findings.join(' ');
 }
 
@@ -89,7 +92,7 @@ async function cleanHistory({ dir, base, commits, own = null, log = () => {} }) 
   if (!fork) return refused(`${branch} has no common commit with ${base}`);
   const list = String(await git(['rev-list', '--reverse', '--topo-order', ...(own?.revs?.length ? own.revs : [`${fork}..HEAD`])], dir)).split('\n').filter(Boolean);
   if (!list.length) return { status: 'unchanged', branch };
-  const problem = cleanMessagesProblem(commits, commitConvention(dir));
+  const problem = cleanMessagesProblem(commits, commitConvention(dir), commitSubjectMax(dir));
   if (problem) return refused(problem);
   const head = list[list.length - 1];
   if (head !== await git(['rev-parse', 'HEAD'], dir)) return refused(`the run's commits of ${branch} do not end at its tip`);

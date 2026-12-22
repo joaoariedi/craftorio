@@ -87,7 +87,7 @@ test('the test writer is told where a front test goes', () => {
   const docs = [read('docs/agents/testing.md'),
     ...fs.readdirSync(docsDir).filter((f) => f.endsWith('.md')).map((f) => read(`docs/agents/testing/${f}`))].join('\n');
   const where = /fronts\/<front>\/test\/<suite>\//;
-  assert.match(read('skills/unit-test-writer-js/SKILL.md'), where);
-  assert.match(read('skills/e2e-test-writer-js/SKILL.md'), where);
+  // #580: the skills point at the project's placement doc; the front folder is this repository's rule, in its docs
+  assert.match(read('skills/unit-test-writer-js/SKILL.md'), /placement doc/);
   assert.match(docs, where);
 });

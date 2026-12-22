@@ -163,8 +163,8 @@ function seed({ appDir, args, ws, project, projects }) {
   demoTypeChoices(ws, projects, project);
 }
 
-// #254: one menu entry per tab
-const open = ({ args, click }) => click(`.nav-item[data-view="workflows"][data-tab="${args.tab || 'runs'}"]`);
+// by its name and tab: only Runs and Definitions have a menu entry (#622), Builder and Pipelines are tabs of the screen
+const open = ({ args, js }) => js(`showView("workflows", { tab: ${JSON.stringify(args.tab || 'runs')} })`);
 
 module.exports = {
   demoChildRuns,

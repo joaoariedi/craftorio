@@ -16,9 +16,12 @@ const { minutes, stallWatch } = require('./suite-stall');
 // what a timed-out suite had not finished.
 function runningTestFiles(procs, cwd) {
   const files = new Set();
+  // macOS: the processes show the real path (/private/var/…) of a folder reached through a link (/var/…)
+  let real = cwd;
+  try { real = require('fs').realpathSync(cwd); } catch { /* the folder is gone */ }
   for (const p of procs) {
     const found = String(p.cmd || '').match(TEST_FILE) || [];
-    if (found.length === 1) files.add(fileOf(found[0], cwd));
+    if (found.length === 1) files.add(fileOf(found[0], real !== cwd && found[0].startsWith(real) ? real : cwd));
   }
   return [...files].sort();
 }
@@ -70,6 +73,7 @@ function runCommand({ command, cwd, env, timeoutMs, stallMs = null, pollMs = nul
     child.stderr?.on('data', (d) => { watch?.touch(); out.write(d); });
     const timer = Number.isFinite(timeoutMs) && timeoutMs > 0 ? setTimeout(() => cut(false), timeoutMs) : null;
     signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) stop(); // #657: aborted before the command started: the event never comes
     const done = async (code, err) => {
       if (finished) return;
       finished = true;

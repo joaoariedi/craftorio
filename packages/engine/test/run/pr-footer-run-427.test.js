@@ -128,3 +128,63 @@ test('#427 a resumed run keeps the footer choice its start recorded (resumeSpec)
   assert.equal(run.ctx.pr_footer?.enabled, false);
   assert.equal(hasFooter(promptOf(run, 'pr_open', 'none')), false);
 });
+
+test('#846 a project without a template gets the localized default in memory', (t) => {
+  const dir = tmp(t);
+  const { buildPrBody, prTemplate } = require('../../engine/run/pr-footer');
+  const body = buildPrBody({
+    template: prTemplate(dir),
+    language: 'pt-BR',
+    issues: [90, 91, 92],
+    parts: {
+      summary: 'O menu ganha relatórios semanais.',
+      tests: 'CI pendente. 33 testes de evidência passaram.\nNão testado nesta etapa.',
+      coverage: Array.from({ length: 10 }, (_, i) => i === 9
+        ? { criterion: 'R10', evidence: 'O teste de leitura passou', gap: 'Conferir a captura em 1366 px' }
+        : { criterion: 'R' + (i + 1), evidence: 'reports.test.js verifica o critério' }),
+    },
+  });
+  assert.match(body, /^## O que muda para quem usa/m);
+  assert.match(body, /33 testes de evidência passaram/);
+  for (let i = 1; i <= 9; i++) assert.ok(body.includes('| R' + i + ' | reports.test.js verifica o critério |'));
+  assert.match(body, /\| R10 \| O teste de leitura passou<br>Conferir a captura em 1366 px \|/);
+  assert.match(body, /Consulte as checagens deste PR\/MR/);
+  assert.doesNotMatch(body, /CI pendente|Não testado nesta etapa/);
+  for (const number of [90, 91, 92]) assert.ok(body.includes('Closes #' + number));
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('#846 the repository template keeps its headings, checklist and priority', (t) => {
+  const dir = tmp(t);
+  const file = path.join(dir, 'pull_request_template.md');
+  const template = '## Project description\n\n## Verification notes\n\n- [ ] Manual follow-up\n\n## Related issues\n';
+  fs.writeFileSync(file, template);
+  const { buildPrBody, prTemplate } = require('../../engine/run/pr-footer');
+  const body = buildPrBody({
+    template: prTemplate(dir),
+    language: 'en',
+    issues: [846],
+    parts: { summary: 'The weekly report opens from the menu.', tests: '33 tests passed.' },
+  });
+  assert.deepEqual(body.match(/^## .+$/gm), ['## Project description', '## Verification notes', '## Related issues']);
+  assert.match(body, /## Verification notes\n\n33 tests passed\.\n\nSee this request/);
+  assert.match(body, /- \[ \] Manual follow-up/);
+  assert.match(body, /## Related issues\n\nCloses #846/);
+  assert.equal(fs.readFileSync(file, 'utf8'), template);
+});
+
+test('#846 PR writers are given the recorded evidence and avoid live CI state in prose', (t) => {
+  const { run } = runFor(t, null);
+  run.ctx.steps.evidence = { output: { evidence: [{ kind: 'cli', title: 'Evidence command', modified: '33 tests passed' }], note: 'Confirm the empty screen manually.' } };
+  run.ctx.steps.verify_change = { output: { verdict: 'verified', evidence: 'The route opens from the menu.' } };
+  for (const [step, ci] of PR_STEPS) {
+    const prompt = promptOf(run, step, ci);
+    assert.match(prompt, /33 tests passed/);
+    assert.match(prompt, /Confirm the empty screen manually/);
+    assert.match(prompt, /The route opens from the menu/);
+    assert.match(prompt, /one\s+coverage row per required criterion/);
+    assert.match(prompt, /Leave live CI state\s+to the platform's checks/);
+    if (ci === 'none') assert.match(prompt, /it does not run CI on\s+pull or merge requests/);
+    else assert.doesNotMatch(prompt, /it does not run CI on\s+pull or merge requests/);
+  }
+});

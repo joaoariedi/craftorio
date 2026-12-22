@@ -9,6 +9,8 @@
 // - the project's data goes with it: its roadmap (<backlog>/<id>.json, .local.json, .queue.json), its architecture
 //   and refactor folders, its Product Owner chat (<backlog>/<id>.po.jsonl), its record (with its onboarding state,
 //   #741), its onboarding analysis log (#140); the runs' history stays.
+// #1017: the removal closes the import's failure records (projects.removeProject) and forgets its open install
+// failure (service/project-onboarding-install-failures.js).
 // The delete runs where the engine runs, so the browser and the desktop in remote mode do the same.
 
 const fs = require('fs');
@@ -16,13 +18,23 @@ const path = require('path');
 const projects = require('../../domains/project/projects');
 const { requireId } = require('../common');
 const { onboardingLogPath } = require('../project-onboarding-log');
+const { forgetInstall } = require('../project-onboarding-install-failures');
+
+// the record removed (projects.removeProject closes its import's records); #1017: its open install failure forgotten
+function removed(projectsDir, id) {
+  const done = projects.removeProject(projectsDir, id);
+  forgetInstall(projectsDir, id);
+  return done;
+}
 
 // the files and folders of a project's own data in the workspace (never the runs)
 function projectData(ws, id) {
   const base = path.basename(String(id));
   const arch = ws.architecture || path.join(ws.root, 'architecture');
   return [
-    ...['.json', '.local.json', '.queue.json', '.po.jsonl'].map((ext) => ws.backlog && path.join(ws.backlog, `${base}${ext}`)),
+    // #746: the keys of the issues "Create issues" made (.created-keys.json), the plans signed with no run (.plan-signoffs.json)
+    // #1048: the estimates kept for its issues (.estimates.json)
+    ...['.created-keys.json', '.estimates.json', '.json', '.local.json', '.plan-signoffs.json', '.po.jsonl', '.queue.json'].map((ext) => ws.backlog && path.join(ws.backlog, `${base}${ext}`)),
     path.join(arch, base),
     ws.refactor && path.join(ws.refactor, base),
     ws.refactor && path.join(ws.refactor, `${base}.json`),
@@ -41,11 +53,11 @@ module.exports = (ctx) => {
   async function projectRemove(arg) {
     const ws = ctx.ws;
     // the old form (a bare id): the record only, as before #742
-    if (!arg || typeof arg !== 'object') return projects.removeProject(ws.projects, requireId(arg, 'project id'));
+    if (!arg || typeof arg !== 'object') return removed(ws.projects, requireId(arg, 'project id'));
     const opts = arg;
     const id = requireId(opts.id, 'project id');
     let p;
-    try { p = projects.readProject(ws.projects, id); } catch { return projects.removeProject(ws.projects, id); }
+    try { p = projects.readProject(ws.projects, id); } catch { return removed(ws.projects, id); }
     const running = (typeof ctx.activeRuns === 'function' ? ctx.activeRuns() : []).filter((r) => r.projectId === id);
     // refused, nothing removed: the answer names the runs (the front's toast reads `running`)
     if (running.length) return { refused: true, running: running.map((r) => r.runId) };
@@ -60,7 +72,7 @@ module.exports = (ctx) => {
       await dropFolder(folder);
     }
     for (const f of projectData(ws, id)) fs.rmSync(f, { recursive: true, force: true });
-    projects.removeProject(ws.projects, id);
+    removed(ws.projects, id);
     return { removed: true, folderDeleted: !!folder };
   }
 

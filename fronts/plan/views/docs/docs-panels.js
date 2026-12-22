@@ -72,14 +72,14 @@
   // before the one filled next step (frame C5a)
   // #328 `moment`: the run's moment as plain text (DocsRun.hintText, "<moment> · usually takes ~X"), in the status line
   // instead of "The writer is working"; the moment itself, with its elapsed time, is in the band under the header
-  // #374 `primary.status`: what the enabled step is about ("D1 · or choose another option above"), when no note says more
+  // #374 `primary.status`: what the enabled step is about ("2 left"; #567 `primary.warn`: a warning, the step still on), when no note says more
   function nextStepBar(primary, note = '', remaining = 0, secondaries = '', moment = '') {
     let status = primary?.disabled ? primary.why || '' : note || primary?.status || '';
     if (moment && (!status || status === t('docs.the_writer_is_working'))) status = moment;
     const left = remaining > 0 ? remainingText(remaining) : '';
     return `
       <div id="docs-next-step-bar" class="docs-next-step-bar" data-testid="docs-next-step-bar">
-        <p id="docs-next-step-status" class="muted small docs-next-step-status" data-testid="docs-next-step-status" role="status" title="${esc(status)}">${esc(status)}</p>
+        <p id="docs-next-step-status" class="${primary?.warn && status === primary.status ? 'warn' : 'muted'} small docs-next-step-status" data-testid="docs-next-step-status" role="status" title="${esc(status)}">${esc(status)}</p>
         ${left ? `<span id="docs-changes-remaining" class="badge warn docs-changes-remaining" data-testid="docs-changes-remaining">${esc(left)}</span>` : ''}
         ${secondaries}
         ${primaryButton(primary)}
@@ -97,8 +97,11 @@
   // #566 the ⋯ menu is always there, with the quiet actions: Compare versions (`versions`: the changes by request, also
   // while the plan's sign-off takes the document's place), Pause this document (`pause`: a run writes it), Details
   // (`details`: a gate to approve, its details), View the original (`more`: a translation shown)
-  function moreItems({ more, pause, details, versions }) {
+  // #568 `approveOnly` (its label: "Approve the intention without writing the spec now"), first: approves and writes
+  // nothing next; its accessible name is its visible label
+  function moreItems({ more, pause, details, versions, approveOnly = null }) {
     const list = [];
+    if (approveOnly) list.push({ id: 'approve-only', testid: 'docs-approve-only', attrs: 'data-docs-approve-only', label: approveOnly });
     if (versions) list.push({ id: 'versions', testid: 'docs-more-versions', attrs: 'data-docs-versions', label: t('docs.compare_versions') });
     if (pause) list.push({ id: 'pause', testid: 'docs-pause', attrs: 'data-docs-stop', label: t('docs.pause_document') });
     if (details) list.push({ id: 'details', testid: 'docs-more-details', attrs: 'data-docs-details', label: t('docs.signoff_details') });
@@ -107,16 +110,17 @@
   }
   // #566 (proposal: the ⋯ at the top right of the editor's head, as in the mockup) the menu in the title bar, out of the
   // section pane, so it stays when the plan's sign-off hides the document
-  function moreMenu({ more = null, moreOpen = false, pause = false, details = false, versions = false }) {
-    const list = moreItems({ more, pause, details, versions });
+  function moreMenu({ more = null, moreOpen = false, metadata = '', pause = false, details = false, versions = false, approveOnly = null }) {
+    const list = moreItems({ more, pause, details, versions, approveOnly });
     const items = moreOpen ? `
           <div class="docs-more-pop" data-docs-more-pop>
             ${more ? `<p class="muted small docs-more-help">${esc(t('docs.more_help', { language: more.mine, original: more.original }))}</p>` : ''}
             ${list.length ? window.Menu.menuHtml(list, { label: t('docs.more'), testid: 'docs-more-items' }) : `<p class="muted small" data-testid="docs-more-items">${t('docs.more_nothing')}</p>`}
+            ${metadata ? `<p class="muted small docs-more-help text-prose">${metadata}</p>` : ''}
           </div>` : '';
     return `
         <div class="docs-more">
-          <button type="button" class="btn sm ghost" data-testid="docs-more-menu" data-docs-more aria-haspopup="menu" aria-expanded="${!!moreOpen}"><span aria-hidden="true">⋯</span> ${t('docs.more')}</button>${items}
+          <button type="button" class="btn sm ghost btn-icon" data-testid="docs-more-menu" aria-label="${esc(t('docs.more'))}" title="${esc(t('docs.more'))}" data-docs-more aria-haspopup="menu" aria-expanded="${!!moreOpen}">${window.Icons?.icon?.('more') || '⋯'}<span class="docs-more-label">${t('docs.more')}</span></button>${items}
         </div>`; // i18n-ignore
   }
   function toolbar({ tab: current, source, more = null, original = false, lag = false }) {
@@ -133,12 +137,15 @@
         <button type="button" class="btn sm ghost"${off(t('docs.translation_lag_retry_help'))}>${t('docs.try_again')}</button>
       </p>` : '';
     return `
-      <div class="docs-toolbar" data-testid="doc-toolbar">
+      <details class="docs-display-options">
+        <summary class="btn sm ghost">${t('docs.read_options')} ▾</summary>
+        <div class="docs-toolbar" data-testid="doc-toolbar">
         <div class="seg sm" role="tablist" aria-label="${t('docs.view')}">${tab('edit', t('docs.view_one_at_a_time'))}${tab('preview', t('docs.view_whole_document'))}${tab('diff', t('docs.compare_versions'), versions)}</div>
         <div class="docs-toolbar-end">
           <button type="button" class="btn sm ghost${source ? ' active' : ''}" data-testid="doc-source" data-docs-toc="source" aria-pressed="${!!source}">${t('docs.markdown_source')}</button>
         </div>
-      </div>${banner}${lagLine}`; // i18n-ignore
+        </div>
+      </details>${banner}${lagLine}`; // i18n-ignore
   }
 
   // #325 the review state of a section in words (DocsSections.states' values)
@@ -155,16 +162,16 @@
   // #326 pending: { [id]: n } the changes a section still has to review, a badge (nothing at 0)
   // #329 notes: { [id]: n } the review's open notes pinned to a section (DocsReview.counts), a neutral badge (nothing at 0)
   const notesText = (n) => window.DocsReview.openText(n);
-  // #374 frame C2 decisions: { [section index]: { open: ['D1', …], decided: ['D4', …] } } and focus (the card shown):
-  // under its section one row per open decision ("D1 · to decide", a click shows its card: data-docs-decision-row, no
+  // #374 frame C2 decisions: { [section index]: { open: ['D1', …], decided: ['D4', …] } }:
+  // under its section one row per open decision ("D1 · to decide", a click goes to its question: data-docs-decision-row, no
   // data-docs-section) and the recorded ones in a collapsed "Decided · N" group
   // #374 (frame C2): a row is dot · "D1 · question" · its state on the right; the text keeps "D1 · to decide"
   // in order (the question after it, put before the state by CSS order); questions: { [id]: question } ({} : none)
-  function decisionRows(at, focus, questions = {}) {
+  function decisionRows(at, questions = {}) {
     if (!at) return '';
     const label = t('docs.decision_to_decide', { id: '\u0000' }).split('\u0000');
     const q = (id) => (questions[id] ? ` <span class="docs-decision-row-q" title="${esc(questions[id])}">${esc(questions[id])}</span>` : '');
-    const row = (id) => `<li><button type="button" class="docs-decision-row" data-testid="docs-decision-row" data-docs-decision="${esc(id)}" data-docs-decision-row="${esc(id)}"${id === focus ? ' aria-current="true"' : ''}><span class="docs-decision-row-dot" aria-hidden="true"></span><span class="docs-decision-row-id">${esc(`${label[0] || ''}${id}${(label[1] || '').replace(/[^·]*$/, '')}`.trim())}</span> <span class="docs-decision-row-state">${esc((label[1] || '').replace(/^[^·]*·/, '').trim())}</span>${q(id)}</button></li>`;
+    const row = (id) => `<li><button type="button" class="docs-decision-row" data-testid="docs-decision-row" data-docs-decision="${esc(id)}" data-docs-decision-row="${esc(id)}"><span class="docs-decision-row-dot" aria-hidden="true"></span><span class="docs-decision-row-id">${esc(`${label[0] || ''}${id}${(label[1] || '').replace(/[^·]*$/, '')}`.trim())}</span> <span class="docs-decision-row-state">${esc((label[1] || '').replace(/^[^·]*·/, '').trim())}</span>${q(id)}</button></li>`;
     const done = at.decided || [];
     const group = done.length ? `<li><details class="docs-decisions-decided" data-testid="docs-decisions-decided"><summary>${esc(t('docs.decisions_decided', { count: done.length }))}</summary><ul class="docs-decided-ids">${done.map((id) => `<li class="docs-decided-id"><span class="docs-decision-row-dot" aria-hidden="true"></span>${esc(id)}${questions[id] ? ` · <span class="docs-decision-row-q">${esc(questions[id])}</span>` : ''}</li>`).join('')}</ul></details></li>` : '';
     return (at.open || []).length || group ? `<li class="docs-decision-rows"><ul>${(at.open || []).map(row).join('')}${group}</ul></li>` : ''; // i18n-ignore
@@ -176,12 +183,17 @@
     const note = k > 0 ? ` <span class="badge docs-section-notes" data-testid="docs-section-notes" title="${esc(notesText(k))}" aria-label="${esc(notesText(k))}">${k}</span>` : '';
     return `${state}${pend}${note}`;
   }
-  function sectionList({ sections, states, current, pending = {}, notes = {}, decisions = {}, focus = null, questions = {} }) {
+  function sectionList({ sections, states, current, guided = false, pending = {}, notes = {}, decisions = {}, questions = {} }) {
     const item = (s, i) => {
       const st = states[s.id] || null;
-      return `<li><button type="button" class="docs-section-item" data-testid="docs-section-item" data-docs-section="${esc(s.id)}"${st ? ` data-state="${st}"` : ''}${i === current ? ' aria-current="true"' : ''} title="${esc(sectionTitle(s))}"><span class="docs-section-dot" aria-hidden="true"></span><span class="docs-section-name">${esc(sectionTitle(s))}</span>${sectionTags(st, Number(pending[s.id] || 0), Number(notes[s.id] || 0))}</button></li>${decisionRows(decisions[i], focus, questions)}`;
+      if (guided && s.decisionId) {
+        const group = sections[i - 1]?.decisionId ? '' : '<li class="docs-spec-questions">' + esc(t('docs.spec_questions')) + '</li>'; // i18n-ignore
+        return group + '<li><button type="button" class="docs-section-item docs-spec-question" data-docs-section="' + esc(s.id) + '"' + (i === current ? ' aria-current="true"' : '') + ' title="' + esc(questions[s.decisionId] || s.title) + '"><span class="docs-section-dot" aria-hidden="true"></span>' + esc(s.title) + '</button></li>'; // i18n-ignore
+      }
+      return `<li><button type="button" class="docs-section-item" data-testid="docs-section-item" data-docs-section="${esc(s.id)}"${st ? ` data-state="${st}"` : ''}${i === current ? ' aria-current="true"' : ''} title="${esc(sectionTitle(s))}"><span class="docs-section-dot" aria-hidden="true">${i + 1}</span><span class="docs-section-name">${esc(sectionTitle(s))}</span>${sectionTags(st, Number(pending[s.id] || 0), Number(notes[s.id] || 0))}</button>${guided ? '<div class="docs-review-links"></div>' : ''}</li>${decisionRows(decisions[i], questions)}`;
     };
-    return `<ol class="docs-section-items">${sections.map(item).join('')}</ol>`; // i18n-ignore
+    const last = guided ? '<li class="docs-review-slot"></li><li class="docs-final-slot" hidden></li>' : ''; // i18n-ignore
+    return `<ol class="docs-section-items">${sections.map(item).join('')}${last}</ol>`; // i18n-ignore
   }
 
   // #325 the previous / next section links under the section ({ prev, next }: sections or null, absent at an edge)
@@ -192,44 +204,48 @@
     return `${link(prev, 'docs-section-prev', t('docs.previous_section'), '←')}${link(next, 'docs-section-next', t('docs.next_section'), '→')}`; // i18n-ignore
   }
 
-  // #325 the editor's frame: the section list (with the review) on the left, the section
-  // pane (toolbar, #326 the change to review, #327 the open decisions' cards, reader iframe, #362 the changes by request
-  // and the Diff page of the git view, mocks, previous / next) on the right, #376 the plan's sign-off box (takes the
-  // body's place, docs.js), the writer's drawer (closed) and
-  // the foot with the drawer's button and the next step bar (#docs-gate); docs.js fills each box; #333 the interview's
-  // box (DocsInterview, over the list and the pane while an intent's interview asks)
+  // The header, reading pane, review and writer keep their places through every stage.
+  // The interview occupies the body, and the final page also holds the Plan's issues.
   const editorHtml = () => `
     <div id="docs-editor-area" class="hidden">
-      <div id="docs-editor" class="docs-editor" data-testid="doc-editor" data-stage="intent">
+      <div id="docs-editor" class="docs-editor docs-reading" data-testid="doc-editor" data-stage="intent">
         <div id="docs-editor-head" class="docs-editor-head"></div>
         <p id="docs-editor-error" class="error small"></p>
-        <div id="docs-verdict" class="docs-verdict-box hidden"></div>
+        <div id="docs-draft-refused" class="docs-draft-refused" data-testid="docs-draft-refused" role="alert" hidden></div>
+        <div id="docs-remote-box" class="docs-remote-box" role="status"></div>
+        <div id="docs-conflict-box" class="docs-conflict-box" hidden></div>
         <div id="docs-run-band" class="docs-run-band" data-testid="docs-run-band" role="status" hidden></div>
+        <div class="docs-editor-main">
         <div id="docs-editor-body" class="docs-editor-body">
           <div id="docs-interview-box" class="docs-interview-box" hidden></div>
           <nav id="docs-section-list" class="docs-section-list" data-testid="docs-section-list" aria-label="${t('docs.sections')}">
             <div id="docs-section-items"></div>
-            <section id="docs-notes" class="docs-notes hidden"></section>
           </nav>
+          <div id="docs-read-finish" hidden></div>
           <section id="docs-section-pane" class="docs-section-pane" data-testid="docs-section-pane" aria-label="${t('docs.the_document')}">
             <div id="docs-toolbar-box" class="docs-toolbar-box"></div>
+            <div id="docs-reading-tools"></div>
             <div id="docs-change-box" class="docs-change-box"></div>
-            <div id="docs-decision-box" class="docs-decision-box"></div>
             <iframe id="docs-reader" class="docs-reader" sandbox="allow-same-origin" title="${t('docs.the_document')}"></iframe>
-            <div id="docs-note-float" class="docs-note-float hidden" data-testid="docs-note-float" role="region" aria-label="${t('docs.review_notes')}"></div>
+            <article id="docs-review-step" class="docs-intent-question" hidden></article>
+            <div id="docs-intent-decisions" hidden></div>
             <section id="docs-changes" class="docs-changes" data-testid="doc-changes"></section>
             <section id="docs-diff" class="docs-diff" data-testid="doc-diff" aria-label="${t('docs.diff')}"></section>
             <section id="docs-mocks" class="docs-mocks hidden" data-testid="doc-mocks" aria-label="${t('docs.mocks')}"></section>
             <div id="docs-section-nav" class="docs-section-nav"></div>
           </section>
         </div>
-        <div id="docs-signoff-box" class="docs-signoff-box" hidden></div>
+        <div id="docs-review-panel">
+          <div id="docs-verdict" class="docs-verdict-box hidden"></div>
+          <aside id="docs-notes" class="docs-notes hidden" aria-label="${t('docs.answers_title')}"></aside>
+        </div>
         <section id="docs-writer-drawer" class="docs-writer-drawer" data-testid="docs-writer-drawer" aria-label="${t('docs.writer')}" hidden>
           <div class="docs-writer" data-testid="doc-writer-panel">
             <div id="docs-writer-head" class="docs-writer-head" data-testid="docs-writer-head"></div>
             <div id="docs-chat" class="docs-chat"></div>
           </div>
         </section>
+        </div>
         <div class="docs-editor-foot">
           <button type="button" id="docs-writer-toggle" class="btn sm ghost docs-writer-toggle" data-testid="docs-writer-toggle" data-docs-writer-toggle aria-controls="docs-writer-drawer" aria-expanded="false">${t('docs.writer_open')}</button>
           <div id="docs-gate" class="docs-gate" role="group" aria-label="${t('docs.next_step')}"></div>
@@ -238,7 +254,7 @@
     </div>`;
 
   // the list's button that opens each document (#633: plan.md, written from the signed-off spec)
-  const OPEN_LABEL = { intent: 'docs.open_intent', spec: 'docs.open_spec', plan: 'docs.open_plan' };
+  const OPEN_LABEL = { intent: 'docs.read_open_intent', spec: 'docs.open_spec', plan: 'docs.open_plan' };
   const openLabel = (doc) => t(OPEN_LABEL[doc] || OPEN_LABEL.intent);
 
   // #566 the editor's steps on top: Intention, Spec, Plan, Roadmap (build, shipped and maintain stay on the item's card,
@@ -257,7 +273,7 @@
   // { current: the open step's id, state: its state, has(doc), approved(doc), roadmapDone } → the <li>s. #376 an earlier
   // step the item never had is skipped, not done. A step with its document (or the Roadmap once the issues are created)
   // other than the open one is a button that only shows it (data-docs-step-open).
-  function stepper({ current, state, has, approved, roadmapDone = false }) {
+  function stepper({ current, state, has, approved, preview = false, roadmapDone = false }) {
     const STEPS = editorSteps();
     const at = STEPS.findIndex((s) => s.id === current);
     const stateAt = (s, i) => {
@@ -270,13 +286,15 @@
     return STEPS.map((s, i) => {
       const cur = i === at;
       const st = stateAt(s, i);
-      const words = `<span class="muted small docs-step-state" data-testid="doc-step-state">${esc(t(STEP_WORDS[st] || STEP_WORDS.draft))}</span>`;
-      const name = `<span class="docs-step-num">${i + 1}</span><span class="docs-step-text"><b>${s.name()}</b>${words}</span>`;
-      const open = !cur && (s.id === 'roadmap' ? roadmapDone : has(s.id));
+      const label = esc(t(STEP_WORDS[st] || STEP_WORDS.draft));
+      const words = `<span class="sr-only" data-testid="doc-step-state">${label}</span>`;
+      const done = st === 'done' || st === 'roadmap-done';
+      const name = `<span class="docs-step-num" aria-hidden="true">${done ? '✓' : i + 1}</span><span class="docs-step-text"><b>${s.name()}</b>${words}</span>`;
+      const open = !cur && (s.id === 'roadmap' ? roadmapDone || preview : has(s.id));
       const inner = open ? `<button type="button" class="docs-step-open" data-docs-step-open="${s.id}" title="${esc(s.file || s.name())}">${name}</button>` : name;
-      const doneClass = ['done', 'roadmap-done'].includes(st) ? ' done' : '';
+      const doneClass = done ? ' done' : '';
       const skippedClass = st === 'skipped' ? ' skipped' : '';
-      return `<li class="docs-step${cur ? ' current' : ''}${doneClass}${skippedClass}" data-testid="doc-step" data-state="${st}"${cur ? ' aria-current="step"' : ''}>${inner}</li>`;
+      return `<li class="docs-step${cur ? ' current' : ''}${doneClass}${skippedClass}" data-testid="doc-step" data-state="${st}"${st === 'skipped' ? ` title="${label}"` : ''}${cur ? ' aria-current="step"' : ''}>${inner}</li>`;
     }).join('<li class="docs-step-arrow" aria-hidden="true">→</li>'); // i18n-ignore
   }
 
@@ -286,12 +304,24 @@
     const list = (o?.queue || []).filter((q) => !q.sending);
     return list.map((q) => `
       <div class="agent-chat-msg docs-chat-waiting" data-testid="docs-chat-waiting" data-role="user">
-        <div class="sup-wmsg user"><div class="sup-wmsg-meta">${t('agent_chat.you')} · ${t('docs.queue_count', { count: 1 })}</div><div>${esc(q.text)}</div>
-        <p class="muted small">${t('docs.queue_wait')}</p></div>
+        <div class="sup-wmsg user"><div class="sup-wmsg-meta">${t('agent_chat.you')}${q.error ? '' : ` · ${t('docs.queue_count', { count: 1 })}`}</div><div>${esc(q.text)}</div>
+        <p class="${q.error ? 'error' : 'muted'} small">${q.error ? esc(q.error) : t('docs.queue_wait')}</p></div>
       </div>`).join(''); // i18n-ignore
   }
 
+  function passageChip(s, box) {
+    const open = box.querySelector?.('details[open]')?.getAttribute('title') === s.text;
+    return `<div class="docs-chip">
+      <details data-testid="doc-selection-chip" title="${esc(s.text)}"${open ? ' open' : ''}>
+        <summary>${esc(t('docs.review_passage'))} · ${esc(s.title || t('docs.selection'))}</summary>
+        <div class="docs-chip-text">${esc(s.text)}</div>
+      </details>
+      <button type="button" class="docs-chip-x" data-docs-unselect aria-label="${esc(t('docs.clear_the_selection'))}">${window.Icons.icon('close')}</button>
+    </div>`;
+  }
+
   window.DocsPanels = {
+    passageChip,
     NEXT_STAGE,
     editorHtml,
     gateDetails,

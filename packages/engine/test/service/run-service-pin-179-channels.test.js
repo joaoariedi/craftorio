@@ -61,7 +61,7 @@ const EMPTY_LIST = { total: 0, nextOffset: 0, hasMore: false, counts: { all: 0, 
 test('#179 a fresh workspace has no active run, the free slot count of the machine profile and an empty queue', LIMIT, async () => {
   assert.deepEqual(await call('runs:active', null), []);
   assert.deepEqual(await call('runs:slots', {}), { used: 0, max: SLOTS_MAX, waiting: 0, onCi: 0 });
-  assert.deepEqual(await call('runs:queue', {}), { queued: [], waiting: [] });
+  assert.deepEqual(await call('runs:queue', {}), { queued: [], waiting: [], documents: [] });
   assert.deepEqual(await call('gates:interrupted', null), []);
 });
 
@@ -149,7 +149,7 @@ test('#179 settings:get of a fresh workspace gives the defaults', LIMIT, async (
   assert.deepEqual(s.phoneGates, { enabled: false, port: 7400, publicUrl: '' });
   assert.equal(s.backlogPlatform, 'github');
   assert.equal(s.backlogRefreshHours, 24);
-  assert.deepEqual(s.concurrentRuns, { enabled: true, max: 2, perProject: null, countSimulations: false });
+  assert.deepEqual(s.concurrentRuns, { enabled: true, max: 2, perProject: null, countSimulations: false, documents: 20 });
   assert.deepEqual(s.memoryGuard, { enabled: false, limitPercent: 25, floorPercent: 10 });
 });
 

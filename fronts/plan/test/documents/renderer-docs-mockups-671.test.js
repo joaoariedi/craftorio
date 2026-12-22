@@ -1,3 +1,4 @@
+const { readSections } = require('./reading-steps.js');
 // #671 the Documents screens (fronts/plan/views/docs/docs.js, #647) match the spec's mockups
 // (docs/work/write-doc/images/mock-1..5.jpg and living-doc.jpg). The real page in the renderer harness
 // (packages/ui-kit/test/renderer-app-harness.js) with a fake window.api; the contract is the testids and
@@ -125,15 +126,15 @@ const row = (app, item) => fragments(allMarkup(app), 'docs-item-card').find((f) 
 const track = (card) => [...card.matchAll(/data-stage="(\w+)" data-status="(\w+)"/g)].map((m) => `${m[1]}=${m[2]}`).join(' ');
 
 // ---- mock-1: Documents and New item (#319: the frozen mockup documentos-proposta@2026-12-06) ----------------
-test('#671 the Documents page says what an item goes through and where the documents live', async () => {
-  const app = await editorApp();
-  assert.equal(text(allMarkup(app)).includes('Each item goes from the idea to the release: intent, spec, plan, build and release. You approve each stage; the documents live in docs/work/.'), true);
+test('#671 the Documents library has search, type and creation controls', async () => {
+  const html = allMarkup(await editorApp());
+  for (const id of ['docs-search', 'docs-type', 'docs-new-trigger']) assert.ok(html.includes(id), id);
 });
 
 test('#671 the item card shows its stage track with the done stages done and the next one waiting', async () => {
   const app = await editorApp();
-  assert.equal(track(row(app, 'write-doc')), 'intent=done spec=waiting plan=pending build=pending shipped=pending');
-  assert.equal(track(row(app, 'offline-mode')), 'intent=waiting spec=pending plan=pending build=pending shipped=pending');
+  assert.equal(track(row(app, 'write-doc')), 'intent=done spec=waiting plan=pending roadmap=pending');
+  assert.equal(track(row(app, 'offline-mode')), 'intent=waiting spec=pending plan=pending roadmap=pending');
 });
 
 test('#671 the item card shows a badge with its state in words', async () => {
@@ -149,20 +150,9 @@ test('#671 the item card of a document a writer run is writing says it is being 
   assert.notEqual(text(fragment(card, 'docs-item-badge')), '');
 });
 
-test('#671 New item is a composer with the idea, where to start, a reference screen, several writers, the estimate and its start', async () => {
-  const app = await editorApp();
-  const html = allMarkup(app);
-  const t = text(html);
-  assert.equal(has(html, 'docs-new-panel'), false, 'the old side panel is gone');
-  for (const id of ['docs-new-item', 'docs-new-idea', 'docs-new-title', 'docs-new-folder', 'docs-new-start-intent', 'docs-new-screen-add', 'docs-new-writers', 'docs-new-estimate', 'docs-new-start']) {
-    assert.equal(has(html, id), true, `no ${id}`);
-  }
-  for (const s of ['What is the idea?', 'Where to start', 'Several writers']) {
-    assert.equal(t.includes(s), true, `no "${s}"`);
-  }
-  assert.equal(text(fragment(html, 'docs-new-screen-add')), '+ Reference screen');
-  assert.match(text(fragment(html, 'docs-new-estimate')), /est\. \$/);
-  assert.equal(text(fragment(html, 'docs-new-start')), 'Write the intent');
+test('#671 the new document form keeps the title, idea and inline attachment together', async () => {
+  const html = allMarkup(await editorApp());
+  for (const id of ['docs-new-idea', 'docs-new-title', 'docs-new-attach', 'docs-new-start']) assert.ok(html.includes(id), id);
 });
 
 // ---- living-doc.jpg + mock-2: the editor ----------------------------------------------------------
@@ -177,7 +167,7 @@ test('#671 the editor stepper shows the four document steps in order with the op
   assert.equal(steps.length, 4, 'not four steps'); // #566: four steps
   expected.forEach((name, i) => {
     const st = text(steps[i]);
-    assert.equal(st.includes(String(i + 1)) && st.includes(name), true, `step ${i + 1} is not ${name}: ${st}`);
+    assert.equal(st.includes(i === 0 ? '✓' : String(i + 1)) && st.includes(name), true, `step ${i + 1} is not ${name}: ${st}`);
   });
   assert.equal(text(steps[0]).includes('intent.md'), false, 'the file name is shown'); // #566: the file name only in the title
   assert.equal(steps[0].includes('title="intent.md"'), true, 'the Intent step button has no title with its file'); // #566: the file name in the step button's title
@@ -192,18 +182,18 @@ test('#671 the editor title bar names the item and the document version, and the
   const app = await editorApp();
   await openSpec(app);
   const html = allMarkup(app);
-  assert.match(text(fragment(html, 'doc-titlebar')), /Documents\s*·\s*write-doc/);
+  assert.match(text(fragment(html, 'doc-titlebar')), /Documents\s+write-doc/);
   assert.match(text(fragment(html, 'doc-version')), /spec\.md\s*·\s*v\d+/);
   assert.equal(text(html).includes('docs/work/write-doc/'), true, 'no folder line');
 });
 
 // #325 the section list took the contents' place; the Markdown source is the toolbar's
-test('#671 the section list shows the stage and file kicker and the headings; the toolbar keeps the markdown source', async () => {
+test('#671 the section list shows the stage and the headings; the toolbar keeps the markdown source', async () => {
   const app = await editorApp();
   await openSpec(app);
   const html = allMarkup(app);
   const list = text(String(app.el('#docs-section-items').innerHTML || ''));
-  for (const s of ['Spec · spec.md', 'Requirements']) {
+  for (const s of ['Spec sections', 'Requirements']) {
     assert.equal(list.includes(s), true, `the section list has no "${s}": ${list}`);
   }
   assert.equal(text(fragment(html, 'doc-source')), 'Markdown source');
@@ -238,11 +228,11 @@ test('#671 the writer panel shows the writer, the selection, the placeholder, no
   const html = allMarkup(app);
   const all = everything(app);
   assert.equal(has(html, 'doc-writer-panel'), true, 'no doc-writer-panel');
-  // #328 frame C3: the drawer's header row (drawn into docs-writer-head) reads "Ask the writer" (pt-BR "Pedir ao writer")
+  // #328 frame C3: the drawer's header row (drawn into docs-writer-head) reads "Ask for a change" (#567; pt-BR "Pedir uma mudança")
   assert.equal(has(fragment(html, 'doc-writer-panel'), 'docs-writer-head'), true, 'the panel has no header row');
-  assert.equal(/class="docs-writer-title">Ask the writer</.test(html), true, 'the panel has no "Ask the writer" heading');
-  assert.equal(text(html).includes('Selected:'), true, 'no "Selected:"');
-  assert.equal(all.includes('Say what to change in the selection, or paste a screenshot…'), true, 'no placeholder');
+  assert.match(html, /docs-writer-title[\s\S]*?Writer<\/h3>/);
+  assert.equal(text(html).includes('Entire section'), true, 'no "Selected:"');
+  assert.equal(all.includes('What do you want to change?'), true, 'no placeholder');
   // #566: the Apply now / Queue toggle was removed (a request waits by itself while the writer is busy)
   assert.deepEqual([fragment(html, 'doc-apply-now'), fragment(html, 'doc-queue')], ['', '']);
   assert.equal(html.includes('data-docs-mode'), false, 'a data-docs-mode toggle drawn'); // #566: no mode toggle
@@ -296,33 +286,16 @@ test('#671 the detail of the first unreviewed change shows its versions, file, U
 // ---- mock-4: review with anchored notes ----------------------------------------------------------
 // #329 the score is the verdict (coloured by quality, in words) and the notes are grouped by section, an
 // anchor matching no section under General
-test('#671 the review shows its score, its rubric checks and each note anchored with its quote and actions', async () => {
+test('#829 a legacy verdict event leaves the rubric, quotes and review actions invisible', async () => {
   const app = await editorApp();
   await openSpec(app, [REVIEW]);
   const html = allMarkup(app);
-  const verdict = fragment(html, 'docs-review-verdict');
-  assert.equal(verdict.slice(0, verdict.indexOf('>')).includes('data-quality="acceptable"'), true, verdict.slice(0, 200));
-  assert.match(text(verdict), /8\.4 \/ 10\s*Good · with caveats\s*1 open note/);
-  const checks = fragments(html, 'doc-review-check').map(text);
-  assert.equal(checks.length, 2, 'not two rubric checks');
-  assert.equal(checks[0].includes('Every decision has options and a recommendation') && /\bpass\b/.test(checks[0]), true, checks[0]);
-  assert.equal(checks[1].includes('Costs say what is estimated') && /\bnote\b/.test(checks[1]), true, checks[1]);
-  const notes = fragment(html, 'docs-review-notes');
-  assert.equal(text(notes).includes('General'), true, text(notes));
-  const note = fragment(notes, 'docs-review-note');
-  const nt = text(note);
-  for (const s of ['about $1–2', 'Say which figures come from the estimate.']) {
-    assert.equal(nt.includes(s), true, `the note has no "${s}": ${nt}`);
-  }
-  assert.equal(text(fragment(note, 'docs-note-apply')), 'Apply');
-  assert.equal(text(fragment(note, 'docs-note-edit')), 'Edit');
-  assert.equal(/^<[^>]*\shidden\b/.test(fragment(note, 'docs-note-edit')), true, 'Edit is not behind the note\'s ⋯'); // #566: a note's Edit is in its ⋯ (closed)
-  assert.equal(fragments(note, 'docs-note-more').length, 1, 'the note has no ⋯'); // #566: the note's ⋯
-  assert.equal(text(fragment(note, 'docs-note-discard')), 'Leave as it is'); // #566: "Discard" renamed "Leave as it is"
+  assert.equal(fragment(html, 'docs-review-verdict'), '');
+  assert.deepEqual(fragments(html, 'doc-review-check'), []);
+  assert.equal(fragment(html, 'docs-review-note'), '');
+  assert.doesNotMatch(text(html), /Say which figures come from the estimate/);
 });
 
-// ---- mock-5: the sign-off gate; #329 (frame C5a) no panel over the document ------------------------
-// #566: Back to editing and Stop left the bar (the writer's drawer, ⋯ › Pause this document); Details is in the ⋯, closed by default
 test('#671 the sign-off gate: the accept is the next step, no Back to editing / Stop in the bar, the front matter in ⋯ › Details', async () => {
   const app = await editorApp({ listDocChanges: async () => ({ ...CHANGES, unreviewed: ['c1aaaaaaaa', 'c2bbbbbbbb'] }) });
   await openSpec(app, [REVIEW, APPROVAL_GATE]);
@@ -339,7 +312,9 @@ test('#671 the sign-off gate: the accept is the next step, no Back to editing / 
 test('#671 the sign-off (Go to the Plan, #384) still accepts the document before it answers accept', async () => {
   const app = await editorApp();
   await openSpec(app, [REVIEW, APPROVAL_GATE]);
-  await app.click('#docs-editor', { dataset: { docsGate: 'accept' } });
+  app.run('confirmDialog = async () => true');
+  await readSections(app);
+  await app.click('#docs-editor', { dataset: { docsRead: 'approve' } });
   await app.settle(10);
   assert.deepEqual(app.callsTo('acceptDoc').map((a) => [a[1], a[2]]), [['write-doc', 'spec']]);
   assert.deepEqual(app.callsTo('resolveApproval').map((a) => [a[0], a[1]]), [['a7', 'accept']]);

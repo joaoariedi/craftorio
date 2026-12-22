@@ -159,24 +159,8 @@ test('#344 arrow functions, methods and modern syntax are measured, named after 
 
 // ---------- the complexity ratchet ----------
 
-test('#344 every function under src/ and scripts/ of this repository is within 25 or a listed exception that has not grown', () => {
-  const problems = load().checkComplexity({ root });
-  assert.deepEqual(problems.map((p) => p.message), []);
-});
-
-test('#344 the exceptions list holds only functions above 25, as "<file>:<name>" with a whole value', () => {
-  const { COMPLEXITY_EXCEPTIONS } = load();
-  const keys = Object.keys(COMPLEXITY_EXCEPTIONS);
-  assert.ok(keys.length > 0, 'the functions above 25 today are listed');
-  for (const key of keys) {
-    const file = key.slice(0, key.indexOf(':'));
-    assert.match(file, /^(src|scripts|packages|fronts|apps)\/.+\.js$/, `${key}: a source file (src/, a workspace, scripts/)`);
-    assert.equal(fs.existsSync(path.join(root, ...file.split('/'))), true, `${key}: the file exists`);
-    assert.equal(Number.isInteger(COMPLEXITY_EXCEPTIONS[key]) && COMPLEXITY_EXCEPTIONS[key] > 25, true, `${key}: a whole value above 25`);
-  }
-  // loadWorkflow (188 at 383469a) left the list with its rule table (#352)
-  assert.ok(keys.some((k) => k.startsWith('packages/engine/engine/run/sessions.js:')), 'agentTurn (103) is listed');
-});
+// #661: the cases of this repository's own state are the rule's, run by npm run check (and the run's check step);
+// what stays here proves the rule catches each thing, on a fixture.
 
 test('#344 a new function above 25 fails, naming the function, its value and where the how-to is', (t) => {
   const dir = scratch(t);
@@ -245,13 +229,6 @@ test('#344 duplicate blocks are normalized: indentation and line endings do not 
   });
   assert.equal(counts['src/a.js'], 1);
   assert.equal(counts['src/b.js'], 1);
-});
-
-test('#344 this repository has no duplicated block beyond its committed baseline', () => {
-  const { checkDuplication, DUPLICATION_BASELINE } = load();
-  assert.equal(typeof DUPLICATION_BASELINE, 'object');
-  for (const [file, n] of Object.entries(DUPLICATION_BASELINE)) assert.equal(Number.isInteger(n) && n > 0, true, `${file}: a positive count`);
-  assert.deepEqual(checkDuplication({ root }).map((p) => p.message), []);
 });
 
 test('#344 a new duplicate fails; a file that has fewer duplicates than its baseline must lower it', (t) => {

@@ -72,9 +72,11 @@ test('feature.yaml (remote): unit_tests \'run_existing\' with a failing suite de
 test('feature.yaml (remote): the test writer\'s skills follow e2e_tests (the unit skill always, for the acceptance tests; no e2e skill when off)', { timeout: 120000 }, async () => {
   // #630: the test writer's session starts at acceptance_tests (tests first): its first prompt carries the skills
   const firstTestPrompt = (events) => events.find((e) => e.type === 'session.message_sent' && e.step_id === 'acceptance_tests').prompt;
+  // #577: the language input no longer defaults to js; this repository is JS
+  const language = 'js';
 
   const both = await runSoftwareDevelopment({
-    inputs: { unit_tests: 'write_and_run', e2e_tests: 'write' },
+    inputs: { language, unit_tests: 'write_and_run', e2e_tests: 'write' },
     mockSequences: { verdict: ['approved'], tests_status: ['pass'], suite: { suite: ['pass'] } },
   });
   const bothPrompt = firstTestPrompt(both.events);
@@ -82,7 +84,7 @@ test('feature.yaml (remote): the test writer\'s skills follow e2e_tests (the uni
   assert.match(bothPrompt, /<skill name="e2e-test-writer-js"/);
 
   const unitOnly = await runSoftwareDevelopment({
-    inputs: { unit_tests: 'write_and_run', e2e_tests: 'off' },
+    inputs: { language, unit_tests: 'write_and_run', e2e_tests: 'off' },
     mockSequences: { verdict: ['approved'], tests_status: ['pass'], suite: { suite: ['pass'] } },
   });
   const unitOnlyPrompt = firstTestPrompt(unitOnly.events);
@@ -90,7 +92,7 @@ test('feature.yaml (remote): the test writer\'s skills follow e2e_tests (the uni
   assert.doesNotMatch(unitOnlyPrompt, /<skill name="e2e-test-writer-js"/);
 
   const e2eOnly = await runSoftwareDevelopment({
-    inputs: { unit_tests: 'run_existing', e2e_tests: 'write' },
+    inputs: { language, unit_tests: 'run_existing', e2e_tests: 'write' },
     mockSequences: { verdict: ['approved'], tests_status: ['pass'], suite: { suite: ['pass'] } },
   });
   const e2eOnlyPrompt = firstTestPrompt(e2eOnly.events);

@@ -35,3 +35,5 @@ transitions:
 - `visits_per: "<template>"` (#252) counts `max_visits` per value of the template, rendered over the
   step's output: feature's `resolve_merge` hands a test conflict to the test writer at most twice per
   commit the rebase replays (`visits_per: "{{ output.rebase_commit }}"`), not twice per rebase.
+- `reset_visits: <step>` (#646) starts that step's `max_visits` counts over when the transition is taken:
+  `ci_failed`'s "Correct it like this" gives `ci` its five corrections back.

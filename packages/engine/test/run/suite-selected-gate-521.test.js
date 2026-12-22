@@ -310,17 +310,32 @@ test('#521 a change of docs and images only runs no whole suite', async (t) => {
   assert.equal(one.scope, 'files');
 });
 
-test('#521 a run that only deletes a test file runs no whole suite', async (t) => {
+// #578: a suite step that routes `not_run`, as the development workflows' do (else the engine gives it as blocked)
+const routingNotRun = (scope) => ({ ...suiteStepOf(scope), transitions: [{ when: "output.status == 'not_run'", goto: 'test_failed' }] });
+
+test('#521 #578 a run that only deletes a test file runs no whole suite, and is not a pass: nothing was tested', async (t) => {
   machineFolder(t);
   const r = repo(t);
   r.remove('test/t9.test.js');
-  const { suite, round } = engineRun(t, r.dir, suiteStepOf('module'));
+  const { suite, round } = engineRun(t, r.dir, routingNotRun('module'));
 
   const one = await round();
-  assert.equal(one.status, 'pass', one.message);
+  assert.equal(one.status, 'not_run', one.message);
   assert.equal(suite.wholeRuns(), 0, `no whole suite for a deleted test file: ${shape(suite)}`);
-  assert.equal(one.scope, 'files');
 });
+
+// a .txt that is no prose: the project's dependencies, its build
+for (const file of ['requirements.txt', 'CMakeLists.txt']) {
+  test(`#578 a change of ${file} alone never passes with nothing tested: the whole suite runs, or the round is not_run`, async (t) => {
+    machineFolder(t);
+    const r = repo(t, { extra: { [file]: 'before\n' } });
+    r.commit(file, 'after\n');
+    const { suite, round } = engineRun(t, r.dir, routingNotRun('module'));
+
+    const one = await round();
+    assert.equal(one.status, suite.calls.length ? 'pass' : 'not_run', `${shape(suite)}: ${one.message}`);
+  });
+}
 
 // ---- a move refactor -----------------------------------------------------------------------------------
 

@@ -50,6 +50,7 @@ const {
 const { suiteEnv } = require('../../engine/suite-step');
 const {
   acquireSlot,
+  lineText,
   slotDir,
   SUITE_MAX_HOLD_MS,
   SUITE_SLOT,
@@ -58,6 +59,7 @@ const {
 const {
   addFlaky,
   addSightings,
+  flakyListPath,
   HISTORY,
   knownFailures,
   readStore,
@@ -67,6 +69,7 @@ const {
   withStore,
   writeStore,
 } = require('../../engine/base-health-store');
+const { recordFlaky } = require('../../engine/flaky-tests'); // #697
 
 const ON_RED = ['off', 'issue', 'fix'];
 const LOG_TAIL_LINES = 60;
@@ -406,9 +409,9 @@ function runBaseCheck(ws, opts) {
     try {
       held = await acquireSlot(SUITE_SLOT, {
         dir: slot.dir || slotDir(), holder: slot.holder || `base-check ${projectId}`, pollMs: slot.pollMs, waitMs: 2 * SUITE_MAX_HOLD_MS,
-        onWait: (holder) => {
-          log('info', `base check waiting for the suite slot (run ${holder?.holder || '?'}, pid ${holder?.pid ?? '?'})`);
-          slot.onWait?.(holder);
+        onWait: (holder, queue) => {
+          log('info', `base check waiting for the suite slot (run ${holder?.holder || '?'}, pid ${holder?.pid ?? '?'}): ${lineText(queue)}`);
+          slot.onWait?.(holder, queue);
         },
       });
     } catch (e) {
@@ -446,6 +449,8 @@ function runBaseCheck(ws, opts) {
       const checked = (status) => { store.lastCheck = { commit: info.commit, at, status }; };
       // #613: the tests red in the whole suite, green on the re-run
       if (flaky.length) addFlaky(store, flaky, { commit: info.commit, at });
+      // #697: and in the project's known flaky tests, which runs and the PR's CI rerun read
+      for (const f of flaky) if (f.file && f.test) recordFlaky(flakyListPath(ws, projectId), { file: f.file, test: f.test, platform: process.platform, at, source: 'base_check' });
       // #78: the failures a second round with no result could not confirm: sightings (no confirmed_at), nothing filed
       for (const f of unconfirmed) upsert(store, f, at, info.commit);
       if (!failures.length && unconfirmed.length) {

@@ -2,7 +2,7 @@
 // in English or Português (Brasil). Reuses fronts/build/features/steps/turn-costs.steps.js (the seeded
 // runs, "its ... turn ran on Codex ...", the session and total costs), run-chat-orchestrator.steps.js
 // (the orchestrator's message of a step with no agent), run.steps.js ("I select the run's {string}
-// session", "I open the run's Chat tab"), interface-language.steps.js ("the open screen shows none of
+// session", "I open the run's "Activity" tab"), interface-language.steps.js ("the open screen shows none of
 // these English texts:"). Locators are roles and data-testid only (skills/ui-conventions).
 //
 // The renderer's contract (NEW in #117):
@@ -12,21 +12,16 @@
 // - data-testid="session-reasoning-note": in the selected session's details on the Run screen, the one
 //   line saying that the CLI (Codex) does not show its reasoning; once per session, not once per turn.
 
-const fs = require('fs');
-const path = require('path');
 const { expect } = require('@playwright/test');
 const { When, Then } = require('./fixtures');
 const { runTabs, escapeRe } = require('../support/run-screen');
 
 const LOAD_TIMEOUT = 30000;
-const I18N_DIR = path.join(__dirname, '..', '..', 'packages', 'shared', 'i18n');
-const catalog = (code) => JSON.parse(fs.readFileSync(path.join(I18N_DIR, `${code}.json`), 'utf8'));
 
-// the run's details: its Artifacts tab (#407: the one tab row), whatever the interface language (run.artifacts; a count may follow)
+// The same Deliveries tab in either interface language, with an optional count.
 When('I switch the run to its details', async ({ e2e }) => {
-  const names = [...new Set(['en', 'pt-BR'].map((code) => catalog(code)['run.artifacts']).filter(Boolean))];
-  const tabs = e2e.window.getByTestId('run-tab-row').filter({ visible: true }).first().getByRole('tablist');
-  const tab = tabs.getByRole('tab', { name: new RegExp(`^(${names.map(escapeRe).join('|')})\\b`) }).first();
+  const tab = e2e.window.getByTestId('run-tab-artifacts');
+  await expect(tab).toHaveAccessibleName(/^(Deliveries and comparison|Entregas e comparação)(?:\s+\d+)?$/);
   await expect(tab).toBeVisible({ timeout: LOAD_TIMEOUT });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: LOAD_TIMEOUT });

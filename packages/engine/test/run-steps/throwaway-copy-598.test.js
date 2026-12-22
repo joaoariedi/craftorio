@@ -73,7 +73,8 @@ test('#598 the throwaway copy is outside the person\'s folder and has the projec
   const root = temp(t, 'probe-copies-598-');
   const { dir } = await copyStep().makeThrowawayCopy({ repo: person.repo, root });
   assert.equal(path.relative(person.repo, dir).startsWith('..'), true, 'not inside the repository');
-  assert.equal(fs.readFileSync(path.join(dir, 'src', 'math.js'), 'utf8'), MATH);
+  // the copy is a git checkout: on Windows git may write CRLF (core.autocrlf), the content is the same
+  assert.equal(fs.readFileSync(path.join(dir, 'src', 'math.js'), 'utf8').replace(/\r\n/g, '\n'), MATH);
 });
 
 test('#598 work in the copy leaves the person\'s folder, branches and remote as they were', async (t) => {

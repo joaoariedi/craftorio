@@ -21,10 +21,14 @@
 // (RUNNERS): an editor opened on a file of the folder is left alone.
 // `processTreeCpu` (#570) reads the CPU time of a command's process tree: the suite step tells a
 // silent but busy suite from one that stopped moving.
+// #1013: a listing command that fails (it cannot start, times out or exits with an error, with or without partial
+// output) is recorded once as platform.subprocess.failed (@craftorio/shared/event-record); what the functions answer
+// does not change (partial output is still used, as before).
 
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
+const { recordFailure } = require('@craftorio/shared/event-record');
 const { canonicalPath } = require('./worktree');
 const { caseInsensitive } = require('../domains/machine/platform-paths');
 const { isServerCommand } = require('./server-commands');
@@ -33,6 +37,7 @@ const LIST_TIMEOUT_MS = 30e3;
 
 const run = (cmd, args) => new Promise((resolve) => {
   execFile(cmd, args, { timeout: LIST_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
+    if (err) recordFailure(err, { name: 'platform.subprocess.failed', module: 'platform', evidence: { facts: { command: cmd } } });
     resolve(err && !stdout ? null : String(stdout));
   });
 });

@@ -1,18 +1,16 @@
-// Documents screen (#329, views/docs/docs.js): the reviewer's verdict and its open notes (craftorio-docs
-// assets/issues/editor-redesign/C5a, intent 2026-12-06-documents-screens C5). quality(score) → 'good' (>= 9) |
-// 'acceptable' (>= 7) | 'weak' | null without a score: the verdict's colour (green, accent blue, red; never amber,
-// which means "waits for you" elsewhere on the screen). group(notes, sections, doc) → { [section id]: [note…],
-// general: [note…] } (only the keys with notes, the input order kept): a note's anchor (a leading '#' ignored) pins
-// it to the section of DocsSections.split whose id is the anchor or `<doc>-<id>`, that holds a `###` subheading
-// whose slug is the anchor or `<doc>-<slug>`, or that holds the requirement
-// `r<n>` / `<doc>-r<n>` (a line starting `**R<n>.`) or the decision `d<n>` / `<doc>-d<n>` (`**D<n>.`), or (#569) whose
-// title holds the anchor's words or that its rubric criterion names (`intent-outcome`, `intent-reach`); no anchor, or
-// one matching no section (an old review's), goes under 'general'. counts(grouped) → { [section id]: n } for the
-// section list. open(notes) → the open ones (a queued note is not); openText(n) "N open notes" (browser, t).
-// Markup (browser only, app.js globals esc and t): verdictHtml (docs-review-verdict, the score / 10 with its ring and
-// the verdict in words, the open notes' chip) and notesHtml (docs-review-notes: the open notes apart, one group per
-// section, each note with Apply / Edit / Discard carrying data-docs-note-apply|edit|dismiss = its index in o.notes;
-// the clicks are docs.js's). Pure otherwise, no DOM. Browser: window.DocsReview; Node: module.exports.
+// Documents screen (#329, views/docs/docs.js): the reviewer's score and where each of its notes belongs (craftorio-docs
+// assets/issues/documents-simple-flow, #567). quality(score) → 'good' (>= 9) | 'acceptable' (>= 7) | 'weak' | null
+// without a score: the score's colour (green, accent blue, red; never amber, which means "waits for you" elsewhere on
+// the screen). placeOf(note, sections, doc) → the id of the one section of DocsSections.split a note is about, or
+// 'general' (the whole document): first by its anchor (sectionOf: the section's id or title, a leading '#' and the
+// accents ignored, `<doc>-<id>`; the slug of a `###` subheading it holds; #569 its title's words or the rubric's
+// criterion, `intent-outcome`, `intent-reach`; a requirement `r<n>` or a decision `d<n>` it holds), else (#567) by its
+// quote, when one section only holds it. group(notes, sections, doc) → { [section id]: [note…], general: [note…] }
+// (only the keys with notes, the input order kept); counts(grouped) → { [section id]: n } for the section list.
+// open(notes) → the ones with no answer (#567 an answered note stays in o.notes, `answer` 'applied' | 'left'; one on its
+// way to the writer is `queued`); openText(n) "N open notes" (browser, t). holds(text, quote): the quote is in the text,
+// Markdown marks and line breaks aside (flat(text): the text without them, one line). Markup (browser only, app.js globals esc and t): verdictHtml, the score in one
+// line. The list of the notes is docs-answers.js's. Pure otherwise, no DOM. Browser: window.DocsReview; Node: module.exports.
 (function (root) {
   'use strict';
 
@@ -68,37 +66,50 @@
     return found.length === 1 ? found[0].id : null;
   }
 
-  // the id of the section a note's anchor names (its own id, a ### subheading's slug inside it, or a requirement /
-  // decision it holds), or null
+  // the id of the section a note's anchor names (its own id or title, a ### subheading's slug inside it, or a
+  // requirement / decision it holds), or null
   function sectionOf(anchor, sections, doc) {
-    const a = String(anchor || '').trim().replace(/^#/, '');
-    if (!a) return null;
+    const a = String(anchor || '').trim().replace(/^#+\s*/, '');
+    const name = slug(a); // #567 an anchor written as the section's title ("## Proposed outcome") too
+    if (!name) return null;
     const list = sections || [];
-    const lower = a.toLowerCase();
-    const byId = list.find((s) => s.id === lower || `${doc}-${s.id}` === lower);
+    const byId = list.find((s) => s.id === name || `${doc}-${s.id}` === name);
     if (byId) return byId.id;
-    const sub = list.find((s) => subheadings(s.text).some((h) => h === lower || `${doc}-${h}` === lower));
+    const sub = list.find((s) => subheadings(s.text).some((h) => h === name || `${doc}-${h}` === name));
     if (sub) return sub.id;
-    const named = byWords(lower.startsWith(`${doc}-`) ? lower.slice(doc.length + 1) : lower, list, doc);
+    const named = byWords(name.startsWith(`${doc}-`) ? name.slice(doc.length + 1) : name, list, doc);
     if (named) return named;
     const label = LABEL.exec(a);
-    if (!label || (a.includes('-') && !lower.startsWith(`${doc}-`))) return null;
+    if (!label || (a.includes('-') && !name.startsWith(`${doc}-`))) return null;
     const mark = `**${label[1].toUpperCase()}${label[2]}.`;
     const holder = list.find((s) => String(s.text || '').split('\n').some((line) => line.trimStart().startsWith(mark)));
     return holder ? holder.id : null;
   }
 
+  const flat = (text) => String(text || '').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
+  function holds(text, quote) {
+    const q = flat(quote);
+    return !!q && flat(text).includes(q);
+  }
+  // #567 the one section a note is about: its anchor's, else the only one that holds its quote (two are no guess)
+  function placeOf(note, sections, doc) {
+    const named = sectionOf(note?.anchor, sections, doc);
+    if (named) return named;
+    const found = (sections || []).filter((s) => holds(s.text, note?.quote));
+    return found.length === 1 ? found[0].id : GENERAL;
+  }
+
   function group(notes, sections, doc) {
     const out = {};
     for (const n of notes || []) {
-      const key = sectionOf(n?.anchor, sections, doc) || GENERAL;
+      const key = placeOf(n, sections, doc);
       (out[key] = out[key] || []).push(n);
     }
     return out;
   }
 
-  // the open notes: a note applied at the approval gate waits, queued, for the writer and is no longer open
-  const open = (notes) => (notes || []).filter((n) => !n?.queued);
+  // the open notes: no answer given (#567), and not on its way to the writer
+  const open = (notes) => (notes || []).filter((n) => n && !n.queued && !n.answer);
 
   function counts(grouped) {
     const out = {};
@@ -107,81 +118,100 @@
   }
 
   // ---- markup (browser) ---------------------------------------------------------------------------------
-  // "N open notes" (the verdict's chip, the notes' head, the section list's badge)
+  // "N open notes" (the section list's badge)
   const openText = (n) => t('docs.notes_open', { count: n });
 
-  // the verdict: '' without a score; `open` the open notes' count; #366 `stale`: the text changed after the review,
-  // the verdict says "before your changes" (docs-review-stale)
-  // #566 `again`: the text changed after the review at the edit gate, "Review again" a quiet link beside the score
-  function verdictHtml({ score, open = 0, stale = false, again = false }) {
+  // #567 the score in one line: what it is, the verdict in words, what is missing (`missing`: the reviewer's summary) and
+  // that it blocks nothing; "When does the score matter?" says the one case (`whenOpen`: kept open on a redraw). ''
+  // without a score. #366 `stale`: the text changed after the review ("before your changes", its summary may no longer
+  // hold: left out); #566 `again`: at the edit gate then, "Review again" a quiet link
+  function verdictHtml({ score, missing = '', stale = false, again = false, whenOpen = false }) {
     const q = quality(score);
     if (!q) return '';
-    const ring = 2 * Math.PI * 18;
-    const dash = `${(ring * Math.min(Math.max(Number(score), 0), 10) / 10).toFixed(1)} ${ring.toFixed(1)}`;
     const shown = esc(root.I18n.formatNumber(score)); // as the UI language writes it ("9.7", "9,7")
     return `
       <div class="docs-verdict" data-testid="docs-review-verdict" data-quality="${q}" role="status">
-        <svg data-illustration class="docs-verdict-ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18" class="docs-verdict-track"></circle><circle cx="22" cy="22" r="18" class="docs-verdict-arc" stroke-dasharray="${dash}" transform="rotate(-90 22 22)"></circle></svg>
-        <div class="docs-verdict-text">
-          <span class="docs-verdict-score">${t('docs.review_score', { score: shown })}</span>
-          <span class="docs-verdict-words">${t(model().VERDICT_KEYS[q])}</span>
-          ${stale ? `<span class="docs-pill editing" data-testid="docs-review-stale">${t('docs.review_before_changes')}</span>` : ''}
-          ${stale && again ? `<button type="button" class="btn sm ghost docs-review-again" data-testid="docs-review-again" data-docs-gate="review_again">${t('docs.review_again')}</button>` : ''}
-        </div>
-        <span class="docs-verdict-chip${open ? '' : ' none'}" data-testid="docs-review-open">${open ? esc(openText(open)) : t('docs.notes_open_none')}</span>
+        <span class="docs-verdict-dot" aria-hidden="true"></span>
+        <span class="docs-verdict-score">${t('docs.review_score', { score: shown })}</span>
+        <span class="docs-verdict-words">${t(model().VERDICT_KEYS[q])}</span>
+        ${stale ? `<span class="docs-pill editing" data-testid="docs-review-stale">${t('docs.review_before_changes')}</span>` : ''}
+        ${missing && !stale ? `<span class="docs-verdict-missing" data-testid="docs-review-missing" title="${esc(missing)}">${esc(missing)}</span>` : ''}
+        <span class="docs-verdict-free">${t('docs.score_does_not_block')}</span>
+        ${stale && again ? `<button type="button" class="link-btn docs-review-again" data-testid="docs-review-again" data-docs-gate="review_again">${t('docs.review_again')}</button>` : ''}
+        <details class="docs-verdict-when"${whenOpen ? ' open' : ''}><summary>${t('docs.score_when')}</summary><p>${t('docs.score_when_text')}</p></details>
       </div>`; // i18n-ignore
   }
 
-  // the open notes apart, grouped under their section's title (sections: DocsSections.split's, `general` last);
-  // `index(n)` the note's index in o.notes; `canApply`: a run to send a note to; `why` a disabled Apply's reason;
-  // `shown` the sections as the page shows them (the translation's in PT), matched by index for the group titles;
-  // `locked` (#332) why no note can be acted on (the read-only original): Apply, Edit and Discard off, saying it
-  // #566 a note answers Apply or "Leave as it is" (was Discard; data-docs-note-dismiss kept); its Edit sits in the
-  // note's ⋯ (docs-note-more), shown for `moreOpen` (the note's index in o.notes, null: none open): the shared menu
-  // (Menu.menuHtml, bound by docs-notes.js), its entry hidden while closed; `locked` refuses it (aria-disabled)
-  function noteMenu(i, open, locked) {
-    const hidden = open ? '' : ' hidden';
-    const entry = { id: 'edit', label: t('docs.edit'), testid: 'docs-note-edit', disabledReason: locked || '', attrs: `data-docs-note-edit="${i}"${hidden}` };
-    return `<div class="docs-note-menu" data-docs-note-menu="${i}"${hidden}>${root.Menu.menuHtml([entry], { label: t('docs.note_more') })}</div>`;
-  }
-  function notesHtml({ notes, sections, shown = sections, doc, index, canApply = true, why = '', locked = '', moreOpen = null }) {
-    if (!notes.length) return '';
-    const grouped = group(notes, sections, doc);
-    const order = [...(sections || []).map((s) => s.id).filter((id) => grouped[id]), ...(grouped[GENERAL] ? [GENERAL] : [])];
-    const titleOf = (id) => {
-      if (id === GENERAL) return t('docs.notes_general');
-      const k = sections.findIndex((x) => x.id === id);
-      return shown?.[k]?.title || sections[k]?.title || t('docs.section_intro');
-    };
-    const lock = locked ? ` disabled title="${esc(locked)}"` : '';
-    const off = lock || (canApply ? '' : ` disabled title="${esc(why)}"`);
-    const note = (id, n) => {
-      const i = index(n);
-      return `
-        <li class="docs-review-note${n.severity === 'major' ? ' major' : ''}" data-testid="docs-review-note" data-docs-section="${esc(id)}">
-          ${n.quote ? `<blockquote class="docs-note-quote" title="${esc(n.quote)}">“${esc(n.quote)}”</blockquote>` : ''}
-          <p class="docs-note-text" data-testid="docs-note-text">${esc(n.text)}</p>
-          <div class="row docs-note-actions">
-            <button type="button" class="btn sm" data-testid="docs-note-apply" data-docs-note-apply="${i}"${off}>${t('docs.apply')}</button>
-            <button type="button" class="btn sm ghost" data-testid="docs-note-discard" data-docs-note-dismiss="${i}"${lock}>${t('docs.leave_as_is')}</button>
-            <button type="button" class="btn sm ghost docs-note-more" data-testid="docs-note-more" data-docs-note-more="${i}" aria-haspopup="menu" aria-expanded="${moreOpen === i}" aria-label="${esc(t('docs.note_more'))}" title="${esc(t('docs.note_more'))}">⋯</button>
-            ${noteMenu(i, moreOpen === i, locked)}
-          </div>
-        </li>`;
-    };
-    return `
-      <div class="docs-review-notes" data-testid="docs-review-notes">
-        <div class="docs-section-head"><h3>${t('docs.review_notes')}</h3><span class="muted small">${esc(openText(notes.length))}</span></div>
-        ${canApply && !locked ? '' : `<p class="muted small" data-testid="doc-note-apply-why">${esc(locked || why)}</p>`}
-        ${order.map((id) => `
-        <section class="docs-review-group" data-docs-notes-group="${esc(id)}">
-          <h4 class="docs-review-group-title" title="${esc(titleOf(id))}">${esc(titleOf(id))}</h4>
-          <ul class="docs-review-note-list">${grouped[id].map((n) => note(id, n)).join('')}</ul>
-        </section>`).join('')}
-      </div>`; // i18n-ignore
+  // Show only the section actually identified by the review. A stale or ambiguous
+  // quote is displayed separately, never painted over unrelated document text.
+  function passageHtml(markdown, quote, diff) {
+    const text = diff.textDiff('', markdown).after.map((p) => p.text).join('');
+    const needle = flat(quote);
+    if (!needle) return esc(text);
+    const pattern = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ +/g, '\\s+');
+    const matches = [...text.matchAll(new RegExp(pattern, 'g'))];
+    if (matches.length !== 1) return esc(text) + '<blockquote><small>' + esc(t('docs.review_unmatched')) + '</small><br>' + esc(quote) + '</blockquote>'; // i18n-ignore
+    const { index, 0: match } = matches[0];
+    return esc(text.slice(0, index)) + '<mark>' + esc(match) + '</mark>' + esc(text.slice(index + match.length)); // i18n-ignore
   }
 
-  const api = { GENERAL, counts, group, notesHtml, open, openText, quality, sectionOf, verdictHtml };
+  function comparisonHtml(before, after, mode, diff) {
+    const parts = diff.textDiff(before, after);
+    const names = { before: 'docs.change_before', after: 'docs.change_after', compare: 'docs.review_compare' };
+    const tabs = Object.entries(names).map(([key, label]) => '<button type="button" data-docs-read="version-' + key + '" aria-pressed="' + (key === mode) + '">' + esc(t(label)) + '</button>').join(''); // i18n-ignore
+    const side = (key) => '<div class="docs-review-version ' + key + '">' // i18n-ignore
+      + (mode === 'compare' ? '<b>' + esc(t(names[key])) + '</b>' : '') // i18n-ignore
+      + parts[key].map((p) => p.changed ? '<mark>' + esc(p.text) + '</mark>' : esc(p.text)).join('') + '</div>'; // i18n-ignore
+    return '<div class="docs-review-tabs" role="group" aria-label="' + esc(t('docs.review_since_read')) + '">' + tabs + '</div>' // i18n-ignore
+      + (mode === 'compare' ? side('before') + side('after') : side(mode));
+  }
+
+  function noteLabel(e) {
+    if (e.state === 'done') return 'docs.review_resolved_label';
+    if (e.state !== 'open') return 'docs.section_adjusting';
+    return e.note.severity === 'major' ? 'docs.review_required_label' : 'docs.review_optional_label';
+  }
+
+  function reviewCounts(required, optional) {
+    return [required && t('docs.review_pending_count', { count: required }),
+      optional && t('docs.review_optional_count', { count: optional })].filter(Boolean).join(' · ');
+  }
+
+  function noteLink(e, selected, grouped, total) {
+    const position = t('docs.review_position', { num: e.index + 1, total });
+    const label = [position, e.place?.title, t(noteLabel(e))].filter(Boolean).join(' · ');
+    const required = e.state === 'open' && e.note.severity === 'major';
+    const mark = e.state === 'done' ? '✓' : e.state !== 'open' ? '…' : required ? '!' : '◇';
+    return '<button type="button" class="docs-review-point" aria-label="' + esc(label) + '" data-required="' + required + '" data-docs-read="point-' + e.index // i18n-ignore
+      + '" aria-current="' + selected + '" title="' + esc(e.note.text) + '"><span aria-hidden="true">' + mark // i18n-ignore
+      + '</span>' + (grouped ? '' : esc(e.place.title) + ' · ') + esc(t(noteLabel(e))) + '</button>'; // i18n-ignore
+  }
+
+  function composeHtml(note, busy, session) {
+    const reason = !session ? t('docs.review_unavailable_send') : busy ? t('docs.review_busy') : '';
+    return '<p>' + esc(t('docs.review_speech')) + '</p>' // i18n-ignore
+      + '<label for="docs-review-request">' + esc(t('docs.review_proposal')) + '<small>' + esc(t('docs.review_editable')) + '</small></label>' // i18n-ignore
+      + '<textarea id="docs-review-request" rows="5"></textarea><div class="docs-review-buttons">' // i18n-ignore
+      + '<button class="btn ghost" type="button" data-docs-read="review-keep">' + esc(t('docs.review_keep_text')) + '</button>' // i18n-ignore
+      + '<button class="btn primary" type="button" data-docs-read="review-send"' + (reason ? ' disabled aria-describedby="docs-review-send-hint" title="' + esc(reason) + '"' : '') + '>' + esc(t(note.unchanged ? 'docs.send_again' : 'docs.review_send_request')) + ' ↑</button></div>' // i18n-ignore
+      + '<p class="muted small" id="docs-review-send-hint" role="status"' + (reason ? '' : ' hidden') + '>' + esc(reason) + '</p>' // i18n-ignore
+      + '<small>' + esc(t(note.severity === 'major' ? 'docs.review_required_help' : 'docs.review_optional_help')) + '</small>'; // i18n-ignore
+  }
+
+  const api = {
+    passageHtml, comparisonHtml, noteLabel, noteLink, reviewCounts, composeHtml,
+    GENERAL,
+    counts,
+    flat,
+    group,
+    holds,
+    open,
+    openText,
+    placeOf,
+    quality,
+    sectionOf,
+    verdictHtml,
+  };
   if (typeof module === 'object' && module.exports) { module.exports = api; return; }
   root.DocsReview = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -16,10 +16,10 @@
 
 const { expect } = require('@playwright/test');
 const { When, Then } = require('./fixtures');
+const { expectProjectScreen, projectPage } = require('../support/project-page');
 
 const LOAD_TIMEOUT = 30000;
 const visible = (locator) => locator.filter({ visible: true });
-const projectPage = (page) => visible(page.getByTestId('project-page')).first();
 const section = (page) => visible(projectPage(page).getByTestId('seeds-section')).first();
 const card = (page, id) => section(page).getByTestId(`seed-${id}`);
 const backdrop = (page) => page.getByTestId('seed-result-modal');
@@ -42,7 +42,7 @@ Then('the result of {string} opens in a full-screen dialog over the Reports tab'
   expect(area.width, 'as wide as the window').toBeGreaterThanOrEqual(viewport.width - 2);
   expect(area.height, 'as tall as the window').toBeGreaterThanOrEqual(viewport.height - 2);
   // the Reports tab is still there under it
-  await expect(projectPage(page).getByTestId('project-tab-reports')).toHaveAttribute('aria-selected', 'true');
+  await expectProjectScreen(page, 'Reports', { timeout: LOAD_TIMEOUT });
   expect(await projectPage(page).getByTestId('seeds-section').count(), 'the Reports tab stays under the dialog').toBeGreaterThan(0);
 });
 

@@ -1,7 +1,7 @@
 // @ts-check
 // #98: importing any folder on this computer (the new-project wizard's "Use a local repository" card).
-// inspectFolder answers what a folder is (repository | empty-repository | plain | missing | unreadable), for the
-// wizard's step 2 and for the onboarding's start; planFolderImport decides how start imports a file:// folder (a
+// inspectFolder answers what a folder is (repository | empty-repository | plain | missing | unreadable | file, #777: and
+// the folder read, `~` as the home folder), for the wizard's step 2 and for the onboarding's start; planFolderImport decides how start imports a file:// folder (a
 // plain folder or a repository without a commit gets a new repository from a copy of its files, refused over
 // FOLDER_IMPORT_LIMIT_BYTES); commitFolderFiles makes that copy in <workspace>/repos: git init on main and ONE
 // first commit of the folder's files, minus what its .gitignore ignores (NEW_PROJECT_GITIGNORE, the one a new
@@ -24,37 +24,53 @@ const NEW_PROJECT_GITIGNORE = ['node_modules/', '.env', '.env.*', '!.env.example
 
 const FILE_URL = /^file:\/\//i;
 
-// a path or its file:// URL → the path; null when it is neither
-function folderPath(folder) {
+// #777: `~` (alone or before a slash), typed or in a file:// URL (file:///~/x), is the home folder
+const HOME_PATH = /^~(?=$|[\\/])/;
+const HOME_URL = /^file:\/\/\/?~(?=$|\/)/i;
+const homePath = (/** @type {string} */ rest, /** @type {string} */ home) => path.join(home, ...rest.split(/[\\/]+/).filter(Boolean));
+
+// a path or its file:// URL → the path, `~` the home folder (#777); null when it is neither
+function folderPath(folder, { home = os.homedir() } = {}) {
   const s = String(folder ?? '').trim();
   if (!s) return null;
+  if (HOME_PATH.test(s)) return homePath(s.slice(1), home);
+  if (HOME_URL.test(s)) {
+    try { return homePath(decodeURI(s.replace(HOME_URL, '')), home); } catch { return null; }
+  }
   if (!FILE_URL.test(s)) return path.resolve(s);
   try { return fileURLToPath(s); } catch { return null; }
 }
 
 /**
  * #98: what the folder is (a path or its file:// URL); never rejects. A plain folder inside another repository is
- * plain: only the folder's own .git counts.
- * @returns {Promise<{ state: 'repository' | 'empty-repository' | 'plain' | 'missing' | 'unreadable' }>}
+ * plain: only the folder's own .git counts. #777: a file is `file` (its folder is to be chosen), never unreadable; the
+ * folder read (`folder`, `~` as the home folder) is given back with its state.
+ * @returns {Promise<{ state: 'repository' | 'empty-repository' | 'plain' | 'missing' | 'unreadable' | 'file', folder?: string }>}
  */
-async function inspectFolder(folder, { git = execGit } = {}) {
-  const dir = folderPath(folder);
+async function inspectFolder(folder, { git = execGit, home = os.homedir() } = {}) {
+  const dir = folderPath(folder, { home });
   if (!dir) return { state: 'missing' };
+  const state = await folderState(dir, git);
+  return { state, folder: dir };
+}
+
+/** @param {string} dir @param {any} git */
+async function folderState(dir, git) {
   try {
-    if (!fs.statSync(dir).isDirectory()) return { state: 'unreadable' };
+    if (!fs.statSync(dir).isDirectory()) return 'file';
     fs.readdirSync(dir);
   } catch (e) {
-    return { state: ['ENOENT', 'ENOTDIR'].includes(String(/** @type {NodeJS.ErrnoException} */ (e)?.code)) ? 'missing' : 'unreadable' };
+    return ['ENOENT', 'ENOTDIR'].includes(String(/** @type {NodeJS.ErrnoException} */ (e)?.code)) ? 'missing' : 'unreadable';
   }
   const ok = (args) => Promise.resolve().then(() => git(args, dir)).then((s) => String(s ?? '').trim() || true, () => false);
   if (!fs.existsSync(path.join(dir, '.git'))) {
     // a bare repository (HEAD, objects/, refs/ at its root) is cloned as before, whatever its commits
-    return { state: (await ok(['--git-dir', dir, 'rev-parse', '--is-bare-repository'])) === 'true' ? 'repository' : 'plain' };
+    return (await ok(['--git-dir', dir, 'rev-parse', '--is-bare-repository'])) === 'true' ? 'repository' : 'plain';
   }
-  if (await ok(['rev-parse', '--verify', '-q', 'HEAD'])) return { state: 'repository' };
+  if (await ok(['rev-parse', '--verify', '-q', 'HEAD'])) return 'repository';
   // no HEAD commit: empty only when git reads the repository (an unborn branch); git missing, a dubious ownership
   // or a broken .git stays a repository, so the clone path's access check names the cause
-  return { state: (await ok(['symbolic-ref', '-q', 'HEAD'])) ? 'empty-repository' : 'repository' };
+  return (await ok(['symbolic-ref', '-q', 'HEAD'])) ? 'empty-repository' : 'repository';
 }
 
 // #98 #632: a new repository in `dir` on main (a new project's, a folder import's)
@@ -133,6 +149,8 @@ async function commitFolderFiles(source, target, { git = execGit, origin = null 
   if (origin) await git(['remote', 'add', 'origin', origin], target);
 }
 
+// #721: the most nested repositories a refusal names
+const NESTED_SHOWN = 10;
 const nestedMessage = (dirs) => `The folder holds other git repositories (${dirs.slice(0, 3).join(', ')}${dirs.length > 3 ? '…' : ''}): their files would not be copied into the new repository. Import each repository on its own, or move them out of the folder.`;
 
 const sizeText = (bytes) => (bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`);
@@ -142,7 +160,8 @@ const sizeText = (bytes) => (bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 
  * a missing or unreadable folder, any other URL: the clone as before); { fromFiles: true } for a plain folder or a
  * repository without a commit; { refused } (a refusal's access) when its files exceed `limit` (cause
  * folder-too-large, the limit in its message; also a file list over git's output buffer), when it holds other git
- * repositories (cause nested-repository) or when git is missing (status no-git). Never rejects for those.
+ * repositories (cause nested-repository, #721: their folders in `nested`, at most NESTED_SHOWN) or when git is missing
+ * (status no-git). Never rejects for those.
  */
 async function planFolderImport(repo, { git = execGit, limit = FOLDER_IMPORT_LIMIT_BYTES } = {}) {
   if (!FILE_URL.test(String(repo || '').trim())) return null;
@@ -158,7 +177,8 @@ async function planFolderImport(repo, { git = execGit, limit = FOLDER_IMPORT_LIM
     if (/maxBuffer/i.test(String(err?.message))) return tooLarge;
     return { refused: { status: 'failed', cause: 'folder-unreadable', message: `The folder's files could not be listed: ${String(err?.message || err)}` } };
   }
-  if (contents.nested.length) return { refused: { status: 'failed', cause: 'nested-repository', message: nestedMessage(contents.nested) } };
+  // #721: the repositories found too (`nested`): the import says the refusal in the interface language with them
+  if (contents.nested.length) return { refused: { status: 'failed', cause: 'nested-repository', message: nestedMessage(contents.nested), nested: contents.nested.slice(0, NESTED_SHOWN) } };
   return contents.bytes <= limit ? { fromFiles: true } : tooLarge;
 }
 

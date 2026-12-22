@@ -5,7 +5,7 @@
 // person's language. No repository language: today's behaviour. Acceptance tests, written before the code.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { agentsLanguage, issuesLanguage, languageLine } = require('../language');
+const { agentsLanguage, issuesLanguage, languageLine, outputInstruction } = require('../language');
 
 const PT_ON_EN_REPO = { language: { interface: 'pt-BR', repository: 'en' } };
 
@@ -55,10 +55,41 @@ test('#420 an English interface on a pt-BR repository: the line names pt-BR for 
   assert.equal(/\.craftorio\/project\.yaml/.test(line), true, line);
 });
 
-test('#420 an English interface on a pt-BR repository: chat replies and documents stay in the agents\' language', () => {
+// #795 (replaces #420's "documents stay in the agents' language"): the documents follow the repository's language
+test('#420 #795 an English interface on a pt-BR repository: chat replies stay in English, documents go to Português (Brasil)', () => {
   const line = languageLine(EN_ON_PT_REPO);
-  assert.equal(/chat replies[^;]*documents in English;/.test(line), true, line);
-  assert.equal(/documents \(their source file\)/.test(line), false, line);
+  assert.equal(/chat replies[^;]*in English;/.test(line), true, line);
+  assert.equal(/documents \(their source file\) in Português \(Brasil\)/.test(line), true, line);
+  assert.equal(/documents in English/.test(line), false, line);
+});
+
+test('#795 explicit agents and issues languages on a pt-BR repository: documents in Português (Brasil)', () => {
+  for (const code of ['en', 'pt-BR']) {
+    const line = languageLine({ language: { agents: code, issues: code, repository: 'pt-BR' } });
+    assert.equal(/documents \(their source file\) in Português \(Brasil\)/.test(line), true, line);
+    assert.equal(/documents[^;]*English/.test(line), false, line);
+  }
+});
+
+test('#795 #580 a pt-BR interface on an English repository still writes the documents\' source file in English', () => {
+  const line = languageLine(PT_ON_EN_REPO);
+  assert.equal(/documents \(their source file\) in English/.test(line), true, line);
+  assert.equal(/chat replies[^;]*Português \(Brasil\)/.test(line), true, line);
+});
+
+test('#795 outputInstruction with a documents language other than the agents\' names both, never "string values included"', () => {
+  const text = outputInstruction('en', 'pt-BR');
+  assert.equal(text.includes('string values included'), false, text);
+  assert.match(text, /source_text`?\) in Português \(Brasil\)/);
+  assert.match(text, /other prose string values in English/);
+  assert.match(outputInstruction('pt-BR', 'en'), /source_text`?\) in English/);
+});
+
+test('#795 outputInstruction without a documents language, or the same one, is unchanged', () => {
+  assert.equal(outputInstruction('en', null), outputInstruction('en'));
+  assert.equal(outputInstruction('en', 'en'), outputInstruction('en'));
+  assert.equal(outputInstruction('pt-BR', 'pt-BR'), outputInstruction('pt-BR'));
+  assert.match(outputInstruction('en'), /written in English \(string values included\)/);
 });
 
 test('#420 the line for an English interface on an English repository is the short English line', () => {

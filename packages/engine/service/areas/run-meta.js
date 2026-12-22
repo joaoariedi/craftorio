@@ -17,6 +17,7 @@ const {
 const projects = require('../../domains/project/projects');
 const runs = require('../../domains/run/runs');
 const runPr = require('../../domains/run/run-pr');
+const { timedAs } = require('../../engine/blocking');
 
 const SIMULATED_PR = { state: 'unknown', detail: 'simulated run: its PR is not real, so it is not read' };
 
@@ -83,9 +84,9 @@ module.exports = (ctx) => {
   const marked = (issues, projectId) => (ctx.withLocalRunIssues && Array.isArray(issues) ? ctx.withLocalRunIssues({ issues }, projectId).issues : issues);
   const liveTitle = (run) => runs.runTitle(ctx.ws.runs, run.runId, { issues: marked(run.issues, run.projectId), inputs: run.inputs });
 
-  const prTimer = setInterval(() => {
+  const prTimer = setInterval(timedAs('run PR check', () => {
     for (const run of ctx.active.values()) refreshLivePr(run, 0).catch((e) => console.error('run PR:', e.message));
-  }, 60 * 1000);
+  }), 60 * 1000);
   prTimer.unref?.();
 
   // The PR of a run with its state read now (or from the cache, under 5 minutes old): the lists ask

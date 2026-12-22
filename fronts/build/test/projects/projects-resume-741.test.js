@@ -19,6 +19,9 @@
 //   the old New / Edit project dialog (data-testid="project-dialog", #project-modal) is gone from the page.
 // - i18n keys (en.json and pt-BR.json): projects.onboarding_not_finished, projects.continue_onboarding,
 //   onboarding.project_exists, onboarding.open_existing.
+// #607: the old dialog left; its cases here (saving the step and picks, Finish, closed and opened again, Continue
+// on the saved step) moved to the full-screen import's tests: project-import-resume-606, project-import-doors-607
+// ("a card's Continue opens the full-screen import where it was left") and project-import-questions-607.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -30,7 +33,6 @@ const W = require('../project-wizard-helpers');
 const CATALOGS = path.join(__dirname, '..', '..', '..', '..', 'packages', 'shared', 'i18n');
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-const PICKS = { source: 'import', repository: 'https://github.com/o/shop.git', name: 'Shop', workflowsMode: 'manual' };
 const UNFINISHED = {
   id: 'p1', name: 'Shop', repo: 'https://github.com/o/shop.git', folder: 'C:/p/shop', exists: true, isGit: true,
   onboarding: { finished: false, step: 'analysis' },
@@ -77,93 +79,7 @@ async function onProjects(opts) {
 
 const cardsMarkup = (app) => String(app.el('#projects-list').innerHTML || '');
 const clickCard = (app, act) => app.click('[data-testid="project-card"]', { dataset: { act, id: 'p1', testid: 'project-card' }, within: ['#projects-list'] });
-const columnState = (app) => W.byTestId(W.wizardMarkup(app), 'wizard-workflows-column')?.attrs['data-state'] ?? null;
-const wizardShown = (app) => { const el = app.created.find((e) => e.id === 'project-wizard'); return !!el && el.hidden !== true; };
-const saves = (app) => app.callsTo('saveOnboardingWizard').map(([data]) => ({ projectId: data?.projectId, step: data?.step }));
 
-// the wizard opened, the import of W.REPO / W.NAME started and its clone ready: on the analysis step
-async function importedToAnalysis(app) {
-  W.wizard(app).open();
-  await app.settle(10);
-  await W.toRepository(app);
-  await W.typeInto(app, '#wizard-repo', W.REPO);
-  await W.typeInto(app, '#wizard-name', W.NAME);
-  await W.press(app, 'wizard-next');
-  await W.emit(app, W.READY);
-  if (W.currentStep(app) !== 'analysis') await W.press(app, 'wizard-next');
-  assert.equal(W.currentStep(app), 'analysis', 'the wizard is on the analysis step');
-}
-
-// ---- the wizard saves its step and picks -----------------------------------------------------------
-
-test('#741 the wizard saves its step with the project\'s onboarding once the import started (the analysis step)', async () => {
-  const app = await booted();
-  await importedToAnalysis(app);
-  assert.deepEqual(saves(app).at(-1), { projectId: W.PID, step: 'analysis' });
-});
-
-test('#741 the wizard saves again when a pick changes (Define manually)', async () => {
-  const app = await booted();
-  await importedToAnalysis(app);
-  const before = saves(app).length;
-  await W.press(app, 'wizard-workflows-choice-manual');
-  assert.equal(columnState(app), 'manual', 'the pick was made');
-  assert.equal(saves(app).length > before, true, `saves before ${before}, after ${saves(app).length}`);
-});
-
-test('#741 Finish tells the engine the onboarding is finished (finishOnboarding with the project)', async () => {
-  const app = await booted();
-  await importedToAnalysis(app);
-  await W.toReview(app); // #100: the workflows defined by hand (analyze later), then Continue: the review
-  await Promise.race([W.press(app, 'wizard-finish'), app.settle(60)]);
-  assert.deepEqual(app.callsTo('finishOnboarding').map((args) => args[0]), [W.PID]);
-});
-
-// ---- closed at step 3, New project again with the same URL ----------------------------------------
-
-test('#741 closed at step 3, New project with the same URL comes back at step 3', async () => {
-  const app = await booted();
-  await importedToAnalysis(app);
-  await W.press(app, 'wizard-workflows-choice-manual');
-  await W.press(app, 'wizard-close');
-  assert.equal(wizardShown(app), false, 'the wizard closed');
-  await importedToAnalysisAgain(app);
-  assert.equal(W.currentStep(app), 'analysis');
-});
-
-test('#741 closed at step 3, New project with the same URL comes back with its picks (Define manually)', async () => {
-  const app = await booted();
-  await importedToAnalysis(app);
-  await W.press(app, 'wizard-workflows-choice-manual');
-  await W.press(app, 'wizard-close');
-  await importedToAnalysisAgain(app);
-  assert.equal(columnState(app), 'manual');
-});
-
-// the wizard opened again, the same URL and Next: the engine answers the saved wizard (no READY event sent)
-async function importedToAnalysisAgain(app) {
-  W.wizard(app).open();
-  await app.settle(10);
-  await W.toRepository(app);
-  await W.typeInto(app, '#wizard-repo', W.REPO);
-  await W.typeInto(app, '#wizard-name', W.NAME);
-  await W.press(app, 'wizard-next');
-}
-
-test('#741 New project with the repository of a finished onboarding says it exists and opens it', async () => {
-  const app = await booted({ projects: [{ ...UNFINISHED, onboarding: { finished: true, step: 'review' } }], start: { exists: true, finished: true, projectId: 'p1' } });
-  W.wizard(app).open();
-  await app.settle(10);
-  await W.toRepository(app);
-  await W.typeInto(app, '#wizard-repo', UNFINISHED.repo);
-  await W.typeInto(app, '#wizard-name', 'Shop');
-  await W.press(app, 'wizard-next');
-  assert.equal(!!W.byTestId(W.wizardMarkup(app), 'wizard-project-exists'), true, 'the wizard says the project exists');
-  await W.press(app, 'wizard-open-existing');
-  assert.equal(app.state().view, 'project');
-});
-
-// ---- the Projects card ----------------------------------------------------------------------------
 
 test('#741 a project whose onboarding is not finished reads "Onboarding not finished" on its card', async () => {
   const app = await onProjects({ projects: [UNFINISHED] });
@@ -174,31 +90,6 @@ test('#741 the card of an unfinished onboarding has a Continue button (data-act=
   const app = await onProjects({ projects: [UNFINISHED] });
   const btn = H.findEl(cardsMarkup(app), (e) => e.name === 'button' && e.attrs['data-act'] === 'continue');
   assert.equal(btn ? H.visibleText(btn.inner).trim() : null, 'Continue');
-});
-
-test('#741 the card\'s Continue opens the wizard on the project\'s saved step', async () => {
-  const app = await onProjects({ projects: [UNFINISHED], status: atStep('p1', 'analysis', PICKS) });
-  await clickCard(app, 'continue');
-  await app.settle(10);
-  assert.equal(app.callsTo('onboardingStatus').some((args) => args[0] === 'p1' || args[0]?.projectId === 'p1'), true, 'the wizard read the project\'s onboarding');
-  assert.equal(wizardShown(app), true, 'the wizard is open');
-  assert.equal(W.currentStep(app), 'analysis');
-});
-
-test('#741 the card\'s Continue opens the wizard with the saved picks (the name, Define manually)', async () => {
-  const app = await onProjects({ projects: [UNFINISHED], status: atStep('p1', 'analysis', PICKS) });
-  await clickCard(app, 'continue');
-  await app.settle(10);
-  assert.equal(columnState(app), 'manual');
-  await W.press(app, 'wizard-back');
-  assert.equal(W.byTestId(W.wizardMarkup(app), 'wizard-name')?.attrs.value ?? null, 'Shop');
-});
-
-test('#741 ProjectWizard.open({ projectId }) opens the wizard on that project\'s saved step', async () => {
-  const app = await booted({ projects: [UNFINISHED], status: atStep('p1', 'review', PICKS) });
-  W.wizard(app).open({ projectId: 'p1' });
-  await app.settle(10);
-  assert.equal(W.currentStep(app), 'review');
 });
 
 // owner, 2026-12-03: a card is the way into its project and holds no Edit (nor Start workflow, Open folder,

@@ -8,7 +8,8 @@
 //     install: async (cmd, args, { cwd }) => { code, output }: runs the dependency install (the
 //       process-spawn boundary; default: the real command, like packages/engine/engine/deps-cache.js).
 //   The state gets `deps`, set in the same change that makes the state `ready` after the clone:
-//     { status: 'missing', lockfile: 'package-lock.json', command: 'npm ci' | 'npm ci --ignore-scripts' }
+//     { status: 'missing', lockfile: 'package-lock.json', command: 'npm ci --no-audit --no-fund' | 'npm ci --no-audit --no-fund --ignore-scripts' }
+//       (#773: the dependency cache's own install, deps-cache.js dependencyInstallCommand)
 //       when the clone has a lockfile and no node_modules; `command` honours the project's
 //       ignoreInstallScripts (on by default for a repository the app clones, #472);
 //     no lockfile: no `deps` (or a status other than 'missing').
@@ -107,7 +108,7 @@ test('#30 onboarding: an imported repository (ignore install scripts on by defau
   const { ob } = setup(t);
   const s = await ob.start({ name: 'Widgets', repo: GITHUB });
   const end = await until(ob, s.projectId, ready, 'the clone ends ready');
-  assert.equal(end.deps && end.deps.command, 'npm ci --ignore-scripts');
+  assert.equal(end.deps && end.deps.command, 'npm ci --no-audit --no-fund --ignore-scripts');
 });
 
 test('#30 onboarding: with the project\'s ignore install scripts setting off, the offer is plain npm ci', async (t) => {
@@ -118,7 +119,7 @@ test('#30 onboarding: with the project\'s ignore install scripts setting off, th
   projects.updateProject(projectsDir, s.projectId, { ignoreInstallScripts: false });
   gate.resolve();
   const end = await until(ob, s.projectId, ready, 'the clone ends ready');
-  assert.equal(end.deps && end.deps.command, 'npm ci');
+  assert.equal(end.deps && end.deps.command, 'npm ci --no-audit --no-fund');
 });
 
 test('#30 onboarding: a clone without a lockfile offers no install', async (t) => {
@@ -137,7 +138,7 @@ test('#30 onboarding: installDeps runs npm ci --ignore-scripts in the clone and 
   assert.equal(end.deps.status, 'installed');
   assert.equal(installs.length, 1);
   assert.equal(installs[0].cmd, 'npm');
-  assert.equal(installs[0].args.join(' '), 'ci --ignore-scripts');
+  assert.equal(installs[0].args.join(' '), 'ci --no-audit --no-fund --ignore-scripts');
   assert.equal(path.resolve(installs[0].cwd), path.resolve(projects.readProject(projectsDir, s.projectId).folder));
 });
 

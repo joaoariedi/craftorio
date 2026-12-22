@@ -1,6 +1,6 @@
 ---
 name: plan-writing
-description: Writes and scores the plan of a work item (docs/work/<item>/plan.md and its pt-BR translation) - the files that change, the order of work, the risks and the proof, plus the rubric the reviewer scores it with. Use in the write-doc workflow for the plan stage, once the spec is signed off; the accepted plan replaces the developer's brief and the issues of the Code & Build runs are filed from it.
+description: Writes and scores the plan of a work item (docs/work/<item>/plan.md, and its translation when the project keeps one) - the files that change, the order of work, the risks and the proof, plus the rubric the reviewer scores it with. Use in the write-doc workflow for the plan stage, once the spec is signed off; the accepted plan replaces the developer's brief and the issues of the Code & Build runs are filed from it.
 summary: "Plan structure (files that change, order of work, risks, proof) and scoring rubric"
 used_by: "write-doc (`document: plan`)"
 uses: [human-writing]
@@ -18,10 +18,17 @@ issue, never a separate brief. The runs never write `docs/work/`: the post-flow 
 - Start from the signed-off spec of the item; every step of the plan serves its requirements
   (name them: R1, R2…).
 - Read the code the plan touches: name the files and modules that change, never line numbers.
-- **Never invent facts**: what you do not know is a risk or an assumption, said as such.
-- You run unattended: every open decision gets a `**Recommended:**` line with your answer.
-- Keep the headings in the same order in the English source and in the pt-BR translation (the
-  editor aligns them).
+- Compare proposed changes with the protections in the accepted intent and signed spec. Cite a
+  conflict and the upstream decision it needs, such as approval to change a fixed test assertion.
+  A plan decision alone cannot override a signed restriction.
+- After a decision is recorded, reconcile the file list, steps, risks and proof with the chosen
+  option. Check both languages and remove tasks or promises that belong to an unchosen option.
+- Verify example values, inputs and boundaries with the code or fixtures. Label illustrative
+  examples and identify assumptions or unverified results as risks.
+- You run unattended: every open decision gets a `**Recommended:**` line with your answer, inside
+  `## Risks` (see below): a plan has no Open questions section.
+- A document with a translation: keep the headings in the same order in the source and in the
+  translation (the editor aligns them).
 
 ## Required structure
 
@@ -41,6 +48,12 @@ The steps in order, each small enough for one issue, with the requirements it se
 What can go wrong (migrations, size caps, security, a contract other code reads), each with its
 mitigation.
 
+**D1. <an open decision>**
+
+**Recommended:** <answer and why>.
+
+- Alternatives: <option>; <option>
+
 ## Proof
 How each requirement is shown done: the tests (unit, E2E scenarios), the screenshots, a
 simulated run.
@@ -51,10 +64,16 @@ simulated run.
 | 1. <step 1 of the order of work> | not started |  |  |  |
 ```
 
+**Open decisions** (#808) live at the end of `## Risks`, one `**D<n>.**` label each with its
+`**Recommended:**` line and its alternatives, three paragraphs with a blank line between them, the
+labels in the document's language (each file's own, as your prompt names them): an unknown is a
+risk until someone decides it. Never add an Open questions section to a plan, in any
+language; the reviewer never asks to move a decision out of Risks.
+
 The plan always ends with `## Progress`: one row per step of the order of work, in the same order,
 Status `not started`, Run, Commit / PR and Issue empty (Issue gets the `#n` when the step names its
 issue). The writer never fills Run or Commit / PR: the post-flow (`sdlc-record`) marks the row of
-each run. The pt-BR translation ends with the same table:
+each run. A translation, when the project keeps one, ends with the same table in its language, e.g.:
 
 ```
 ## Progresso
@@ -72,7 +91,7 @@ each run. The pt-BR translation ends with the same table:
 | **Order** | the steps are in a buildable order, each one an issue's size |
 | **Risks** | the real risks found, each with a concrete mitigation |
 | **Proof** | every requirement has a check a reviewer can run or look at |
-| **Translation** | the pt-BR file has the same sections in the same order |
+| **Translation** | (a document with a translation) the same sections in the same order |
 
 Final score = simple average of the criteria, one decimal place.
 
@@ -80,4 +99,5 @@ Final score = simple average of the criteria, one decimal place.
 
 The four sections and the Progress table (one row per step) are present in both languages, the
 front matter is complete, every requirement
-of the spec has a step and a proof, and every open decision has its **Recommended:** line.
+of the spec has a step and a proof, and every open decision has its **Recommended:** line inside
+Risks.

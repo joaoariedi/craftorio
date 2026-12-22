@@ -1,49 +1,24 @@
 @screen-workflows-project
 Feature: Start workflow on a project opens the Start panel on the project's default workflow
   A project's "Start workflow" ("Iniciar workflow" in Portuguese), on its page or on its Projects card, opens the
-  Start panel on the project's default workflow, the one its page shows as "Default workflow" ("Workflow padrão"),
-  for a created project as for an imported one. Given a project and no workflow, the project's default comes
-  before the last workflow used (#27).
-
-  # Until #27 the panel opened on analyze-project, the first workflow by name, right after the onboarding.
-  @issue-27
-  Scenario: On a new workspace, a created project's page starts on its default workflow, feature
-    Given the app is open on a new workspace
-    When I skip the Setup and confirm
-    And I choose to create a project from Home
-    And I choose to create a new project in the wizard
-    And I name the new project "Garden Log"
-    And I go to the next step of the wizard
-    Then the wizard is on its "analysis" step
-    When I go to the next step of the wizard
-    Then the wizard is on its "review" step
-    When I finish the wizard
-    Then the project page of "Garden Log" is open
-    And the project page's default workflow is "feature"
-    When I choose Start workflow on the project page
-    Then the Start panel opens on the workflow "feature"
+  Start panel on the project's default workflow, the one its page shows as "Default workflow" ("Workflow padrão").
+  Given a project and no workflow, the project's default comes before the last workflow used (#27).
 
   # The demo workspace remembers "feature" as the last workflow used; the imported repository's manifest makes
-  # "test-backfill" the project's default, so only the project's default can choose it.
-  # not merged with the #790 import of the same repository (#220): each imports it under its own project
-  # name ("default-27", "default-790") with its own backlog.
+  # "test-backfill" the project's default, so only the project's default can choose it. A created project's start on
+  # "feature" is the exploratory path P1 (features/exploratory/paths.feature).
   @issue-27
-  Scenario: An imported project's card on Projects starts on the project's default, not on the last workflow used
+  Scenario: An imported project starts on its manifest's default, from its page and from its card, not on the last workflow used
     Given the app is open
     And a local git repository whose manifest has "test-backfill" as its default workflow is ready to import
-    When I open the project wizard
-    And I choose to import a repository in the wizard
-    And I enter the local repository and the project name "default-27"
-    And I go to the next step of the wizard
-    And I define the workflows manually and continue, leaving the analysis for later
-    Then the wizard is on its "review" step
-    When I finish the wizard
-    Then the project page of "default-27" is open
+    When I open the new project import
+    And I import the local repository by its address
+    And I go on to what the import understood
+    And I confirm what the import understood
+    And I go on with every answer already marked in the import
+    And I activate the project in the import
+    Then the project page of "Sample Repo" is open
     And the project page's default workflow is "test-backfill"
     When I open "Projects" in the sidebar
-    And I open the project "default-27" from the Projects screen and choose Start workflow
+    And I open the project "Sample Repo" from the Projects screen and choose Start workflow
     Then the Start panel opens on the workflow "test-backfill"
-
-  # #403: the scenario "The Backlog's New issue still opens the Start panel on the issue workflow" was removed: the
-  # Backlog's New issue opens its own New issue drawer, which always starts the issue workflow
-  # (fronts/build/features/backlog/local/, renderer-backlog-new-issue-403.test.js).

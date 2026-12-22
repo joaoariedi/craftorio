@@ -75,6 +75,7 @@ function loadStartDrawer({ workflows = [], projects = [], settings = {}, runs = 
     pasteFields: /const pasteFields = [^\n]+;/,
     pastedImages: /async function pastedImages\(\) \{[\s\S]*?\n\}/,
     sendStart: /async function sendStart\(\{[^)]*\}\) \{[\s\S]*?\n\}/,
+    startedView: /function startedView\(runId, wf, project\) \{[\s\S]*?\n\}/,
     startRun: /async function startRun\(\{ keepOpen = false, baseChoice = null \} = \{\}\) \{[\s\S]*?\n\}/,
     selectWorkflow: /function selectWorkflow\(file\) \{[\s\S]*?\n\}/,
     // "When it finishes" (#134): selectWorkflow and startRun both call drawerChain(), the drawer's
@@ -116,7 +117,8 @@ function loadStartDrawer({ workflows = [], projects = [], settings = {}, runs = 
     },
     wantsSimulation: (box) => !!box?.checked,
     runLabel: (r) => r?.workflow || 'workflow',
-    selectRun: (...a) => calls.selectRun.push(a),
+    selectRun: (...a) => { if (runs.has(a[0])) calls.selectRun.push(a); }, // a run the window does not know is not opened (app.js)
+    followRunActivity: (runId, workflow) => runs.set(runId, { run: { id: runId, workflow } }),
     renderHeader: () => { calls.renderHeader += 1; },
     errMsg: (e) => String(e?.message || e),
     liveRuns: () => [...runs.values()].filter((v) => v.run?.status === 'running'),
@@ -373,6 +375,22 @@ test('startRun: a successful default start saves non-main inputs, resets the mai
   assert.equal(calls.selectRun.length, 1);
   assert.equal(calls.selectRun[0][0], 'r-new');
   assert.deepEqual({ ...calls.selectRun[0][1] }, { open: true });
+});
+
+test('#657 startRun: the run opens even when the engine answers before its first event arrives', async () => {
+  const workflows = [{ file: 'wf.yaml', name: 'feature', inputs: { task: { required: true } }, agents: {} }];
+  const projects = [{ id: 'p1', name: 'Demo', folder: '/repo', exists: true }];
+  const runs = new Map();
+  const { sandbox, helpers, getEl, calls } = loadStartDrawer({ workflows, projects, settings: { openRunOnStart: true }, runs });
+  sandbox.state.wf = workflows[0];
+  getEl('project-select').value = 'p1';
+  getEl('inputs-form')._fields = [['task', 'Add a /health endpoint']];
+
+  await helpers.startRun({});
+
+  assert.equal(getEl('start-error').textContent, '');
+  assert.deepEqual(calls.selectRun.map(([id, options]) => [id, { ...options }]), [['r-new', { open: true }]]);
+  assert.deepEqual({ ...runs.get('r-new').run }, { id: 'r-new', workflow: 'feature', project: 'Demo' });
 });
 
 test('startRun({ keepOpen: true }): stays open, clears and focuses the main field, shows which run started', async () => {

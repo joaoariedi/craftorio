@@ -21,8 +21,7 @@
 //   (settings-orchestrator-warning, "Real runs will not start…") with a Sign in / Install button
 //   (settings-orchestrator-warning-action, data-cli-action); a not-installed CLI's disabled radio has its reason
 //   as visible text (settings-orchestrator-<id>-reason). The saved choice is never changed by this screen.
-// - window.Settings.open(section, { highlight, onClose }): the deep link (the project wizard's Open Setup,
-//   fronts/build/views/projects/project-wizard.js): the Settings screen on that tab, the `highlight` CLI's row
+// - window.Settings.open(section, { highlight, onClose }): the deep link to a CLI: the Settings screen on that tab, the `highlight` CLI's row
 //   marked and scrolled to; the close button goes back to the screen it was opened from, then calls onClose.
 //   Leaving Settings another way ends that visit (onShow, settings.js's view show): a later visit marks no
 //   CLI and its close button calls no old onClose.
@@ -260,6 +259,7 @@
       opening = false;
     }
     showSettingsTab(section);
+    if (highlight) window.SettingsAccountsV2?.openTab('tools'); // #919: the CLIs are in a tab
   }
 
   // settings.js's view show: every visit of the Settings screen

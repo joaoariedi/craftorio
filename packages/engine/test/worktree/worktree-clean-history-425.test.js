@@ -58,10 +58,10 @@ test('#425 cleanHistory squashes the engine WIP commit and the wip commits into 
   const before = tree(f.dir);
   const main = git(f.repo, 'rev-parse', 'main');
   const r = await load().cleanHistory({ dir: f.dir, base: 'main', commits: [
-    { message: 'feat(engine): clean the branch history before it lands (#425)\n\nSquashes the WIP commits.' },
+    { message: 'feat(engine): clean the branch history (#425)\n\nSquashes the WIP commits.' },
   ] });
   assert.equal(r.status, 'cleaned');
-  assert.deepEqual(subjects(f.dir), ['feat(engine): clean the branch history before it lands (#425)']);
+  assert.deepEqual(subjects(f.dir), ['feat(engine): clean the branch history (#425)']);
   assert.equal(tree(f.dir), before, 'the cleaned tree is byte-identical to the tree before cleaning');
   assert.equal(git(f.dir, 'rev-parse', '--abbrev-ref', 'HEAD'), 'feat/x', 'still on the run\'s own branch');
   assert.equal(git(f.repo, 'rev-parse', 'main'), main, 'the base is never rewritten');
@@ -79,10 +79,10 @@ test('#425 cleanHistory makes one commit per task: each entry covers the commits
   const firstTree = tree(f.dir, wip1);
   const r = await load().cleanHistory({ dir: f.dir, base: 'main', commits: [
     { message: 'feat(engine): add the clean history step (#425)', through: wip1 },
-    { message: 'feat(engine): refuse a push with wip commits (#425)' },
+    { message: 'feat(engine): refuse pushing wip commits (#425)' },
   ] });
   assert.equal(r.status, 'cleaned');
-  assert.deepEqual(subjects(f.dir), ['feat(engine): add the clean history step (#425)', 'feat(engine): refuse a push with wip commits (#425)']);
+  assert.deepEqual(subjects(f.dir), ['feat(engine): add the clean history step (#425)', 'feat(engine): refuse pushing wip commits (#425)']);
   assert.equal(tree(f.dir, 'HEAD~1'), firstTree, 'the first clean commit holds exactly the work up to its `through`');
   assert.equal(tree(f.dir), before);
 });

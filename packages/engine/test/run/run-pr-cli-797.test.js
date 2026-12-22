@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { runProbe } = require('../../engine/probes');
 const { resolveCommand } = require('../../engine/providers');
 const { fetchPrState, prCache } = require('../../domains/run/run-pr');
 
@@ -57,6 +58,26 @@ test('#797 glab: a squashed MR is read through the CLI with its squash commit, o
   const read = await fetchPrState(MR);
   assert.deepEqual([read.state, read.mergedCommit], ['merged', SHA]);
   assert.deepEqual(args(), ['mr', 'view', '7', '--repo', 'https://gitlab.com/g/s/r', '--output', 'json']);
+});
+
+// #621: the ci wait's read of the checks says whether the PR/MR is still a draft (what marks it ready)
+test('#621 gh: the checks\' read asks whether the PR is a draft and says so', POSIX, async (t) => {
+  const pr = { state: 'OPEN', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', headRefOid: SHA, baseRefOid: SHA, statusCheckRollup: [], comments: [], reviews: [] };
+  const args = fakeCli(t, 'gh', { stdout: JSON.stringify({ ...pr, isDraft: true }) });
+  assert.equal((await runProbe({ probe: 'pr_checks', target: PR.url, snapshot: true })).draft, true);
+  assert.ok(args()[args().indexOf('--json') + 1].split(',').includes('isDraft'), args().join(' '));
+  fakeCli(t, 'gh', { stdout: JSON.stringify({ ...pr, isDraft: false }) });
+  assert.equal((await runProbe({ probe: 'pr_checks', target: PR.url, snapshot: true })).draft, undefined);
+});
+
+test('#621 glab: the checks\' read says the MR is a draft, also by an older GitLab\'s work_in_progress', POSIX, async (t) => {
+  const mr = { iid: 7, state: 'opened', sha: SHA, head_pipeline: null };
+  const drafts = [];
+  for (const more of [{ draft: true }, { work_in_progress: true }, { draft: false }]) {
+    fakeCli(t, 'glab', { stdout: JSON.stringify({ ...mr, ...more }) });
+    drafts.push((await runProbe({ probe: 'pr_checks', target: MR.url, snapshot: true })).draft);
+  }
+  assert.deepEqual(drafts, [true, true, undefined]);
 });
 
 test('#797 a CLI output that starts with a byte order mark is read', POSIX, async (t) => {

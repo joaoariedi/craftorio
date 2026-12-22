@@ -28,7 +28,7 @@ test('#609 the documents repository said by its name, and the files inside the f
 test('#609 what is really not there is still missing, looked for in the documents repository', (t) => {
   const where = repos(t);
   const text = 'The design is approved: `designs/cart/` of acme/shop-docs: `mockup.html`, `layout.md`.';
-  assert.deepEqual(missingNamed({ text, ...where }), [{ path: 'layout.md', where: 'docs', looked_in: where.docsRepo }]);
+  assert.deepEqual(missingNamed({ text, ...where }), [{ path: 'layout.md', where: 'docs', kind: 'document', looked_in: where.docsRepo }]);
 });
 
 test('#609 another repository with a longer name is not the documents one; a line with no name stays in the code', () => {

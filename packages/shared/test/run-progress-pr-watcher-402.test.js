@@ -55,6 +55,13 @@ function merge(probes) {
 
 const WATCHED = { state: 'failed', detail: 'checks failed: test', wake: false, reason: "a job failed while 1 job still runs: waiting for the failed job's log" };
 
+test('#646 the Merge station says since when the run waits for the checks, and no more once the step ends', () => {
+  const since = at(60);
+  const { trail, station } = merge([{ ...WATCHED, since }]);
+  assert.deepEqual([station.waitSince, trail.at(-1).waitSince], [since, since]);
+  assert.equal('waitSince' in merge([{ ...WATCHED, since }, { state: 'passed', action: 'output' }]).trail.at(-1), false);
+});
+
 test('#402 the Merge station shows why the PR watcher did not wake the agent (#397: waiting for the failed job\'s log)', () => {
   const { trail, station } = merge([WATCHED]);
   assert.ok(station, 'the Merge station');

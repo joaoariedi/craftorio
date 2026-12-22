@@ -31,6 +31,16 @@ const senderName = (from) => SENDERS[from] || (from ? `the ${from}` : 'another a
 
 /** Whether a request kind would answer a human gate (approval.resolve, gate.*): never taken. */
 const answersGate = (kind) => /^(approval|gate)(\.|$)/i.test(String(kind || ''));
+const learningApprovalRefusal = (kind) => String(kind || '').trim() === 'learning.apply'
+  ? 'Applying a learning requires the owner to click Apply in Skills.' : null;
+
+function requestRefusal(kind, kinds) {
+  if (answersGate(kind)) return `"${kind}" answers a human gate: no agent answers one, the gate waits for the owner.`;
+  const learningRefusal = learningApprovalRefusal(kind);
+  if (learningRefusal) return learningRefusal;
+  if (!kinds.includes(kind)) return `This agent does not take "${kind || '(no kind)'}" requests; it takes: ${kinds.join(', ')}.`;
+  return null;
+}
 
 /** The request's line in the owner's history. */
 function requestText({ from, kind, reason }) {
@@ -97,9 +107,7 @@ async function handle(input, { kinds, judgment = [], role, record, perform, ask,
   const reason = String(input?.reason || '').trim();
   const params = input?.params && typeof input.params === 'object' && !Array.isArray(input.params) ? input.params : {};
   const request = { from, kind, ref };
-  let refusal = null;
-  if (answersGate(kind)) refusal = `"${kind}" answers a human gate: no agent answers one, the gate waits for the owner.`;
-  else if (!kinds.includes(kind)) refusal = `This agent does not take "${kind || '(no kind)'}" requests; it takes: ${kinds.join(', ')}.`;
+  let refusal = requestRefusal(kind, kinds);
   let waits = null;
   if (!refusal && !judgment.includes(kind)) {
     try {
@@ -172,6 +180,7 @@ module.exports = {
   act,
   answersGate,
   handle,
+  learningApprovalRefusal,
   requestText,
   senderName,
   waitReason,

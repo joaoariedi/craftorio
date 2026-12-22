@@ -9,7 +9,6 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { builtinModules } = require('module');
@@ -20,44 +19,7 @@ const ROOT = path.join(__dirname, '..', '..', '..', '..');
 const loadAllowlist = () => require('../../control/allowlist');
 const loadControl = () => require('../../control');
 
-function request(url, { method = 'POST', headers = {}, body } = {}) {
-  return new Promise((resolve, reject) => {
-    const req = http.request(url, { method, headers: { 'content-type': 'application/json', ...headers } }, (res) => {
-      let data = '';
-      res.on('data', (c) => { data += c; });
-      res.on('end', () => {
-        let json = null;
-        try { json = JSON.parse(data); } catch { /* not JSON */ }
-        resolve({ status: res.statusCode, json, text: data });
-      });
-    });
-    req.on('error', reject);
-    req.setTimeout(10000, () => req.destroy(new Error('timeout')));
-    if (body !== undefined) req.write(typeof body === 'string' ? body : JSON.stringify(body));
-    req.end();
-  });
-}
-
-// Turns the switch on and opens the endpoint; returns what an outside session reads.
-async function openChannel(t, service) {
-  const { createControlChannel } = loadControl();
-  const control = createControlChannel({ service });
-  t.after(() => control.stop());
-  service.api['settings:set']({ controlChannel: true });
-  const status = await control.update();
-  const file = path.join(service.workspace().root, 'control', 'endpoint.json');
-  const endpoint = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const call = (channel, arg, headers = {}) => request(`${endpoint.url}/api/${channel}`, {
-    headers: { authorization: `Bearer ${endpoint.token}`, ...headers },
-    body: arg === undefined ? {} : { arg },
-  });
-  return { control, status, file, endpoint, call };
-}
-
-function readCalls(service) {
-  const file = path.join(service.workspace().root, 'control', 'calls.jsonl');
-  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-}
+const { openChannel, readCalls, request } = require('../helpers/control-endpoint');
 
 test('allowlist: lists the reading channels and the roadmap actions, each a real manifest channel', (t) => {
   const { CHANNELS } = loadAllowlist();

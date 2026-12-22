@@ -10,8 +10,10 @@
 // group(runs) → [{ run, attempt, earlier }]
 //   runs: plain run objects, `id` (the sidebar's) or `runId` (the Runs screen's rows), status,
 //   workflow, project/projectId, issues ([{ number }] or numbers), startedAt (ms or ISO), and
-//   optionally retryOf (the run a roadmap Retry replaced, #112) and waiting (true: at a gate).
-//   A later run replaces an earlier one when it names it in retryOf (a roadmap Retry), or when it
+//   optionally retryOf (the run a roadmap Retry replaced, #112), resumedFrom (#789: the run it resumes) and
+//   waiting (true: at a gate).
+//   A later run replaces an earlier one when it names it in retryOf (a roadmap Retry) or resumedFrom (a
+//   Resume: a paused run continued shows once, under the run that continued it), or when it
 //   runs the same non-empty issues with the same workflow in the same project after the earlier one
 //   failed or was interrupted (a Retry by hand; a cancelled run was the owner's choice, not replaced).
 //   A run waiting at a gate or still running is never folded. One entry per latest attempt, in the
@@ -36,7 +38,7 @@
     const prevOf = new Map(); // newer run → the run it replaced
     const replaced = new Set();
     order.forEach((b, k) => {
-      const named = b.retryOf ? byId.get(b.retryOf) : null;
+      const named = b.retryOf || b.resumedFrom ? byId.get(b.retryOf || b.resumedFrom) : null;
       const prev = named && named !== b && timeOf(named) <= timeOf(b)
         ? named
         : order.slice(0, k).reverse().find((a) => ['failed', 'interrupted'].includes(a.status) && sameItem(a, b));

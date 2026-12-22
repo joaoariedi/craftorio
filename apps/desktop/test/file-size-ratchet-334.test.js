@@ -42,31 +42,8 @@ test('#334 lines are counted the same with LF and CRLF line endings', () => {
   assert.equal(countLines('é\r\nü\r\n'), 2);
 });
 
-test('#334 every .js file under src/ and scripts/ of this repository is within the cap or a listed exception that has not grown', () => {
-  const { checkFileSizes } = load();
-  const problems = checkFileSizes({ root });
-  assert.deepEqual(problems.map((p) => p.message), []);
-});
-
-test('#334 the exceptions list starts at the files over 1,000 lines, each with a count above the cap and no higher than at 383469a', () => {
-  const { EXCEPTIONS } = load();
-  const atIssue = {
-    'fronts/build/views/backlog/backlog-roadmap.js': 2072,
-    'fronts/build/views/backlog/backlog.js': 1779,
-    'packages/engine/domains/po/product-owner.js': 1732,
-    'fronts/plan/views/discovery/discovery.js': 1560,
-    'packages/engine/domains/discovery/discovery.js': 1164,
-    'fronts/build/views/backlog/backlog-po.js': 1102,
-    'fronts/plan/views/arena/arena.js': 1048,
-  };
-  assert.deepEqual(Object.keys(EXCEPTIONS).sort(), Object.keys(atIssue).sort());
-  for (const [file, max] of Object.entries(atIssue)) {
-    assert.equal(Number.isInteger(EXCEPTIONS[file]), true, `${file}: a whole line count`);
-    assert.ok(EXCEPTIONS[file] > 1000 && EXCEPTIONS[file] <= max, `${file}: recorded ${EXCEPTIONS[file]}, expected 1001..${max}`);
-  }
-  assert.equal('packages/engine/engine/workflow.js' in EXCEPTIONS, false, 'the former #250 cap is not an exception');
-  assert.equal('packages/ui-kit/app.js' in EXCEPTIONS, false, 'the former view-folders cap is not an exception');
-});
+// #661: the cases of this repository's own state are the rule's, run by npm run check (and the run's check step);
+// what stays here proves the rule catches each thing, on a fixture.
 
 test('#334 a file over the cap that is not listed fails, naming the file and its count', (t) => {
   const { checkFileSizes } = load();

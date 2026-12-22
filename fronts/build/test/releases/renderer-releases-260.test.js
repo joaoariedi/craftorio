@@ -25,15 +25,13 @@ const navGroups = () => {
 
 // ---- the menu ---------------------------------------------------------------------------------
 
-test('the menu has Releases in Code & Build, between Roadmap and Sessions (#260)', () => {
-  const { navLayout } = navGroups();
-  const app = loadApp();
-  const code = navLayout(navEntries(app.defs)).find((b) => b.group === 'build');
-  assert.ok(code, 'a Code & Build group');
-  const labels = code.items.map((i) => text(i.label)).filter((l) => ['Roadmap', 'Releases', 'Sessions'].includes(l));
-  assert.deepEqual(labels, ['Roadmap', 'Releases', 'Sessions']);
-  const entry = code.items.find((i) => text(i.label) === 'Releases');
-  assert.equal(entry.id, 'releases', 'Releases opens the releases screen');
+// #622 Build: Backlog, Roadmap, Pull requests, Releases
+test('the menu has Releases in Build, after Roadmap (#260, #622)', () => {
+  const views = navGroups().AREAS.find((a) => a.id === 'build').items.map((i) => i.view);
+  assert.equal(views.indexOf('releases') > views.indexOf('roadmap'), true, views.join(', '));
+  const entry = navEntries(loadApp().defs).find((e) => e.id === 'releases');
+  assert.equal(entry && text(entry.label), 'Releases', 'Releases opens the releases screen');
+  assert.equal(entry.area, 'build');
 });
 
 // ---- the Releases screen ----------------------------------------------------------------------

@@ -244,6 +244,7 @@ module.exports = (ctx) => {
   /** @param {{ projectId: string, toolIds?: string[] | null }} opts */
   async function run({ projectId, toolIds = null }) {
     const p = projectOf(projectId);
+    const store = root(); // #600: this workspace's, even when another one is opened while the tools run
     if (running.has(p.id)) throw clientError('The security tools of this project are already running.');
     const detected = security.detect(p);
     // a temporarily disabled tool (security-tools.js PAUSED) never runs, even when asked by name
@@ -270,24 +271,26 @@ module.exports = (ctx) => {
         // the store is read again for each tool: an accepted risk or a filed issue saved meanwhile stays
         try {
           const out = await security.runTool(tool.id, { project: p, detected, simulated: simulated() });
-          const state = security.applyRun(security.readState(root(), p.id), { toolId: tool.id, raws: out.raws, runStamp, meta: { ...meta(), ...out.meta } });
-          security.writeState(root(), p.id, state);
+          const state = security.applyRun(security.readState(store, p.id), { toolId: tool.id, raws: out.raws, runStamp, meta: { ...meta(), ...out.meta } });
+          security.writeState(store, p.id, state);
           ran.push({ id: tool.id, status: 'ok', count: out.raws.length, error: null });
         } catch (e) {
           if (e.code === 'not_installed') { ran.push({ id: tool.id, status: 'not_installed', count: null, error: null }); continue; }
-          const state = security.applyFailure(security.readState(root(), p.id), { toolId: tool.id, error: e.message, meta: meta() });
-          security.writeState(root(), p.id, state);
+          const state = security.applyFailure(security.readState(store, p.id), { toolId: tool.id, error: e.message, meta: meta() });
+          security.writeState(store, p.id, state);
           ran.push({ id: tool.id, status: 'failed', count: null, error: String(e.message || e).slice(0, 500) });
         }
       }
     } finally {
       running.delete(p.id);
     }
+    const counts = () => security.view(security.readState(store, p.id)).counts;
+    if (root() !== store) return { ran, counts: counts(), update }; // the packages and the roadmap are the open workspace's
     // #170: a new finding that fits a prioritized package not started joins it; #208: a package fixed on the base
     // has its planned item skipped
     try { await joinPackages(p); } catch (e) { console.error('Security packages:', e.message); }
-    try { finishFixedPackages(p, placedView(p, security.readState(root(), p.id)).findings); } catch (e) { console.error('Security packages:', e.message); }
-    return { ran, counts: security.view(security.readState(root(), p.id)).counts, update };
+    try { finishFixedPackages(p, placedView(p, security.readState(store, p.id)).findings); } catch (e) { console.error('Security packages:', e.message); }
+    return { ran, counts: counts(), update };
   }
 
   const isOpen = (f) => f.state === 'new' || f.state === 'known';
@@ -430,6 +433,8 @@ module.exports = (ctx) => {
     inputs: { ...security.runInputsOf(group), ids: security.advisoryIdsOf(group) },
     findings: group.map((f) => ({ id: f.id, label: security.findingLabel(f) })),
   });
+  // #600: the onboarding's deep analysis runs every free tool of the project (areas/project-onboarding.js)
+  ctx.securityRunAll = (projectId) => run({ projectId });
   // #161: the plan of a queued Security issue when the Product Owner's plan is applied: its findings read again by id
   ctx.securityPlanOf = (projectId, numbers, ids, reason) => {
     const wanted = new Set(ids);

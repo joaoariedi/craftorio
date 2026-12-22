@@ -1,7 +1,7 @@
 // #647 Write doc phase 1 (docs/work/write-doc/spec.md R1): the Documents screen (Plan & Design ›
 // Documents, fronts/plan/views/docs/docs.js). The real page in the renderer harness
 // (packages/ui-kit/test/renderer-app-harness.js) with a fake window.api. The contract assumed here:
-// - the view registers as id 'docs' with nav { label: t('nav.docs') = 'Documents', group: 'plan' };
+// - the view registers as id 'docs' with nav { label: t('nav.docs') = 'Documents', area: 'plan' } (#622);
 // - show() calls window.api.listDocItems (channel docs:list) and draws each item
 //   ([data-testid="docs-item-card"], #319) with its name and stage, and a New item control ([data-testid="docs-new-item"]);
 // - Write & Review (duo) and AI Arena (arena) stay in the menu until phase 2.
@@ -41,7 +41,7 @@ test('#647 the menu has a Documents entry in Plan & Design', () => {
   const app = loadApp();
   const entry = navEntries(app.defs).find((e) => e.id === 'docs');
   assert.ok(entry, 'no docs menu entry');
-  assert.equal(entry.group, 'plan');
+  assert.equal(entry.area, 'plan');
   assert.equal(text(entry.label), 'Documents');
 });
 

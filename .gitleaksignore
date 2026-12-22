@@ -50,3 +50,10 @@ packages/engine/test/service/project-onboarding-analysis-log-140.test.js:generic
 
 # A made-up Stripe key shape (readable "abcDEF1234567890" tail) in the first version of the #256 acceptance test (commit e0970cbd of this run); the test now builds it at run time, but the run's history keeps the old line
 fronts/analyser/test/security/project-security-file-view-256.test.js:stripe-access-token:44
+
+# A made-up GitHub token shape (readable "abcdefghij0123456789ABCDEFGHIJ" body) the #616 acceptance test puts in a command's output to check the PR evidence section removes it
+packages/engine/test/run/pr-evidence-616.test.js:github-pat:101
+packages/engine/test/run/pr-evidence-616.test.js:github-pat:151
+
+# A made-up password (readable "hunter2-…-1017") in a repository address to a discard port on 127.0.0.1 that the #1017 acceptance test feeds a failing clone to check the record masks it
+packages/engine/test/service-projects/project-import-failures-1017.test.js:generic-api-key:27

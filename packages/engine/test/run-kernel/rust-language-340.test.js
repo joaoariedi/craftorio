@@ -69,7 +69,7 @@ test('every workflow with a language input offers rust, labelled "Rust", next to
     assert.ok(def, `${name} has a language input`);
     for (const lang of ['js', 'python', 'go', 'java', 'csharp', 'rust']) assert.ok(def.enum.includes(lang), `${name}: ${lang} in the language enum`);
     assert.equal(def.options?.rust, 'Rust', `${name}: the label of rust`);
-    assert.equal(def.default, 'js', `${name}: the default is still js`);
+    assert.notEqual(def.default, 'js', `${name}: the default is no longer js (#577: other)`);
   }
 });
 

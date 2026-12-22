@@ -21,6 +21,9 @@
 // manager's python3 and pipx; else prose naming the distribution's package). Whether Python and pipx are there comes from `{ python, pipx }` (python: the
 // command that runs it, or true), else from the last probe of python-probe.js (`setPythonLookup`), else neither.
 // lizardInstallCommands: all the variants, for terminals.js's allow list.
+// #773: what an imported project other than Node needs before its tests run: projectSetupOf (the language runtimes and
+// the setup command, `composer install`), read by domains/project/import-readings.js missingTools (a Node project's
+// install is engine/deps-cache.js dependencyInstallCommand).
 
 let brewLookup = () => false;
 // #401: how a call without `brew` learns whether Homebrew is installed
@@ -217,6 +220,45 @@ function signInCommands() {
   };
 }
 
+// #773: the language runtimes a project needs before its tests can run, and its own setup command (the one that
+// fetches its dependencies), by the file that marks the language at the project's root; first match wins. A
+// runtime: { name (said to the person), tools (the commands any of which is enough) }; `deps`: the folder its
+// dependencies' executables are installed in (vendor/bin/phpunit is the setup's, not a tool to put on the PATH).
+const RUNTIME = {
+  cargo: { name: 'Rust', tools: ['cargo'] },
+  composer: { name: 'Composer', tools: ['composer'] },
+  go: { name: 'Go', tools: ['go'] },
+  gradle: { name: 'Gradle', tools: ['gradle'] },
+  java: { name: 'Java', tools: ['java'] },
+  mvn: { name: 'Maven', tools: ['mvn'] },
+  php: { name: 'PHP', tools: ['php'] },
+  python: { name: 'Python', tools: ['python3', 'python', 'py'] },
+};
+const PROJECT_SETUPS = [
+  { files: ['composer.json'], runtimes: ['php', 'composer'], command: 'composer install', deps: 'vendor' },
+  { files: ['go.mod'], runtimes: ['go'], command: 'go mod download' },
+  { files: ['Cargo.toml'], runtimes: ['cargo'], command: 'cargo fetch' },
+  { files: ['mvnw'], runtimes: ['java'], command: './mvnw dependency:resolve' },
+  { files: ['pom.xml'], runtimes: ['java', 'mvn'], command: 'mvn dependency:resolve' },
+  { files: ['gradlew'], runtimes: ['java'], command: './gradlew dependencies' },
+  { files: ['build.gradle', 'build.gradle.kts'], runtimes: ['java', 'gradle'], command: 'gradle dependencies' },
+  { files: ['uv.lock'], runtimes: ['python'], command: 'uv sync', deps: '.venv' },
+  { files: ['poetry.lock'], runtimes: ['python'], command: 'poetry install', deps: '.venv' },
+  { files: ['requirements.txt'], runtimes: ['python'], command: 'python -m pip install -r requirements.txt', deps: '.venv' },
+  { files: ['pyproject.toml'], runtimes: ['python'], command: 'python -m pip install -e .', deps: '.venv' },
+];
+
+/**
+ * #773: the setup of the project whose root has the files `has` says: { command, deps?, runtimes: [{ id, name,
+ * tools }] }, else null (a Node project's is deps-cache.js dependencyInstallCommand's).
+ * @param {(file: string) => boolean} has
+ */
+function projectSetupOf(has) {
+  const setup = PROJECT_SETUPS.find(({ files }) => files.some(has));
+  if (!setup) return null;
+  return { command: setup.command, ...(setup.deps ? { deps: setup.deps } : {}), runtimes: setup.runtimes.map((id) => ({ id, ...RUNTIME[id] })) };
+}
+
 module.exports = {
   installCommand,
   installCommands,
@@ -227,6 +269,7 @@ module.exports = {
   lizardInstallCommands,
   PIP_TOOLS,
   pipInstallCommands,
+  projectSetupOf,
   pythonCommandsOf,
   setBrewLookup,
   setPythonLookup,

@@ -156,8 +156,8 @@ test('#283 test.yaml: with E2E scenarios the stable step goes on to stable_e2e (
   assert.equal(withE2e.goto, 'stable_e2e');
   assert.equal(withE2e.merge, undefined, 'no merge before the E2E scenarios are stable');
   const unitOnly = route(stable, { output: { status: 'pass' }, steps: { write_tests: { output: { tests_added: ['test/a.test.js'], e2e_files: [] } } } });
-  assert.equal(unitOnly.goto, 'end');
-  assert.equal(unitOnly.merge, 'local');
+  // #578: the whole suite runs before the merge (no-unchecked-landing-578.test.js)
+  assert.equal([unitOnly.goto === 'end', unitOnly.merge].join(' '), 'false ', 'no merge straight from the new tests alone');
   const e2e = stepOf(wf, 'stable_e2e');
   assert.equal(e2e.type, 'suite');
   assert.equal(Number(e2e.runs), 3);
@@ -165,7 +165,7 @@ test('#283 test.yaml: with E2E scenarios the stable step goes on to stable_e2e (
   assert.match(String(e2e.command), /e2e_command/);
   assert.equal(route(e2e, { output: { status: 'fail' } }).goto, writerStep(wf).id, 'a flaky scenario goes back to the test writer');
   const pass = route(e2e, { output: { status: 'pass' } });
-  assert.equal([pass.goto, pass.merge].join(' '), 'end local');
+  assert.equal([pass.goto === 'end', pass.merge].join(' '), 'false ', 'no merge straight from the new scenarios alone');
 });
 
 // ---- the production-code guard (edits_code: false) -------------------------------------------------

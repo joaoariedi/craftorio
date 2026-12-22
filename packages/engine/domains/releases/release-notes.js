@@ -16,6 +16,9 @@
 //   it has no type; `sectionHeading(key, language)`: its heading; SECTIONS: the keys in the notes' order;
 // - `insertSection(changelog, section)`: the section as the newest release (after the front matter, the
 //   title and the intro); a section of the same version (`## [1.2.0]` or Changesets' `## 1.2.0`) is replaced;
+//   #685 without one, an `## [Unreleased]` section becomes the version's (Keep a Changelog): its items kept where
+//   they are, the draft's added once (`mergeUnreleased`: an item whose `#n` it already lists is left out);
+// - `ownerSection({ notes, version, date })`: #685 the notes the owner saved on the Releases screen as that section;
 // - `changelogLanguage(file)`: `CHANGELOG.pt-BR.md` → pt-BR, any other file → en.
 // The draft is deterministic (no model): the items keep the changesets' and the titles' English wording in
 // every file; only the headings and the summary line are translated.
@@ -138,16 +141,20 @@ function insertSection(changelog, section) {
   const text = String(changelog || '');
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r?\n/);
-  const body = String(section).trim().split(/\r?\n/);
+  let body = String(section).trim().split(/\r?\n/);
   const version = /^## \[?([^\]\s]+)\]?/.exec(body[0])?.[1] || '';
   const heading = (l) => /^## /.test(l);
-  const same = version ? lines.findIndex((l) => new RegExp(`^## \\[?${escapeRegExp(version)}\\]?(\\s|$)`).test(l)) : -1;
+  const sameVersion = version ? lines.findIndex((l) => new RegExp(`^## \\[?${escapeRegExp(version)}\\]?(\\s|$)`).test(l)) : -1;
+  // #685 (Keep a Changelog): with no section of the version yet, an Unreleased one becomes it, merged with the draft
+  const unreleased = sameVersion < 0 ? lines.findIndex((l) => UNRELEASED.test(l)) : -1;
+  const same = sameVersion >= 0 ? sameVersion : unreleased;
   let at = same >= 0 ? same : lines.findIndex(heading);
   let end = at;
   if (same >= 0) {
     end = lines.findIndex((l, i) => i > same && heading(l));
     if (end < 0) end = lines.length;
   }
+  if (unreleased >= 0) body = mergeUnreleased(lines.slice(unreleased + 1, end), body);
   if (at < 0) {
     // no release yet: after the title and the intro
     while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
@@ -161,6 +168,91 @@ function insertSection(changelog, section) {
   return `${out.join(eol).trimEnd()}${eol}`;
 }
 
+// #685: an `## [Unreleased]` heading (Keep a Changelog; `## Unreleased` too)
+const UNRELEASED = /^## \[?unreleased\]?\s*$/i;
+// a `### heading` of either side → the section key it stands for (Keep a Changelog's Added / Fixed too), else its text
+const HEADING_KEYS = {
+  breaking: ['breaking changes', 'breaking', 'mudanças incompatíveis'],
+  features: ['features', 'added', 'funcionalidades', 'adicionado'],
+  fixes: ['fixes', 'fixed', 'correções', 'corrigido'],
+  performance: ['performance', 'desempenho'],
+  other: ['other', 'outros'],
+};
+const headingKey = (line) => {
+  const text = line.replace(/^###\s+/, '').trim().toLowerCase();
+  return Object.keys(HEADING_KEYS).find((k) => HEADING_KEYS[k].includes(text)) || text;
+};
+const trimLines = (lines) => {
+  const out = [...lines];
+  while (out.length && !out[0].trim()) out.shift();
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  return out;
+};
+const issueRefs = (/** @type {string} */ line) => [...String(line).matchAll(/#(\d+)\b/g)].map((m) => m[1]);
+
+// A section's lines → { intro: lines before the first `###`, groups: [{ heading, key, items }] }
+/** @param {string[]} lines */
+function sectionParts(lines) {
+  /** @type {string[]} */
+  const intro = [];
+  /** @type {{ heading: string, key: string, items: string[] }[]} */
+  const groups = [];
+  for (const line of lines) {
+    if (/^###\s/.test(line)) groups.push({ heading: line, key: headingKey(line), items: [] });
+    else if (groups.length) groups[groups.length - 1].items.push(line);
+    else intro.push(line);
+  }
+  return { intro, groups };
+}
+
+/**
+ * #685: the version's section made from the Unreleased one (its lines below the heading) and the draft `body`
+ * (its heading first): the draft's heading and summary, every Unreleased item where it was, then the draft's items
+ * that are not there yet (an item whose `#n` all appear in the Unreleased section, or its exact line, is left out),
+ * under the matching heading (Features ↔ Added, Fixes ↔ Fixed), else under their own one at the end.
+ * @param {string[]} unreleased @param {string[]} body @returns {string[]}
+ */
+function mergeUnreleased(unreleased, body) {
+  const kept = sectionParts(unreleased);
+  const draft = sectionParts(body.slice(1));
+  const text = unreleased.join('\n');
+  const known = new Set(issueRefs(text));
+  const lines = new Set(unreleased.map((l) => l.trim()).filter(Boolean));
+  const fresh = (item) => {
+    if (!item.trim()) return false;
+    const refs = issueRefs(item);
+    return refs.length ? refs.some((n) => !known.has(n)) : !lines.has(item.trim());
+  };
+  const groups = kept.groups.map((g) => ({ ...g, items: g.items.filter((l) => l.trim()) }));
+  for (const g of draft.groups) {
+    const items = g.items.filter(fresh);
+    if (!items.length) continue;
+    const into = groups.find((k) => k.key === g.key);
+    if (into) into.items.push(...items);
+    else groups.push({ ...g, items });
+  }
+  const intro = [trimLines(draft.intro), trimLines(kept.intro)].filter((a) => a.length).flatMap((a, i) => (i ? ['', ...a] : a));
+  const out = [body[0], ''];
+  if (intro.length) out.push(...intro, '');
+  for (const g of groups) if (g.items.length) out.push(g.heading, ...g.items, '');
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  return out;
+}
+
+/**
+ * #685: the notes the owner saved on the Releases screen (releases.js releaseNotes' Markdown, edited) as the
+ * version's changelog section: its `# title` line and its closing "N runs, $x." line go, its `## ` headings become
+ * `### `, under `## [version] - date`; '' when nothing is left.
+ * @param {{ notes: string, version: string, date: string }} o
+ */
+function ownerSection({ notes, version, date }) {
+  const lines = String(notes || '').replace(/\r\n/g, '\n').trim().split('\n');
+  if (/^# /.test(lines[0] || '')) lines.shift();
+  while (lines.length && (!lines[lines.length - 1].trim() || /^\d+ runs?(, \$[\d.,]+)?\.$/.test(lines[lines.length - 1].trim()))) lines.pop();
+  const rest = lines.map((l) => (/^## /.test(l) ? `#${l}` : l)).join('\n').trim();
+  return rest ? `## [${version}] - ${date}\n\n${rest}\n` : '';
+}
+
 /** The language of a changelog file: `<name>.pt-BR.md` → pt-BR, anything else → en. */
 const changelogLanguage = (file) => (/\.pt-BR\.md$/i.test(String(file || '')) ? 'pt-BR' : 'en');
 
@@ -168,6 +260,7 @@ module.exports = {
   changelogLanguage,
   draftNotes,
   insertSection,
+  ownerSection,
   parseChangeset,
   sectionHeading,
   sectionOf,

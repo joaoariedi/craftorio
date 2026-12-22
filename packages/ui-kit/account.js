@@ -47,7 +47,8 @@ function renderAccount(s) {
   const shown = s.user.name || s.user.email || 'Signed in';
   $('#account-avatar').textContent = shown.trim()[0].toUpperCase();
   $('#account-chip-name').textContent = shown;
-  $('#account-btn').title = s.user.email || '';
+  $('#account-btn').setAttribute('aria-label', shown);
+  $('#account-btn').title = shown;
   $('#account-name').textContent = shown;
   $('#account-email').textContent = s.user.name ? s.user.email || '' : '';
 }

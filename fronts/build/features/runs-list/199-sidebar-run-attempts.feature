@@ -44,5 +44,5 @@ Feature: The sidebar shows a retried item as one card with its attempts
     When I open "Runs" in the sidebar
     And I search the runs for "fal20199"
     And I view the run "fal20199" from the list
-    Then the sidebar lists the run "fal20199" as its own card, reading "Failed"
+    Then the sidebar lists the run "fal20199" as its own card, reading "Stopped at"
     And the sidebar card of "fal20199" shows no attempt chip and nothing to unfold

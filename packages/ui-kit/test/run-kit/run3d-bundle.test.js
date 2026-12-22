@@ -27,9 +27,10 @@ test('the overlay loads the bundle on the first click, from generated/, with a p
   assert.doesNotMatch(read('apps/desktop/renderer/index.html'), /run3d-scene\.js/, 'not loaded when the app starts');
 });
 
-test('a 3D button sits beside Chat on the Run screen and in the run chat\'s header', () => {
-  assert.match(read('fronts/build/views/run/run.js'), /<button id="run-mode-3d"[^>]*data-run3d="run"/);
-  assert.match(read('fronts/build/views/runchat/runchat.js'), /<button id="rc-3d"[^>]*data-run3d="chat"/);
+test('one 3D button shares the run tab bar with Activity', () => {
+  const src = read('fronts/build/views/run/run.js');
+  assert.match(src, /<button id="run-tab-activity"[^>]*data-tab="activity"[^>]*>[\s\S]*?<button id="run-mode-3d"[^>]*data-run3d="run"/);
+  assert.equal(src.match(/data-run3d="run"/g).length, 1);
 });
 
 test('the bundle is generated (gitignored, built by the npm hooks), packed into the app; poc/ is not', () => {

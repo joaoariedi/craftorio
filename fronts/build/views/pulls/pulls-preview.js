@@ -66,7 +66,7 @@
   const L = (key, params) => (window.PullsView?.platformText || ((k, x) => t(k, x)))(`pulls_preview.${key}`, params, ui.platform);
   const platform = () => window.PullsView?.platformOf?.(ui.platform) || null;
   const num = (n) => `${platform()?.request?.sign || '#'}${n}`;
-  const pill = (tone, text, testid = '') => `<span class="pulls-pill pulls-tone-${esc(tone)}"${testid ? ` data-testid="${testid}"` : ''}>${esc(text)}</span>`;
+  const pill = (tone, text, testid = '', title = '') => `<span class="pulls-pill pulls-tone-${esc(tone)}"${testid ? ` data-testid="${testid}"` : ''}${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
   const ICON_OUT = window.Icons.icon('open');
   const githubLink = (p, testid = 'pulls-preview-github') => `<a class="btn sm pulls-ext" data-testid="${testid}" href="${esc(p.url)}" target="_blank" rel="noopener" title="${esc(L('github_title'))}">${esc(platform()?.label || '')}${ICON_OUT}</a>`;
   const fmtK = (n) => (window.PrCard?.fmtK ? window.PrCard.fmtK(n) : String(n));
@@ -176,12 +176,11 @@
   // #422, #439: what the run does with its PR's merge, read from the run, never the project setting (run-pr.js
   // pullAutoMerge: merging, off, no_run, the monitor's states); the platform's reason on hover
   const AUTO_MERGE_TONE = { cancelled: 'warn', conflict: 'bad', merged: 'ok', merging: 'run', no_run: 'idle', off: 'idle', refused: 'warn', requested: 'run', waiting_checks: 'wait' };
-  function autoMergeHtml(p) {
-    const a = p.autoMerge;
-    if (!a?.state) return '';
-    const title = a.reason ? ` title="${esc(a.reason)}"` : '';
-    return `<span class="pulls-pill pulls-tone-${AUTO_MERGE_TONE[a.state] || 'idle'}" data-testid="pull-auto-merge-state"${title}>${esc(L(`auto_merge.${a.state}`))}</span>`;
-  }
+  const autoMergeHtml = ({ autoMerge: a }) => (a?.state ? pill(AUTO_MERGE_TONE[a.state] || 'idle', L(`auto_merge.${a.state}`), 'pull-auto-merge-state', a.reason || '') : '');
+
+  // #621: an open PR's review state: a draft whose pipeline runs (nobody is asked to review it yet), else ready
+  const draftPill = (d) => pill(d ? 'wait' : 'ok', L(`review_state.${d ? 'draft' : 'ready'}`), 'pull-review-state');
+  const reviewStateHtml = (p) => (p.state === 'merged' || p.state === 'closed' ? '' : draftPill(!!p.draft || p.state === 'draft'));
 
   function itemHtml(p) {
     const on = p.number === ui.selected;
@@ -190,7 +189,7 @@
     const origin = originText(p);
     return `<button type="button" class="pulls-item${on ? ' on' : ''}" data-testid="pulls-preview-entry" data-number="${p.number}" data-pp-act="select" aria-pressed="${on}">
       <span class="pulls-item-head"><span class="mono pulls-num">${esc(num(p.number))}</span><b class="text-cut" title="${esc(p.title)}">${esc(p.title)}</b>${p.stack ? pill('idle', L('stack', p.stack)) : ''}</span>
-      <span class="pulls-item-meta">${pill(NEXT_TONE[p.next.key] || 'idle', nextText(p))}${autoMergeHtml(p)}${origin ? pill('run', origin) : ''}${when}</span>
+      <span class="pulls-item-meta">${pill(NEXT_TONE[p.next.key] || 'idle', nextText(p))}${reviewStateHtml(p)}${autoMergeHtml(p)}${origin ? pill('run', origin) : ''}${when}</span>
     </button>`;
   }
 

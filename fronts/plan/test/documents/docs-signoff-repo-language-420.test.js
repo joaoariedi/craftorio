@@ -1,5 +1,5 @@
 // #420 review round 1: at plan sign-off the repository's language (.craftorio/project.yaml `language`, the project's
-// manifest.language) wins over the person's choices, and the language toggle is locked with its reason. The shared
+// manifest.language) sets the language without another choice. The shared
 // helpers: Language.repositoryCode (packages/shared/language.js) and the manifest's refusal of unsupported tags.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -45,30 +45,17 @@ test('#420 defaultLanguage: the repository language wins over the setting and th
   assert.equal(S.defaultLanguage('pt-BR', { language: { issues: 'en' } }, undefined), 'en');
 });
 
-test('#420 preview: the toggle is locked with the reason when the repository sets the language', () => {
-  const S = load('pt-BR');
-  const locked = S.preview(base({ repoLang: 'en' }));
-  assert.ok(locked.languages.every((l) => l.disabled === true));
-  assert.match(locked.languageNote, /\.craftorio\/project\.yaml/);
-  const free = S.preview(base({}));
-  assert.ok(free.languages.every((l) => !l.disabled));
-  assert.equal(free.languageNote, '');
+test('#420 project language selects titles even when the interface and issue preference differ', () => {
+  const S = load('en');
+  assert.equal(S.preview(base({ repoLang: 'pt-BR' })).rows[0].title, 'Contas do resumo');
+  assert.equal(S.preview(base({ repoLang: 'en', language: 'pt-BR' })).rows[0].title, 'Summary calculations');
+  assert.equal(S.preview(base({ language: 'pt-BR' })).rows[0].title, 'Contas do resumo');
 });
 
-// review round 1: a third language (the plan's issues only have en and pt-BR titles): English, locked
-test('#420 a repository in a third language (es) chooses English and locks the toggle', () => {
+test('#420 unsupported project language uses the English source', () => {
   const S = load('pt-BR');
   assert.equal(S.defaultLanguage('pt-BR', { language: { issues: 'pt-BR' } }, 'es'), 'en');
-  const v = S.preview(base({ repoLang: 'es' }));
-  assert.equal(v.languages.every((l) => l.disabled === true), true);
-  assert.equal(v.languageNote.length > 0, true);
-});
-
-test('#420 the page renders the locked toggle and its note', () => {
-  const S = load('en');
-  const v = S.preview(base({ repoLang: 'en' }));
-  assert.equal(v.languages.length, 2);
-  assert.ok(v.languageNote.length > 0);
+  assert.equal(S.preview(base({ repoLang: 'es', language: 'pt-BR' })).rows[0].title, 'Summary calculations');
 });
 
 test('#420 Language.repositoryCode: by primary subtag, any case, null for a language Craftorio does not write in', () => {

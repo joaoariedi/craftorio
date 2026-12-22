@@ -94,12 +94,12 @@ function fakeExec(answers = {}) {
 }
 
 test('claimIssues on GitHub: reads the login once, then per issue the label and the assignee, in order', async () => {
-  const { exec, calls } = fakeExec({ 'api user': 'trial-bot\n' });
+  const { exec, calls } = fakeExec({ 'api user': '{"login":"trial-bot"}\n' });
   const r = await claims.claimIssues({
     issues: [issue(12), issue(15)], platform: 'github', repo: 'https://github.com/acme/app', exec,
   });
   assert.deepEqual(r, { login: 'trial-bot', claimed: [12, 15] });
-  assert.deepEqual(calls[0], ['gh', 'api', 'user', '--jq', '.login']);
+  assert.deepEqual(calls[0], ['gh', 'api', 'user']);
   const rest = calls.slice(1).map((c) => c.join(' '));
   assert.equal(rest.length, 4);
   assert.match(rest[0], /--method POST .*repos\/acme\/app\/issues\/12\/labels -f labels\[\]=claimed:craftorio$/);
@@ -109,7 +109,7 @@ test('claimIssues on GitHub: reads the login once, then per issue the label and 
 });
 
 test('claimIssues: a failed label or assignee call stops the start, naming the issue', async () => {
-  const { exec } = fakeExec({ 'api user': 'trial-bot', 'issues/15/assignees': new Error('gh api failed: HTTP 403') });
+  const { exec } = fakeExec({ 'api user': '{"login":"trial-bot"}', 'issues/15/assignees': new Error('gh api failed: HTTP 403') });
   await assert.rejects(
     claims.claimIssues({ issues: [issue(12), issue(15)], platform: 'github', repo: 'https://github.com/acme/app', exec }),
     /Claim of issue #15 failed, the run was not started: gh api failed: HTTP 403/);
@@ -139,14 +139,14 @@ test('claimForStart: nothing with claims off, for a simulated run, off-platform 
   const base = { issues: [issue(1)], platform: 'github', repo: 'https://github.com/acme/app' };
   for (const over of [{ claims: { enabled: false } }, { claims: on, mock: true }, { claims: on, fromPlatform: false },
     { claims: on, repo: null }]) {
-    const { exec, calls } = fakeExec({ 'api user': 'trial-bot' });
+    const { exec, calls } = fakeExec({ 'api user': '{"login":"trial-bot"}' });
     assert.equal(await claims.claimForStart({ fromPlatform: true, mock: false, ...base, ...over, exec }), null);
     assert.equal(calls.length, 0, JSON.stringify(over));
   }
 });
 
 test('claimForStart: claims the platform issues only, never a local one', async () => {
-  const { exec, calls } = fakeExec({ 'api user': 'trial-bot' });
+  const { exec, calls } = fakeExec({ 'api user': '{"login":"trial-bot"}' });
   const r = await claims.claimForStart({
     issues: [issue(7), issue(3, [], { local: true })], claims: { enabled: true, label: 'claimed:craftorio' },
     mock: false, fromPlatform: true, platform: 'github', repo: 'https://github.com/acme/app', exec,
@@ -169,4 +169,57 @@ test('claimIssues: an unknown platform refuses before any call', async () => {
   const { exec, calls } = fakeExec();
   await assert.rejects(claims.claimIssues({ issues: [issue(1)], platform: 'nowhere', repo: 'x', exec }), /no issue platform "nowhere"/);
   assert.equal(calls.length, 0);
+});
+
+// ---- startIssues: the roadmap start's split and claim (service/areas/roadmap.js) ----------------
+
+const startArgs = { mock: false, fromPlatform: true, platform: 'github', repo: 'https://github.com/acme/app' };
+
+test('startIssues: closed and claimed-elsewhere issues are left out (a warning each), the rest claimed', async () => {
+  const { exec, calls } = fakeExec({ 'api user': '{"login":"trial-bot"}' });
+  const warnings = [];
+  const read = [issue(1), issue(2, [], { state: 'closed' }), issue(3, ['claimed:hefesto']), issue(4, ['claimed:craftorio'])];
+  const open = await claims.startIssues({ read, settings: { backlogClaims: { enabled: true } }, warnings, ...startArgs, exec });
+  assert.deepEqual(open.map((i) => i.number), [1, 4]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Issue #3 left out: another claim holds it \(claimed:hefesto\)/);
+  const touched = calls.map((c) => c.join(' ')).filter((c) => /issues\/\d+\//.test(c));
+  assert.ok(touched.some((c) => c.includes('issues/1/labels')) && touched.some((c) => c.includes('issues/4/labels')));
+  assert.ok(touched.every((c) => !/issues\/[23]\//.test(c)));
+});
+
+test('startIssues: claims off keeps every open issue and runs no command', async () => {
+  const { exec, calls } = fakeExec();
+  const warnings = [];
+  const open = await claims.startIssues({ read: [issue(1, ['claimed:hefesto']), issue(2, [], { state: 'closed' })], settings: {}, warnings, ...startArgs, exec });
+  assert.deepEqual(open.map((i) => i.number), [1]);
+  assert.deepEqual(warnings, []);
+  assert.equal(calls.length, 0);
+});
+
+test('startIssues: every open issue claimed elsewhere returns none and claims nothing', async () => {
+  const { exec, calls } = fakeExec();
+  const open = await claims.startIssues({ read: [issue(5, ['claimed:hefesto'])], settings: { backlogClaims: { enabled: true } }, warnings: [], ...startArgs, exec });
+  assert.deepEqual(open, []);
+  assert.equal(calls.length, 0);
+});
+
+// ---- skipEmptyStart: why an item with nothing to start is skipped ---------------------------------
+
+test('skipEmptyStart: all closed reads as closed; an open one claimed elsewhere reads as claimed', (t) => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const roadmaps = require('../../domains/roadmap/roadmap');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claims-skip-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const item = (id, number) => ({ id, workflow: 'w.yaml', inputs: {}, mock: false, number, status: 'planned', runId: null, runs: [], error: null });
+  roadmaps.writeRoadmap(dir, 'proj', { state: 'running', simulated: false, error: null, stages: [{ id: 's1', items: [item('i1', 1), item('i2', 2)] }] });
+  claims.skipEmptyStart(dir, 'proj', { id: 'i1' }, [issue(1, [], { state: 'closed' })]);
+  claims.skipEmptyStart(dir, 'proj', { id: 'i2' }, [issue(2, ['claimed:hefesto'])]);
+  const [i1, i2] = roadmaps.readRoadmap(dir, 'proj').stages[0].items;
+  assert.equal(i1.status, 'skipped');
+  assert.equal(i1.error, 'Every issue is closed.');
+  assert.equal(i2.status, 'skipped');
+  assert.equal(i2.error, 'Every issue is claimed by another tool.');
 });

@@ -14,6 +14,7 @@ const { execFile } = require('child_process');
 const { engineGitEnv, withSafeGit } = require('../../engine/engine-git');
 const { readAppSessions } = require('../../domains/session/app-sessions');
 const { resolveCommand } = require('../../engine/providers');
+const { isReviewStep } = require('@craftorio/shared/review-step');
 const simulation = require('../../engine/simulation');
 const night = require('../../domains/night/night-watch');
 const occupancy = require('../../domains/run/occupancy');
@@ -44,7 +45,7 @@ const shortstat = (repo, commit) => new Promise((resolve) => {
     resolve(n(/(\d+) insertion/) + n(/(\d+) deletion/));
   });
 });
-const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+const readJson = async (file) => { try { return JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch { return null; } };
 
 module.exports = (ctx) => {
   const factsCache = new Map(); // events.jsonl → { sig, facts }
@@ -55,19 +56,20 @@ module.exports = (ctx) => {
   ctx.events?.on?.('run:event', (ev) => { if (ev?.type === 'workflow.started' || ev?.type === 'workflow.finished') snapshotCache = null; });
 
   // the runs that may overlap the window: their night-watch facts, cached by the events file's size and time
-  function factsSince(from) {
+  async function factsSince(from) {
     const out = [];
+    const { ws } = ctx;
     let ids = [];
-    try { ids = fs.readdirSync(ctx.ws.runs); } catch { return out; }
+    try { ids = await fs.promises.readdir(ws.runs); } catch { return out; }
     for (const id of ids) {
-      const file = path.join(ctx.ws.runs, id, 'events.jsonl');
+      const file = path.join(ws.runs, id, 'events.jsonl');
       let st;
-      try { st = fs.statSync(file); } catch { continue; }
+      try { st = await fs.promises.stat(file); } catch { continue; }
       if (st.mtimeMs < from) continue;
       const sig = `${st.size} ${st.mtimeMs}`;
       let c = factsCache.get(file);
       if (c?.sig !== sig) {
-        const events = runs.runEvents(path.dirname(file));
+        const events = await runs.runEventsAsync(path.dirname(file)); // #975: in slices
         const last = events.reduce((m, e) => Math.max(m, Date.parse(e.ts) || 0), 0);
         c = { sig, facts: night.runFacts(id, events), last };
         factsCache.set(file, c);
@@ -87,7 +89,7 @@ module.exports = (ctx) => {
     const out = {};
     for (const f of facts.filter((x) => x.status === 'success' && !x.mock)) {
       if (!linesCache.has(f.runId)) {
-        const s = readJson(path.join(ctx.ws.runs, f.runId, 'summary.json'));
+        const s = await readJson(path.join(ctx.ws.runs, f.runId, 'summary.json'));
         const repo = s?.worktree?.repo;
         const commit = s?.local_merge?.commit;
         linesCache.set(f.runId, repo && commit && fs.existsSync(repo) ? await shortstat(repo, commit) : null);
@@ -98,21 +100,24 @@ module.exports = (ctx) => {
   }
 
   // the Product Owner's plan answers of every project, for the per-calibration split (#189)
-  function calibrationSplit(facts) {
+  // #975: each run's files read on their own, so other work runs between two runs
+  async function calibrationSplit(facts) {
+    const { ws } = ctx;
     const projectList = projects.listProjects(ctx.ws.projects);
     const answers = projectList.flatMap((p) => productOwner.readConversation(ctx.ws.backlog, p.id)
       .filter((m) => m.role === 'po' && m.answer?.calibration)
       .map((m) => ({ ts: m.ts, projectId: p.id, calibration: m.answer.calibration, groups: m.answer.groups || [] })));
     if (!answers.length) return [];
-    const list = facts.filter((f) => !f.mock && f.end != null).map((f) => {
-      const dir = path.join(ctx.ws.runs, f.runId);
-      const s = readJson(path.join(dir, 'summary.json')) || {};
-      const reviewRounds = Object.entries(s.steps || {}).filter(([id]) => /review/i.test(id)).reduce((n, [, v]) => n + (Number(v?.visits) || 0), 0);
-      return {
+    const list = [];
+    for (const f of facts.filter((x) => !x.mock && x.end != null)) {
+      const dir = path.join(ws.runs, f.runId);
+      const s = await readJson(path.join(dir, 'summary.json')) || {};
+      const reviewRounds = Object.entries(s.steps || {}).filter(([id]) => isReviewStep(id)).reduce((n, [, v]) => n + (Number(v?.visits) || 0), 0);
+      list.push({
         runId: f.runId, projectId: f.projectId, startedAt: new Date(f.start).toISOString(), issues: s.issues || [], costUsd: f.cost,
         conflict: !!repoPerformance.runFacts(dir).conflictStep, reviewRounds,
-      };
-    });
+      });
+    }
     return repoPerformance.byCalibration({ runs: list, answers }).map((c) => ({ ...c, label: poCalibration.label(c.calibration) }));
   }
 
@@ -129,7 +134,7 @@ module.exports = (ctx) => {
     if (snapshotCache?.key === key && now - snapshotCache.at < CACHE_MS) return snapshotCache.value;
     const from = now - Math.max(span, 1) * DAY;
     // the summary reads one day; the tab's cards always need the last 30 days
-    const facts = factsSince((summary ? from : Math.min(from, now - 30 * DAY)) - DAY);
+    const facts = await factsSince((summary ? from : Math.min(from, now - 30 * DAY)) - DAY);
     const sessions = readAppSessions(ctx.ws.root);
     const appSessions = sessions.length ? sessions : null;
     const log = night.readNightLog(oracleDir());
@@ -139,7 +144,7 @@ module.exports = (ctx) => {
     // the app wrote its heartbeat log only since this version: before, "app closed" is unknown
     const partialSince = appSessions && Date.parse(appSessions[0].start) > from ? appSessions[0].start : null;
     if (summary) {
-      const value = { empty: last24h.empty, occupancy: last24h.occupancy, activeHours: last24h.activeHours, idleNowMinutes: last24h.idleNowMinutes, running: last24h.running, at: new Date(now).toISOString() };
+      const value = { rollingHours: last24h.rollingHours, empty: last24h.empty, occupancy: last24h.occupancy, activeHours: last24h.activeHours, idleNowMinutes: last24h.idleNowMinutes, running: last24h.running, at: new Date(now).toISOString() };
       snapshotCache = { key, at: now, value };
       return value;
     }
@@ -176,7 +181,7 @@ module.exports = (ctx) => {
       idleNowMinutes: last24h.idleNowMinutes,
       running: last24h.running,
       nights: nightRows,
-      calibration: calibrationSplit(facts.filter((f) => f.start >= from)),
+      calibration: await calibrationSplit(facts.filter((f) => f.start >= from)),
       partialSince,
       appLog: !!appSessions,
       span,

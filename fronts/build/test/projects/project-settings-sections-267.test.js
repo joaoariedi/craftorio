@@ -1,4 +1,4 @@
-// #267: the project's Settings tab (fronts/analyser/views/project/project-settings.js) as a page of five sections,
+// #267: the project's Settings tab (fronts/analyser/views/project/project-settings.js) as a page of sections,
 // and the workflow parameters of each kind read from the workflow's YAML (`project: true` inputs).
 // Acceptance tests written before the code.
 //
@@ -10,8 +10,8 @@
 // api.projectInputHints(id).runDefaults (what was detected in the project's files).
 //
 // The data-testid contract (the developer renders exactly these):
-// - project-settings-nav-<id>: the left list's entry of each section, in this order: workflows, params, documents,
-//   general, advanced; inside each, project-settings-summary-<id>: its current summary (non-empty text). A click on
+// - project-settings-nav-<id>: the left list's entry of each section, in this order: how (#608, its own tests in
+//   project-settings-how-608.test.js), workflows, params, documents, general, advanced; inside each, project-settings-summary-<id>: its current summary (non-empty text). A click on
 //   an entry shows that section. project-settings-section-<id>: the section itself.
 // - Workflows section: settings-workflow-row-<kind> (feature, fix, release, ci), each with tiles
 //   [data-testid="settings-workflow-tile"] (the picked one aria-pressed="true", as the wizard's) and
@@ -97,17 +97,17 @@ const pressed = (page, input, value) => attr(q(page, `param-tile-${input}-${valu
 const updates = (page) => page.callsTo('updateProject');
 const savebarChanges = (page) => [...page.document.querySelectorAll('[data-testid="project-settings-savebar"] [data-testid="savebar-change"]')].map(textOf);
 
-// ---- the page of five sections ----------------------------------------------------------------------
+// ---- the page of six sections ----------------------------------------------------------------------
 
-test('#267 Settings lists its five sections on the left, in order: Workflows, Parameters, Documents, General, Advanced', async () => {
+test('#267 #608 Settings lists its six sections on the left, in order: How it works, Workflows, Parameters, Documents, General, Advanced', async () => {
   const page = await settings();
   const ids = [...page.document.querySelectorAll('[data-testid^="project-settings-nav-"]')].map((el) => el.getAttribute('data-testid').slice('project-settings-nav-'.length));
-  assert.deepEqual(ids, ['workflows', 'params', 'documents', 'general', 'advanced']);
+  assert.deepEqual(ids, ['how', 'workflows', 'params', 'documents', 'general', 'advanced']);
 });
 
 test('#267 each section of the list shows its current summary', async () => {
   const page = await settings();
-  const empty = ['workflows', 'params', 'documents', 'general', 'advanced'].filter((id) => !textOf(q(page, `project-settings-summary-${id}`)));
+  const empty = ['how', 'workflows', 'params', 'documents', 'general', 'advanced'].filter((id) => !textOf(q(page, `project-settings-summary-${id}`)));
   assert.deepEqual(empty, []);
 });
 

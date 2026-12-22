@@ -32,7 +32,9 @@ uses: [testing-principles]   # loaded first, once, cycles ignored
 
 Language- or platform-specific skills are named `<capability>-<suffix>`, and every family has
 one skill per suffix (a test enforces it):
-- language suffixes: `js`, `python`, `go`, `java`, `csharp`, `rust`;
+- language suffixes: `js`, `python`, `go`, `java`, `csharp`, `rust`, `php`, `ruby`, and `other`
+  (the general skills of a project no marker file names: they use the project's own commands and
+  install no framework, #577);
 - platform suffixes: `gh` (GitHub), `gl` (GitLab).
 
 What is shared by a family lives in a suffix-less skill referenced with `uses:`.

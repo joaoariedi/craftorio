@@ -70,8 +70,10 @@ test('#215 non-lab entries are shown, without a LAB badge, whether Developer mod
 test('#215 a view registered with nav.lab follows Developer mode; one without it is always shown', async () => {
   for (const developerMode of [false, true]) {
     const app = await page({ settings: { developerMode } });
-    app.run("registerView({ id: 'lab-test-215', nav: { label: 'Lab test', order: 998, lab: true }, markup: '' })");
-    app.run("registerView({ id: 'plain-test-215', nav: { label: 'Plain test', order: 999 }, markup: '' })");
+    // #622 a view's place is an item of an area (nav-groups.js AREAS)
+    app.run("window.NavGroups.AREAS.find((a) => a.id === 'automation').items.push({ view: 'lab-test-215' }, { view: 'plain-test-215' })");
+    app.run("registerView({ id: 'lab-test-215', nav: { label: 'Lab test', area: 'automation', lab: true }, markup: '' })");
+    app.run("registerView({ id: 'plain-test-215', nav: { label: 'Plain test', area: 'automation' }, markup: '' })");
     await app.settle();
     assert.equal(shownCount(navButtons(app, 'lab-test-215')) > 0, developerMode, `the lab entry is shown only in Developer mode (on: ${developerMode})`);
     if (developerMode) assert.equal(labBadged(navButtons(app, 'lab-test-215')), true, 'with the LAB badge');

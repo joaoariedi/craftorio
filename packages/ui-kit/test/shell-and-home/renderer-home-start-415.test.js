@@ -1,10 +1,4 @@
-// #415 Home offers Start workflow and its flow stages read as links. Home's Overview carries a primary
-// "Start workflow" button (data-testid="home-start-workflow", class "btn primary") next to its title, with or
-// without projects, that opens the Start drawer (openDrawer); each stage of the flow strip is a link card
-// (data-testid="home-stage-card", data-stage kept) with its count, its label and where it goes ("Open Backlog"),
-// focusable, opening the same place as a stage's click did. The empty state's three actions stay.
-// Through the page (test/renderer-app-harness.js): a fake window.api, the markup Home writes, its clicks.
-// (en.json and pt-BR.json holding the same keys in the same order is shared/test/i18n-catalog-lines-35.test.js's.)
+// Dashboard stage previews are expandable buttons, and the empty-state action opens the Start drawer.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -49,16 +43,6 @@ const withProject = () => home(PROJECT_API, { 'craftorio.currentProject': 'p1' }
 const freshWorkspace = () => home(EMPTY_API, {});
 const drawerOpened = (app) => app.run('globalThis.__drawerOpened');
 
-// everything the page drew: every element's markup and the views' own markup (the button may sit in Home's head)
-function pageMarkup(app) {
-  const parts = [];
-  for (const el of [...app.elements.values(), ...app.created]) {
-    parts.push(String(el.innerHTML || ''));
-    for (const [, html] of el.inserted || []) parts.push(String(html || ''));
-  }
-  for (const def of app.defs.values()) parts.push(String(def.markup || ''));
-  return parts.join('\n');
-}
 const homeBody = (app) => String(app.el('#home-body').innerHTML || '');
 
 // the opening tags carrying data-testid="<testid>", each with its markup up to the next one (or `max` chars)
@@ -113,33 +97,16 @@ async function activate(app, sel, tag) {
 }
 
 // the stage cards of the strip: { stage, tag, text }
-const stageCards = (app) => blocks(homeBody(app), 'home-stage-card', 600).map((b) => ({ stage: attrsOf(b.tag)['data-stage'], tag: b.tag, text: text(b.html) }));
+const stageCards = (app) => blocks(homeBody(app), 'home-stage-card', 2500).map((b) => ({ stage: attrsOf(b.tag)['data-home-phase'], tag: b.tag, text: ownText(b) }));
 
 // ---- Start workflow -----------------------------------------------------------------------------
 
-test('with a project, Home\'s overview shows a primary "Start workflow" button that opens the Start drawer (#415)', async () => {
-  const app = await withProject();
-  const button = blocks(pageMarkup(app), 'home-start-workflow')[0];
-  assert.ok(button, 'a data-testid="home-start-workflow" element on Home');
-  assert.equal(tagName(button.tag), 'button', 'it is a <button>');
-  const cls = (attrsOf(button.tag).class || '').split(/\s+/);
-  assert.equal(cls.includes('btn') && cls.includes('primary'), true, `class "btn primary" (got "${attrsOf(button.tag).class}")`);
-  assert.equal(ownText(button), 'Start workflow');
-  await app.click('[data-testid="home-start-workflow"]', { ...targetOf(button.tag), within: ['#view-dashboard'] });
-  assert.equal(drawerOpened(app), 1, 'openDrawer called once');
-});
-
-test('in a new workspace (no project) the "Start workflow" button is there too and opens the drawer; the empty state keeps its three actions (#415)', async () => {
+test('the empty workspace Run a workflow action opens the Start drawer', async () => {
   const app = await freshWorkspace();
-  const markup = pageMarkup(app);
-  for (const testid of ['home-empty-create-project', 'home-empty-capture-idea', 'home-empty-run-workflow']) {
-    assert.equal(blocks(homeBody(app), testid).length, 1, `the empty state's ${testid} stays`);
-  }
-  const button = blocks(markup, 'home-start-workflow')[0];
-  assert.ok(button, 'a data-testid="home-start-workflow" element without projects');
-  assert.equal(ownText(button), 'Start workflow');
-  await app.click('[data-testid="home-start-workflow"]', { ...targetOf(button.tag), within: ['#view-dashboard'] });
-  assert.equal(drawerOpened(app), 1, 'openDrawer called once');
+  const button = blocks(homeBody(app), 'home-empty-run-workflow')[0];
+  assert.ok(button);
+  await activate(app, '[data-testid="home-empty-run-workflow"]', button.tag);
+  assert.equal(drawerOpened(app), 1);
 });
 
 // ---- the stages as link cards -------------------------------------------------------------------
@@ -147,13 +114,16 @@ test('in a new workspace (no project) the "Start workflow" button is there too a
 // where each stage goes (the screen its click opens)
 const SCREEN = { inbox: /Open Inbox/, discovery: /Open Discovery/, ready: /Open Discovery/, todo: /Open Backlog/, running: /Open (Workflows|Runs)/, merged: /Open Backlog/, released: /Open Releases/ };
 
-test('each flow stage is a focusable link card with its count, its label and where it goes (#415)', async () => {
+test('each flow stage is a focusable button with its count and preview destination (#415)', async () => {
   const app = await withProject();
   const cards = stageCards(app);
-  assert.deepEqual(cards.map((c) => c.stage), ['inbox', 'discovery', 'ready', 'todo', 'running', 'merged', 'released'], 'one data-testid="home-stage-card" per stage, data-stage kept');
+  assert.deepEqual(cards.map((c) => c.stage), ['inbox', 'discovery', 'ready', 'todo', 'running', 'merged', 'released'], 'one data-testid="home-stage-card" per stage, the phase ID is exposed');
   for (const c of cards) {
     assert.equal(focusable(c.tag), true, `${c.stage}: a <button>, an <a href> or tabindex="0" (got ${c.tag})`);
-    assert.match(c.text, SCREEN[c.stage], `${c.stage}: its destination ("${c.text}")`);
+    assert.equal(attrsOf(c.tag)['aria-expanded'], 'false');
+    await activate(app, '[data-testid="home-stage-card"]', c.tag);
+    assert.match(text(homeBody(app).split('id="home-preview"')[1]), SCREEN[c.stage]);
+    assert.equal(app.state().view, 'dashboard');
   }
   const todo = cards.find((c) => c.stage === 'todo');
   assert.match(todo.text, /\b2\b/, 'To do counts the two issues');
@@ -168,6 +138,7 @@ test('activating the Running card opens Workflows on the Runs tab, filtered on t
   const card = stageCards(app).find((c) => c.stage === 'running');
   assert.ok(card, 'a home-stage-card for Running');
   await activate(app, '[data-testid="home-stage-card"]', card.tag);
+  await app.click('[data-stage="running"]', { dataset: { stage: 'running' }, within: ['#view-dashboard'] });
   const s = app.state();
   assert.equal(s.view, 'workflows');
   assert.equal(s.workflowsTab, 'runs');
@@ -181,6 +152,7 @@ test('activating the Released card opens the Releases screen (#415)', async () =
   const card = stageCards(app).find((c) => c.stage === 'released');
   assert.ok(card, 'a home-stage-card for Released');
   await activate(app, '[data-testid="home-stage-card"]', card.tag);
+  await app.click('[data-stage="released"]', { dataset: { stage: 'released' }, within: ['#view-dashboard'] });
   assert.equal(app.state().view, 'releases');
 });
 

@@ -64,9 +64,11 @@ test('the drawer still closes on its backdrop and on Esc', async () => {
   assert.equal(drawerOpen(app), false);
 });
 
-test('a run\'s "Ask the supervisor" actions keep their handler (the run\'s supervisor drawer)', async () => {
+test('Run keeps supervisor watch without the old Ask the supervisor shortcut', async () => {
   const app = loadApp();
   await app.boot();
   assert.equal(app.run('typeof openSupervisorForCurrent'), 'function');
-  assert.match(fs.readFileSync(page('views/run/run.js'), 'utf8'), /\$\('#btn-run-sup'\)\.onclick = \(\) => openSupervisorForCurrent\(\)/);
+  const source = fs.readFileSync(page('views/run/run.js'), 'utf8');
+  assert.doesNotMatch(source, /btn-run-sup/);
+  assert.match(source, /#btn-run-watch.*openSupervisorForCurrent\(\{ watch: true \}\)/);
 });

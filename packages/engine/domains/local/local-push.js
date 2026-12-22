@@ -201,18 +201,29 @@ async function closeLeftOpen({ repo, base, issues = [], commits = [], platform =
   const p = url && projectPlatform({ repo: url, platform });
   if (!p) return { ...out, skipped: `origin (${url || 'none'}) is not a GitHub or GitLab repository: nothing to close there` };
   if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
-  for (const number of wanted) {
-    const commit = closer(number).sha;
+  return commentAndClose({ out, platform: p.id, url, numbers: wanted, dir, exec, file: 'close-issue', commitOf: (n) => closer(n).sha, textOf: (n, commit) => `Closed by ${commit}, pushed to ${base}.\n` });
+}
+
+/**
+ * The loop closeLeftOpen and release-production.js closeDeliveredIssues (#613) share: each issue the platform still
+ * shows open gets a comment (`textOf`), then is closed; one already closed goes to `already`, a failure to `failed`.
+ * @param {{ out: { closed: any[], already: number[], failed: any[] }, platform: string, url: string, numbers: number[],
+ *   dir: string, exec: (cli: string, args: string[]) => Promise<any>, file: string, commitOf: (n: number) => string,
+ *   textOf: (n: number, commit: string) => string }} o
+ */
+async function commentAndClose({ out, platform, url, numbers, dir, exec, file, commitOf, textOf }) {
+  for (const number of numbers) {
+    const commit = commitOf(number);
     try {
-      const issue = await fetchIssue({ platform: p.id, repo: url, number, exec });
+      const issue = await fetchIssue({ platform, repo: url, number, exec });
       if (issue?.state !== 'open') { out.already.push(number); continue; }
-      const text = `Closed by ${commit}, pushed to ${base}.\n`;
-      const file = path.join(dir, `close-issue-${number}.md`);
+      const text = textOf(number, commit);
+      const where = path.join(dir, `${file}-${number}.md`);
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(file, text);
-      const comment = issueSaveCommand({ platform: p.id, repo: url, number, mode: 'comment', file, text });
+      fs.writeFileSync(where, text);
+      const comment = issueSaveCommand({ platform, repo: url, number, mode: 'comment', file: where, text });
       await exec(comment.cli, comment.args);
-      const close = issueCloseCommand({ platform: p.id, repo: url, number });
+      const close = issueCloseCommand({ platform, repo: url, number });
       await exec(close.cli, close.args);
       out.closed.push({ number, commit });
     } catch (e) {
@@ -251,6 +262,7 @@ module.exports = {
   closeLeftOpen,
   CLOSING_LOG_FORMAT,
   closingCommits,
+  commentAndClose,
   conflictTask,
   defaultBase,
   localStatus,

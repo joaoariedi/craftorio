@@ -16,6 +16,7 @@ const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
 const { servedEnv, startServer } = require('../support/served');
 const { callEngineAt } = require('../support/engine-api');
+const { showArea } = require('../support/area-menu');
 
 const overlay = (page) => page.getByTestId('findings-overlay');
 const toolbar = (page) => overlay(page).getByTestId('findings-toolbar');
@@ -26,6 +27,7 @@ const findingsList = (page) => page.getByTestId('settings-findings-list');
 const listOf = (text) => text.split(',').map((s) => s.trim()).filter(Boolean);
 
 When('I open the findings view', async ({ e2e }) => {
+  await showArea(e2e.window, 'rail-automation'); // #622: the button is in Automation's Developer-mode group
   await e2e.window.getByTestId('findings-button').click();
   await expect(overlay(e2e.window)).toBeVisible();
 });
@@ -197,11 +199,12 @@ Given('the desktop app is open in remote mode on an engine served on this machin
     stop();
   };
   e2e.url = server.url;
-  // the window onto the remote engine: the one whose page shows the Findings button
+  // the window onto the remote engine: the one whose page offers the Findings button (#622: in Automation's menu,
+  // which may not be the one shown yet)
   const remoteWindow = async () => {
     for (const win of e2e.app.windows()) {
       if (win.isClosed()) continue;
-      if (await win.getByTestId('findings-button').isVisible().catch(() => false)) return win;
+      if (await win.getByTestId('findings-button').and(win.locator(':not(.hidden)')).count().catch(() => 0)) return win;
     }
     return null;
   };

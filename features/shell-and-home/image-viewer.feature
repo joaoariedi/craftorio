@@ -14,7 +14,7 @@ Feature: Image viewer
     Given the app is open
     And a finished demo run "img00182" with 3 screenshots, the second an original/modified pair
     When I open the demo run "img00182"
-    And I open the run's Artifacts tab
+    And I open the run's artifact list in Deliveries and comparison
     And I enlarge the screenshot "Backlog board"
     Then the image viewer shows "Backlog board"
     And the image viewer counter reads "2 / 3"
@@ -30,7 +30,7 @@ Feature: Image viewer
     Given the app is open
     And a finished demo run "img00182" with 3 screenshots, the second an original/modified pair
     When I open the demo run "img00182"
-    And I open the run's Artifacts tab
+    And I open the run's artifact list in Deliveries and comparison
     And I enlarge the screenshot "Dashboard"
     Then the image viewer counter reads "1 / 3"
     And the image viewer's previous arrow is disabled
@@ -48,7 +48,7 @@ Feature: Image viewer
     Given the app is open
     And a finished demo run "one00182" with a single screenshot pair
     When I open the demo run "one00182"
-    And I open the run's Artifacts tab
+    And I open the run's artifact list in Deliveries and comparison
     And I enlarge the screenshot "Settings page"
     Then the image viewer shows "Settings page"
     And the image viewer shows no arrows and no counter

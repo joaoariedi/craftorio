@@ -16,6 +16,8 @@ const { makeService } = require('./helpers');
 const MIN = 60000;
 const WF = 'software-development.yaml';
 const settle = () => new Promise((r) => setTimeout(r, 50));
+// the check reads the runs without holding the thread (#975): waits for what it writes, 10 s at most
+async function until(done) { for (let i = 0; i < 200 && !done(); i++) await settle(); }
 
 function setup(t) {
   const { service, api } = makeService(t);
@@ -68,7 +70,7 @@ test('#335 service: a step regressed over its last 3 runs is logged once as a re
   writeSeries(ws.runs, 'base', 6, 1);
   writeSeries(ws.runs, 'rise', 3, 7, { cost: 4.5 });
   finish(service, 'rise-3');
-  await settle();
+  await until(() => fs.existsSync(flaggedFile));
   const found = regressions();
   assert.equal(found.length, 1);
   assert.equal(found[0].evidence.step, 'test');
@@ -112,16 +114,16 @@ test('#335 service: a step that recovers leaves the flagged list, and its next r
   writeSeries(ws.runs, 'base', 6, 1);
   writeSeries(ws.runs, 'rise', 3, 7, { cost: 4.5 });
   finish(service, 'rise-3');
-  await settle();
+  await until(() => fs.existsSync(flaggedFile));
   assert.equal(regressions().length, 1);
   // back to 3 (the baseline median stays 3): recovered
   writeSeries(ws.runs, 'back', 3, 10);
   finish(service, 'back-3');
-  await settle();
+  await until(() => !JSON.parse(fs.readFileSync(flaggedFile, 'utf8')).flagged.length);
   assert.deepEqual(JSON.parse(fs.readFileSync(flaggedFile, 'utf8')).flagged, []);
   // a new rise: reported again
   writeSeries(ws.runs, 'again', 3, 13, { cost: 4.5 });
   finish(service, 'again-3');
-  await settle();
+  await until(() => regressions().length === 2);
   assert.equal(regressions().length, 2);
 });

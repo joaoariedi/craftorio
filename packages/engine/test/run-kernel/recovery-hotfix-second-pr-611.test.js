@@ -32,7 +32,8 @@ function secondMonitor(wf) {
 // the log of a run cut while it waited for its second PR: develop, the first PR (ci) merged in pr_monitor, the steps
 // routing to the second monitor (their output: the second PR), then the second monitor started
 function cutLog(wf, second) {
-  const ts = '2026-12-11T08:00:00.000Z';
+  // a minute ago, never a fixed date: the run's 8 h limit counts from here, so a fixed one fails 8 h later for everybody
+  const ts = new Date(Date.now() - 60000).toISOString();
   const prOut = { pr_url: SECOND_PR, pr_number: 13, url: SECOND_PR, number: 13, conflict: false, ci_status: 'success' };
   const openers = wf.steps.filter((s) => s.id !== second && s.id !== 'pr_monitor' && (s.transitions || []).some((tr) => tr.goto === second)).map((s) => s.id);
   const lines = [

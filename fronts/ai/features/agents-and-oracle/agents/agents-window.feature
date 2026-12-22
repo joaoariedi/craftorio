@@ -8,7 +8,8 @@ Feature: The Agents window
   @issue-263
   Scenario: "Open in a window" opens the Agents window on the Oracle
     Given the app is open
-    When I open the Oracle
+    When I open "Backlog" in the sidebar
+    And I open the Oracle
     And I open the Agents window from the "Oracle" drawer
     Then the Agents window opens
     And the Agents window's rail lists "Oracle", "Product Owner" and "Supervisor" in that order
@@ -40,7 +41,8 @@ Feature: The Agents window
   @issue-77
   Scenario: The Agents window's header never shows a model the Oracle does not use
     Given the app is open
-    When I open the Oracle
+    When I open "Backlog" in the sidebar
+    And I open the Oracle
     And I open the Agents window from the "Oracle" drawer
     Then the Agents window's header shows no model but the Oracle's
     When I send the message "Which runs failed this week, and why?" in the Agents window
@@ -66,7 +68,8 @@ Feature: The Agents window
   @issue-263 @visual
   Scenario Outline: The Agents window on the Oracle looks like its baseline in the <theme> theme
     Given the app is open in the <theme> theme
-    When I open the Oracle
+    When I open "Backlog" in the sidebar
+    And I open the Oracle
     And I open the Agents window from the "Oracle" drawer
     Then the Agents window shows the "Oracle" conversation
     And the Agents window looks like the baseline "agents-window-oracle-<theme>.png"

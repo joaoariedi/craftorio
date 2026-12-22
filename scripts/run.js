@@ -6,8 +6,8 @@
 // --attach: an image attached to an input (#129; repeat it for several), e.g. --attach task=C:/shots/bug.png.
 // --file: an absolute path is used as is; a name or relative path is looked up in <workspace>/workflows
 // first, then in the workflows bundled with the app (workflows/ in this repository).
-// --auto-approve approves every human gate (use with care outside mock mode); an agent's question
-// (#567) gets the agent's default.
+// --auto-approve approves ordinary gates (use with care outside mock mode); an agent's question
+// (#567) gets the agent's default. A protected-path gate pauses the run for the owner in the app.
 // --mock-ask <step>: in mock mode, that ask_human step asks the owner once (mockSequences.needs_human).
 // --project <id> (#735): the workspace project the run is for (else the one whose folder is --repo):
 // its run defaults (packages/engine/domains/project/project-run-defaults.js) fill the inputs not given, then
@@ -126,6 +126,8 @@ const run = new WorkflowRun({
   // #735: then the project's run defaults
   inputs: withProjectDefaults(wfFile.file, aliasInputs(wfFile, args.inputs || {}), project),
   attachments: args.attachments,
+  projectId: project?.id,
+  sensitivePaths: project?.sensitivePaths,
   mock: args.mock,
   ...(args.mock && args.mockAsks ? { mockSequences: { needs_human: args.mockAsks } } : {}),
   runsDir: ws.runs,
@@ -154,7 +156,23 @@ const gateHint = '     waiting for approval: this terminal owns the run, so the 
 const t = () => new Date().toLocaleTimeString('en-US');
 const short = (s, n = 160) => String(s ?? '').replace(/\s+/g, ' ').slice(0, n);
 // --auto-approve: with choices, the first option; an agent's question (#567), the agent's default
-const autoAnswer = (ev) => (ev.choices ? (ev.by === 'agent' && ev.default) || ev.choices[0].id : true);
+// (#646: the first one that needs no text: a choice with feedback_required is refused without it)
+const firstChoice = (choices) => (choices.find((c) => !c.feedback_required) || choices[0]).id;
+const autoAnswer = (ev) => (ev.choices ? (ev.by === 'agent' && ev.default) || firstChoice(ev.choices) : true);
+let waitingForOwner = false;
+function pauseForOwner() {
+  waitingForOwner = true;
+  run.pause(); // also pauses any child waiting for the decision
+}
+
+function finishCliRun(ev) {
+  console.log(`\n■ ${ev.status}${ev.error ? ': ' + ev.error : ''}`);
+  console.log(`  duration: ${Math.round(ev.summary.duration_ms / 1000)}s · tokens: ${JSON.stringify(ev.summary.tokens)} · cost: US$ ${ev.summary.cost_usd}`);
+  console.log(`  run saved to ${run.runDir}`);
+  process.exitCode = ev.status === 'success' ? 0 : 1;
+  owner.release();
+  if (waitingForOwner && ev.status === 'paused') console.log('  Owner approval required. Resume the paused run in the app to answer.');
+}
 
 run.on('event', (ev) => {
   rec.write(ev);
@@ -179,7 +197,9 @@ run.on('event', (ev) => {
     case 'action.executed': console.log(`${t()}   $ ${ev.command} → ${ev.skipped ? 'skipped (mock)' : 'exit ' + ev.exit_code}\n${short(ev.output, 400)}`); break;
     case 'approval.requested':
       console.log(`${t()}   ? ${short(ev.message, 200)}${ev.choices ? `  [${ev.choices.map((c) => c.id).join(' | ')}]` : ''}`);
-      if (args.autoApprove) {
+      if (ev.owner_only) {
+        pauseForOwner();
+      } else if (args.autoApprove) {
         const answer = autoAnswer(ev);
         console.log(`${t()}     → ${ev.choices ? `chose "${answer}"` : 'approved'} automatically (--auto-approve)`);
         // answered as 'auto': a `ship:` transition (#260) only follows the owner's own answer
@@ -189,13 +209,7 @@ run.on('event', (ev) => {
       }
       break;
     case 'log': console.log(`${t()}   [${ev.level}] ${short(ev.message, 400)}`); break;
-    case 'workflow.finished':
-      console.log(`\n■ ${ev.status}${ev.error ? ': ' + ev.error : ''}`);
-      console.log(`  duration: ${Math.round(ev.summary.duration_ms / 1000)}s · tokens: ${JSON.stringify(ev.summary.tokens)} · cost: US$ ${ev.summary.cost_usd}`);
-      console.log(`  run saved to ${run.runDir}`);
-      process.exitCode = ev.status === 'success' ? 0 : 1;
-      owner.release();
-      break;
+    case 'workflow.finished': finishCliRun(ev); break;
   }
 });
 
@@ -211,7 +225,8 @@ run.on('child', function followChild(child) {
     if (ev.type === 'step.started') console.log(`${t()}   ${tag} ▶ ${ev.step_id}`);
     if (ev.type === 'approval.requested') {
       console.log(`${t()}   ${tag} ? ${short(ev.message, 200)}`);
-      if (args.autoApprove) setTimeout(() => child.resolveApproval(ev.approval_id, ev.choices ? ev.choices[0].id : true, 'auto'), 200);
+      if (ev.owner_only) pauseForOwner();
+      else if (args.autoApprove) setTimeout(() => child.resolveApproval(ev.approval_id, ev.choices ? firstChoice(ev.choices) : true, 'auto'), 200);
       else console.log(gateHint);
     }
     if (ev.type === 'workflow.finished') {

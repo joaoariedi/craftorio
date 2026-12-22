@@ -10,6 +10,7 @@ const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
 // a size off by a pixel or two still matches the baseline (features/support/baseline-size.js)
+const { openScreen } = require('../../../../features/support/area-menu');
 const { fitToBaseline } = require('../../../../features/support/baseline-size');
 const { openRow } = require('../../../../features/support/roadmap-row');
 
@@ -31,9 +32,9 @@ When('I choose {string} on the Backlog', async ({ e2e }, label) => {
   await button.click();
 });
 
-// #254: the Roadmap is its own screen (Code & Build › Roadmap), no longer a Backlog tab
+// #254: the Roadmap is its own screen (Build › Roadmap, #622), no longer a Backlog tab
 When('I open the Roadmap', async ({ e2e }) => {
-  await e2e.window.getByRole('navigation').getByRole('button', { name: /^Roadmap(\s+\d+)?$/ }).click();
+  await openScreen(e2e.window, 'Roadmap');
   // the roadmap is open when a stage shows or, with every item done or skipped (#208), the "Planned" / "All" switch
   const stage = e2e.window.getByTestId('roadmap-stage').first();
   const itemSwitch = e2e.window.getByRole('group', { name: 'Roadmap items', exact: true });
@@ -258,7 +259,13 @@ const confirmModal = (page) => page.getByTestId('confirm-modal');
 // #750: Simulated is an entry of the bar's ⋮ menu (a menuitemcheckbox that keeps the menu open); set it, then close the menu
 async function setSimulated(page, on) {
   const menu = page.getByTestId('roadmap-menu');
-  if (!await menu.isVisible()) await rmBar(page).getByTestId('roadmap-menu-button').click();
+  // The initial Roadmap refresh can replace the button between pointer down and click.
+  // Retry only the opener, never the simulation toggle or the Resume action.
+  const opener = rmBar(page).getByTestId('roadmap-menu-button');
+  await expect.poll(async () => {
+    if (!await menu.isVisible()) await opener.click();
+    return menu.isVisible();
+  }, { message: 'the Roadmap actions menu opens' }).toBe(true);
   const entry = menu.getByRole('menuitemcheckbox', { name: 'Simulated', exact: true });
   if ((await entry.getAttribute('aria-checked')) !== String(on)) await entry.click();
   await expect(entry).toHaveAttribute('aria-checked', String(on));
@@ -274,8 +281,9 @@ When('I press Resume on the roadmap with Simulated off', async ({ e2e }) => {
   await setSimulated(page, false);
   await rmBar(page).getByRole('button', { name: 'Resume', exact: true }).click();
   const dialog = confirmModal(page);
-  await expect(dialog).toBeVisible();
+  // wait for the state, not a moment: the dialog with its buttons (the push choice or the resume confirm), both have Cancel (#696)
   const anyway = dialog.getByRole('button', { name: 'Start anyway', exact: true });
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible({ timeout: 20000 });
   if (await anyway.isVisible()) await anyway.click();
 });
 
@@ -287,12 +295,12 @@ When('I resume the roadmap as a simulation', async ({ e2e }) => {
 
 Then('the confirm dialog is titled {string} with a {string} button', async ({ e2e }, title, button) => {
   const dialog = e2e.window.getByRole('dialog', { name: title, exact: true });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('button', { name: button, exact: true })).toBeVisible();
+  await expect(dialog).toBeVisible({ timeout: 20000 });
+  await expect(dialog.getByRole('button', { name: button, exact: true })).toBeVisible({ timeout: 20000 });
 });
 
 Then('the confirm dialog says the roadmap pauses again when the stage is done', async ({ e2e }) => {
-  await expect(confirmModal(e2e.window)).toContainText(/pauses again when (this|that|the) stage is done/i);
+  await expect(confirmModal(e2e.window)).toContainText(/pauses again when (this|that|the) stage is done/i, { timeout: 20000 });
 });
 
 When('I press Cancel in the confirm dialog', async ({ e2e }) => {
@@ -483,14 +491,11 @@ When('I send my question to the Product Owner', async ({ e2e }) => {
   await poAsk(e2e.window).click();
 });
 
-Then("the Product Owner's question box is empty", async ({ e2e }) => {
+// "" is an empty box
+Then("the Product Owner's question box holds {string}", async ({ e2e }, text) => {
   const box = poQuestionBox(e2e.window);
   await expect(box).toBeVisible();
-  await expect(box).toHaveValue('');
-});
-
-Then("the Product Owner's question box holds {string}", async ({ e2e }, text) => {
-  await expect(poQuestionBox(e2e.window)).toHaveValue(text);
+  await expect(box).toHaveValue(text);
 });
 
 Then('my last question to the Product Owner reads exactly {string}', async ({ e2e }, text) => {
@@ -501,6 +506,43 @@ Then('my last question to the Product Owner reads exactly {string}', async ({ e2
 
 Then('no question to the Product Owner mentions {string}', async ({ e2e }, text) => {
   await expect(poDrawer(e2e.window).getByTestId('po-message-you').filter({ hasText: text })).toHaveCount(0);
+});
+
+// ---- #885: the model that writes the project's issues ---------------------------------------------------
+// In the settings panel (region "Calibrate the Product Owner"): a select whose accessible name starts with
+// "Issue writing model", one option per Claude model, its text naming the model (its name or its id) and
+// its estimate ("~US$ 3.00 per issue"). The panel's status line reads "Saved…" once a change is stored.
+const poSettings = (page) => poDrawer(page).getByRole('region', { name: 'Calibrate the Product Owner', exact: true });
+const issueModel = (page) => poSettings(page).getByRole('combobox', { name: /^Issue writing model/ });
+// "Opus 5.5" also matches its id, claude-opus-5-5
+const modelText = (name) => new RegExp(escapeRe(name).replace(/ |\\\./g, '[ .-]'), 'i');
+
+// Opens the panel, runs `fn` once it shows the saved settings, and goes back to the conversation.
+async function inPoSettings(page, fn) {
+  await poDrawer(page).getByRole('button', { name: 'Calibrate the Product Owner', exact: true }).click();
+  await expect(poSettings(page).getByText(/^Applies to the next answer/)).toBeVisible({ timeout: 30000 });
+  await fn();
+  await poSettings(page).getByRole('button', { name: 'Back to the conversation', exact: true }).click();
+  await expect(poSettings(page)).toBeHidden();
+}
+
+When("I set the issue writing model to {string} in the Product Owner's settings", async ({ e2e }, name) => {
+  const page = e2e.window;
+  await inPoSettings(page, async () => {
+    const value = await issueModel(page).getByRole('option').filter({ hasText: modelText(name) }).getAttribute('value');
+    await issueModel(page).selectOption(value);
+    await expect(poSettings(page).getByText(/^Saved/)).toBeVisible({ timeout: 30000 });
+  });
+});
+
+Then("the Product Owner's settings show the issue writing model {string}, with an approximate cost per issue beside each model", async ({ e2e }, name) => {
+  const page = e2e.window;
+  await inPoSettings(page, async () => {
+    await expect(issueModel(page).locator('option:checked')).toHaveText(modelText(name));
+    const choices = await issueModel(page).getByRole('option').allTextContents();
+    expect(choices.length, 'more than one model to choose from').toBeGreaterThan(1);
+    for (const choice of choices) expect(choice, 'the cost per issue beside the model').toMatch(/~\s*US\$\s*\d/);
+  });
 });
 
 Then('the Product Owner says its answer failed', async ({ e2e }) => {

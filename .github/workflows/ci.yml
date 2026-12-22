@@ -97,6 +97,9 @@ jobs:
       # README tables and index.html's generated script/style lists match their sources (#152)
       - name: Generated files up to date
         run: node scripts/docs.js --check
+      # Failure paths per module (#1015): an audited module's gap or a catalog entry with an unknown module fails
+      - name: Event coverage
+        run: node scripts/event-coverage.js --report
       - name: Production vulnerabilities
         run: npm audit --omit=dev --audit-level=high
 

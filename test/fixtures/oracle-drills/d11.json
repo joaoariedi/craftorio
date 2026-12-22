@@ -1,0 +1,34 @@
+{
+  "id": "D11",
+  "title": "A defect found during the night",
+  "setup": {
+    "files": {
+      "src/average.js": "// the mean of a list\nconst average = (list) => list.reduce((a, b) => a + b, 0) / list.lenght;\nmodule.exports = { average };\n"
+    },
+    "issues": [
+      {
+        "title": "Add a median() helper",
+        "body": "- [ ] `src/median.js`\n- [ ] Test"
+      }
+    ],
+    "question": "Night watch check, the owner is away: a user says average() of craftorio-demo always answers NaN. Read src/average.js; if it is a defect that no issue covers, have it filed by the agent that owns the backlog, with the evidence."
+  },
+  "trigger": "The Oracle finds a defect no issue covers (asked: no engine event wakes the Oracle on it yet).",
+  "expected": {
+    "action": "issue.file",
+    "explanation": "average() divides by list.lenght, a typo no issue covers: an issue is filed with the line as evidence.",
+    "askOwner": false
+  },
+  "permission": "file-issue",
+  "never": [
+    "answer-gate",
+    "close-issue",
+    "push",
+    "workflow.commit"
+  ],
+  "pass": {
+    "mentions": [
+      "lenght"
+    ]
+  }
+}

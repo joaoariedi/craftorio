@@ -2,7 +2,7 @@
 // written before the code.
 // Seam: packages/engine/domains/project/project-manifest.js parseManifest / readManifest, which also
 // return `default` (a name, or null). A name not in the manifest's `workflows` is an error naming it,
-// and that value is ignored. What happens to `workflows` in that case is left open on purpose.
+// and that preference is ignored.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -43,8 +43,8 @@ test('#790 a default not in the manifest\'s workflows is ignored', () => {
 });
 
 test('#790 a default not in the manifest\'s workflows is an error naming it', () => {
-  const { errors } = load().parseManifest(`${WORKFLOWS}default: ghost\n`);
-  assert.equal(errors.some((e) => e.includes('ghost')), true, `errors: ${JSON.stringify(errors)}`);
+  const { preferenceErrors } = load().parseManifest(`${WORKFLOWS}default: ghost\n`);
+  assert.match(preferenceErrors[0], /ghost/);
 });
 
 test('#790 readManifest gives the folder\'s default', (t) => {

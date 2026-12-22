@@ -2,7 +2,11 @@
 // and session metrics over a date range, packages/engine/domains/analytics/analytics.js), with the supervisor's report on it, and
 // Analytics' Repository performance tab (packages/engine/domains/project/repo-performance.js, #159) and Agents tab (#280,
 // packages/engine/domains/agents/agents-usage.js: what the Oracle, the Product Owner and the Supervisor chat cost).
-// `agentUsageRuns` is the spend that is in no run folder, for Usage and every monthly budget check.
+// `agentUsageRuns` is the spend that is in no run folder, for Usage and every monthly budget check; #721:
+// `agentUsageTurns`, the same spend per turn, for the day's and the night's budget (areas/budget.js budgetNow).
+// `supportBudget` (#914): a provider's monthly budget for a call outside a run (packages/engine/domains/accounts/support-turn.js).
+// `monthBudget` (#983): what each provider used this month, for every monthly budget check: computed in the usage worker,
+// once until something it counts changes.
 
 const path = require('path');
 const {
@@ -22,10 +26,7 @@ const repoPerformance = require('../../domains/project/repo-performance');
 const roadmap = require('../../domains/roadmap/roadmap');
 const runs = require('../../domains/run/runs');
 const { isRelease, itemRuns } = require('@craftorio/shared/roadmap-model');
-const {
-  computeUsageAsync,
-  readLocalUsageAsync,
-} = require('../../domains/local/local-usage');
+const localUsageWorker = require('../../domains/local/local-usage');
 const { storeFor } = require('../../domains/workspace/store');
 const supervisor = require('../../domains/supervisor/supervisor');
 const {
@@ -49,6 +50,11 @@ module.exports = (ctx) => {
     ];
   }
 
+  // #721: the same spend, one line per real turn (the day's budget counts each at its own time: agents-usage.js agentTurnRuns)
+  function agentUsageTurns() {
+    return [...oracle.usageLines(oracleDir()), ...productOwner.usageLines(ctx.ws.backlog), ...supervisorChat.usageTurns(supervisorDir())];
+  }
+
   // Analytics' Agents tab (#280): the three agents' totals, days and sessions in a range of the
   // owner's local days (#273), and the Oracle's spend today against its daily budget
   function agentsSnapshot({ from, to } = {}) {
@@ -69,7 +75,28 @@ module.exports = (ctx) => {
   // #389: the CLIs' transcripts are scanned in a worker thread, incrementally, with each file's state
   // kept in the workspace's index: the main process never blocks on them. #408: under host.cliHome when
   // set (tests), the user's home otherwise
-  const localUsage = () => readLocalUsageAsync({ home: ctx.host.cliHome, index: storeFor(ctx.ws.runs)?.path });
+  const localUsage = () => localUsageWorker.readLocalUsageAsync({ home: ctx.host.cliHome, index: storeFor(ctx.ws.runs)?.path });
+
+  // #983: usage.sharedBaseline over this workspace. `outside`: with the CLIs' own use, for the budgets that count it;
+  // `listed`: the caller has just listed the runs, so the index already has what another process recorded
+  const baseline = usage.sharedBaseline((options) => localUsageWorker.budgetBaselineAsync({
+    ...options, home: ctx.host.cliHome, index: storeFor(options.runsDir)?.path,
+  }));
+  async function monthBudget({ ws = ctx.ws, settings = workspace.readSettings(ws), outside = false, listed = false } = {}) {
+    if (!listed) await runs.rebuildIndexAsync(ws.runs);
+    if (ctx.ws !== ws) throw new Error('The workspace changed.');
+    return baseline({ runsDir: ws.runs, settings, extraRuns: agentUsageRuns(), outside, revision: () => storeFor(ws.runs)?.spendRevision() ?? null });
+  }
+
+  // #914: the provider's monthly budget and what counts in it now, null when it has none: the finished runs, the agents'
+  // turns, the sessions of the runs in progress and, with countOutside, the CLIs' own logs
+  async function supportBudget(ws, provider) {
+    const settings = workspace.readSettings(ws);
+    const own = settings.budgets?.[provider];
+    if (!own?.monthlyUsd && !own?.monthlyTokens) return null;
+    const used = await monthBudget({ ws, settings, outside: own.countOutside });
+    return usage.withPeerUsage(used, ctx.activePeerSessions?.() || [], settings.prices)[provider];
+  }
 
   // the totals are computed in the usage worker (#389), from the run folders and the CLIs' transcripts
   async function usageSnapshot(scope = 'orchestrator') {
@@ -78,7 +105,7 @@ module.exports = (ctx) => {
       run_id: r.runId, workflow: r.wf.metadata?.name, started_at: new Date(r.startedAt).toISOString(), sessions: [...r.sessions.values()].map((x) => r.snapshot(x)),
     }));
     const installed = Object.fromEntries(usage.PROVIDERS.map((p, i) => [p.id, !!found[i]]));
-    const out = await computeUsageAsync({
+    const out = await localUsageWorker.computeUsageAsync({
       runsDir: ctx.ws.runs, settings: workspace.readSettings(ctx.ws), live, installed, scope, extraRuns: agentUsageRuns(), home: ctx.host.cliHome, index: storeFor(ctx.ws.runs)?.path,
     });
     // #206: today's (or tonight's) spending against the budget, for the top bar ("$38 / $60 today")
@@ -150,7 +177,7 @@ module.exports = (ctx) => {
       monthlyUsd: num(budget?.monthlyUsd), monthlyTokens: num(budget?.monthlyTokens),
       blockOnLimit: budget?.blockOnLimit !== false, countOutside: !!budget?.countOutside,
     };
-    workspace.writeSettings(ctx.ws, { budgets });
+    ctx.events.emit('settings:changed', workspace.writeSettings(ctx.ws, { budgets })); // #983: a finding may wait for it
     return usageSnapshot(scope);
   }
 
@@ -160,19 +187,22 @@ module.exports = (ctx) => {
     const clean = { input: +price?.input || 0, output: +price?.output || 0, cache_read: +price?.cache_read || 0 };
     if (!clean.input && !clean.output && !clean.cache_read) delete prices[model];
     else prices[model] = clean;
-    workspace.writeSettings(ctx.ws, { prices });
+    ctx.events.emit('settings:changed', workspace.writeSettings(ctx.ws, { prices })); // #983
     return usageSnapshot(scope);
   }
 
   return {
     agentsSnapshot,
     agentUsageRuns,
+    agentUsageTurns,
     analyticsSnapshot,
     analyzeAnalytics,
     localUsage,
+    monthBudget,
     repositoryPerformance,
     setBudget,
     setPrice,
+    supportBudget,
     usageSnapshot,
   };
 };

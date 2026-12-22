@@ -44,8 +44,11 @@ const release = (dir, version, more = {}) => releases.writeProductVersion({ dir,
 
 test('#46 another error of the manifest keeps its products; an error of a product voids them all', () => {
   const ok = 'products:\n  - { id: app, folder: ., tag_prefix: v, version_command: bump }\n';
-  const other = parseManifest(`default: ghost\n${ok}`);
+  const other = parseManifest(`kinds: { ghost: x }\n${ok}`);
   assert.deepEqual([other.errors.length, other.products.map((p) => p.id), other.productErrors], [1, ['app'], []]);
+  // #723: an invalid default is an import preference error; the products stay too
+  const preference = parseManifest(`default: ghost\n${ok}`);
+  assert.deepEqual([preference.errors.length, preference.preferenceErrors.length, preference.products.map((p) => p.id)], [0, 1, ['app']]);
   for (const bad of ['  - { id: b, folder: /etc, tag_prefix: b, version_command: bump }', '  - { id: b, folder: b, tag_prefix: v, version_command: bump }', '  - { id: b, folder: b, tag_prefix: "b ", version_command: "" }']) {
     const out = parseManifest(`${ok}${bad}\n`);
     assert.deepEqual([out.products, out.productErrors.length], [[], 1], bad);

@@ -1,26 +1,6 @@
 {
  "about": "#247: the page tests whose fake answers were outside their channels' result schemas when the check landed, per file and method. The harness does not fail them; fix a fake, then remove its line. Never add one.",
  "known": {
-  "fronts/build/test/project-wizard/project-next-steps-642.test.js": [
-   "onboardingStatus"
-  ],
-  "fronts/build/test/project-wizard/project-wizard-analysis-725.test.js": [
-   "architectureFacts"
-  ],
-  "fronts/build/test/project-wizard/project-wizard-costs-74.test.js": [
-   "architectureCity",
-   "architectureReport"
-  ],
-  "fronts/build/test/project-wizard/project-wizard-manual-analyses-20.test.js": [
-   "architectureCity",
-   "architectureReport"
-  ],
-  "fronts/build/test/project-wizard/project-wizard-new-project-850.test.js": [
-   "onboardingStatus"
-  ],
-  "fronts/build/test/project-wizard/project-wizard-review-641.test.js": [
-   "architectureEstimate"
-  ],
   "fronts/build/test/projects/project-accept-workflows-40.test.js": [
    "onboardingStatus"
   ],

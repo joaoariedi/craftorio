@@ -235,7 +235,7 @@ async function machineStep(t, step) {
   let asked = 0;
   const run = {
     ctx: { worktree_dir: dir, where: dir }, runDir: tmp(t), abort: new AbortController(), worktree: null,
-    emitEvent: (type, e) => events.push({ type, ...e }), envPassthrough: () => [], suiteBase: async () => { asked++; return { dir: base }; },
+    emitEvent: (type, e) => events.push({ type, ...e }), envPassthrough: () => [], issueNumbers: () => [], suiteBase: async () => { asked++; return { dir: base }; },
   };
   const out = await methods.runCheckStep.call(run, { id: 'rule_check', ...step }, { visits: 2 });
   return { out, events, asked };

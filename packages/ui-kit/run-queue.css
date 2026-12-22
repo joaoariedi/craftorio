@@ -1,15 +1,106 @@
-/* The sidebar's run queue indicator and its panel (#424, run-queue.js): in the footer's flow, under the Run item. */
-.nav-run-queue { font-size: 12px; color: var(--muted); }
-.nav-run-queue .nrq-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-run-queue[aria-expanded="true"] { color: var(--text); background: var(--panel-2); }
-.run-queue-panel { flex: none; max-height: 30vh; overflow: auto; margin: 2px 0 4px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); font-size: 12px; }
-.run-queue-panel .rqp-head { font-weight: 600; margin-bottom: 6px; }
-.run-queue-panel .rqp-lbl { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin: 6px 0 2px; }
-.run-queue-panel .rqp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.run-queue-panel .rqp-item { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }
-.run-queue-panel .rqp-link { display: flex; align-items: center; gap: 6px; min-height: 24px; min-width: 0; padding: 2px 4px; border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.run-queue-panel .rqp-link:hover { background: var(--panel-2); }
-.run-queue-panel .rqp-link:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.run-queue-panel .rqp-pos { flex: none; min-width: 18px; padding: 0 4px; border-radius: 8px; background: var(--panel-2); color: var(--muted); font-family: var(--mono); font-size: 11px; text-align: center; }
-.run-queue-panel .rqp-title { min-width: 0; }
-.run-queue-panel .rqp-sub { padding-left: 4px; font-size: 11px; }
+.sidebar .sidebar-footer { padding: 0; gap: 0; }
+.rq-hub { position: relative; min-height: 0; border-top: 1px solid var(--border); font-size: 13px; }
+:is(.rq-hub, .rq-floating) button, :is(.rq-hub, .rq-floating) summary {
+  display: flex; align-items: center; gap: 8px; width: 100%; border: none; border-radius: 0; padding: 6px 12px;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 32px;
+}
+:is(.rq-hub, .rq-floating) button:hover, :is(.rq-hub, .rq-floating) summary:hover { background: var(--panel-2); }
+:is(.rq-hub, .rq-floating) :is(button, summary):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+:is(.rq-hub, .rq-floating) svg { flex: none; width: 15px; height: 15px; }
+:is(.rq-hub, .rq-floating) #nav-run-queue { min-height: 36px; font-weight: 600; }
+:is(.rq-hub, .rq-floating) #nav-run-queue span { border-radius: 5px; padding: 1px 6px; font-size: 12px; background: var(--border); }
+:is(.rq-hub, .rq-floating) :is(#nav-run-queue, summary, .rq-entry) > svg { margin-left: auto; color: var(--muted); }
+:is(.rq-hub, .rq-floating) .rq-entry { min-height: 54px; border-top: 1px solid var(--border); }
+.rq-copy { flex: 1; min-width: 0; }
+.rq-copy b, .rq-copy small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rq-copy b { font-size: 13px; font-weight: 600; }
+.rq-copy small { font-size: 13px; color: var(--muted); margin-top: 2px; line-height: 1.3; }
+/* #627 the probe's question, whole on hover */
+.rq-question { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: var(--space-1); font-size: 13px; line-height: 17px; overflow-wrap: anywhere; }
+.rq-entry > span:first-child:not(.rq-copy) { display: flex; color: var(--rq-tone, var(--muted)); }
+.rq-failure { --rq-tone: #ff9399; }
+.rq-decision, #nav-runs button[data-panel="actions"] { --rq-tone: #ffca80; }
+.rq-live { --rq-tone: var(--accent); }
+#nav-runs { max-height: min(270px, 38vh); overflow-y: auto; }
+#nav-runs :is(.rq-failure,.rq-decision) {
+  border-left: 1px solid var(--rq-tone); padding-left: 11px; color: var(--rq-tone);
+  background: color-mix(in srgb, var(--rq-tone) 9%, var(--bg));
+}
+#nav-runs :is(.rq-failure,.rq-decision):hover { background: color-mix(in srgb, var(--rq-tone) 16%, var(--bg)); }
+#nav-runs .rq-live small, .rq-moving:has(.rq-live) #nav-run-queue { color: var(--accent); }
+#nav-runs > button:not(.rq-entry) { font-size: 12px; border-top: 1px solid var(--border); color: var(--accent); }
+#nav-runs button[data-panel="actions"] { color: var(--rq-tone); }
+#nav-runs button.rq-waits { color: var(--muted); gap: 5px; }
+#nav-runs .rq-waits svg, #nav-runs .rq-foot svg { width: 13px; height: 13px; }
+#nav-runs button.rq-foot:not(.rq-entry) { font-size: 12.5px; min-height: 38px; background: color-mix(in srgb, var(--accent) 8%, transparent); flex-wrap: wrap; }
+#nav-runs .rq-foot span { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+#nav-runs :is(.rq-foot,.rq-live) { position: relative; overflow: hidden; }
+.rq-moving #nav-runs .rq-live:not(:has(+ .rq-live))::after, .rq-moving #nav-runs:not(:has(.rq-live)) .rq-foot::after {
+  content: ""; position: absolute; bottom: 0; left: 0; width: 45%; height: 2px;
+  background: linear-gradient(90deg,transparent,var(--accent),#aacaff,transparent); animation: rq-travel 1.8s linear infinite;
+}
+@keyframes rq-travel { from { transform: translateX(-100%); } to { transform: translateX(230%); } }
+@media (prefers-reduced-motion: reduce) { .rq-moving #nav-runs button::after { animation: none !important; } }
+.run-queue-panel:not(.hidden) {
+  position: absolute; z-index: 12; left: calc(100% + 14px); bottom: 0; width: min(428px, calc(100vw - 24px));
+  display: flex; flex-direction: column; max-height: calc(100dvh - 140px); overflow: hidden;
+  --rq-dim: #a7b3c8; --rq-line: #2b3241;
+  background: #171b24; border: 1px solid #343c4d; border-radius: var(--radius); box-shadow: 0 14px 48px #0008;
+}
+.rq-head { display: flex; align-items: center; gap: 9px; padding: 15px 17px 16px; font-size: 15px; }
+.rq-head button { width: auto; font-size: 13px; gap: 5px; padding: 5px 6px; color: #94b5ff; }
+.rq-head button:last-child { color: var(--rq-dim); margin-left: auto; min-width: 32px; justify-content: center; }
+.rq-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.rq-list summary { padding: 9px 15px; line-height: 17px; list-style: none; font-weight: 600; color: var(--rq-tone,var(--rq-dim)); background: #111620; }
+.rq-list details[open] summary svg { transform: rotate(180deg); }
+.rq-list summary > svg, .rq-list .rq-entry > svg { width: 16px; height: 16px; color: inherit; }
+.rq-list .rq-entry > svg { color: var(--rq-dim); }
+.rq-list .rq-entry { padding: 7px 16px; gap: 12px; border-color: var(--rq-line); }
+.rq-list .rq-waiting { color: #c6cfdf; }
+.rq-list .rq-decision[data-document] { background: #29231e; box-shadow: inset 2px 0 var(--rq-tone); }
+.rq-list .rq-decision[data-document] b { color: var(--rq-tone); }
+.rq-list .rq-external b { color: #bec8d9; }
+.rq-list .rq-entry:hover, .rq-head button:hover { background: #232b3c; }
+.rq-list .rq-entry > span:first-child svg { width: 17px; height: 17px; }
+.rq-list .rq-live { --rq-tone: #9bb9ff; }
+.rq-list .rq-slot { min-height: 52px; }
+.rq-list .rq-copy b { font-size: 14px; line-height: 18px; }
+.rq-list .rq-copy small { color: var(--rq-dim); line-height: 17px; }
+.rq-list p { padding: 12px; color: var(--rq-dim); }
+.rq-phases { display: flex; align-items: center; gap: 3px; margin-top: 4px; }
+.rq-phases i { flex: 1; padding-block: 3px; }
+.rq-phases i::after { content: ""; display: block; height: 3px; border-radius: 2px; background: #3a4457; }
+.rq-phases i.complete::after { background: #7198ed; }
+.rq-phases i.current::after { height: 4px; background: var(--rq-tone, #b4bfd0); }
+.rq-failure .rq-phases i.current::after { height: 5px; }
+@media (max-width: 780px) { .run-queue-panel:not(.hidden) { position: fixed; inset: 0; width: 100%; max-height: 100dvh; border-radius: 0; } }
+#nav-runs .rq-failure .rq-copy b { font-size: 14px; line-height: 18px; }
+
+@media (min-width: 781px) {
+  .run-queue-panel.rq-floating:not(.hidden) { position: fixed; left: calc(var(--rail-width, 72px) + 12px); bottom: 16px; }
+}
+
+/* #627 a probe's launch: the circle flies to the indicator on screen, which pulses, then the Oracle says where the run is */
+.run-launch-dot {
+  position: fixed; z-index: 30; left: 0; top: 0; width: var(--launch-dot); height: var(--launch-dot); border-radius: 50%;
+  border: 2px solid var(--accent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent); pointer-events: none;
+}
+:is(#nav-run-queue, .rail-queue)[data-launched="true"] {
+  position: relative; z-index: 1; border-radius: var(--radius); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  animation: run-launch-ring var(--launch-pulse) ease-out 2;
+}
+:is(.rq-hub, .rq-floating) #nav-run-queue[data-launched="true"] span, .rail-queue[data-launched="true"] strong { background: var(--accent); color: var(--bg); }
+@keyframes run-launch-ring {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); }
+  to { box-shadow: 0 0 0 var(--launch-ring) transparent; }
+}
+.run-launch-said {
+  position: fixed; z-index: 30; display: flex; align-items: center; gap: var(--space-2); max-width: 320px; margin-left: var(--space-3); padding: var(--space-2) var(--space-3);
+  transform: translateY(-50%); border: 1px solid var(--border); border-radius: var(--balloon-radius); background: var(--panel-2); color: var(--text);
+  font-size: var(--font-m); line-height: var(--line-m); box-shadow: var(--float-shadow);
+}
+/* waiting for its words: in the page for assistive technology, nothing to see */
+.run-launch-said:empty { clip-path: inset(50%); }
+.run-launch-face { flex: none; width: var(--space-6); height: var(--space-6); }
+.run-launch-face svg { display: block; width: 100%; height: 100%; }
+@media (prefers-reduced-motion: reduce) { :is(#nav-run-queue, .rail-queue)[data-launched="true"] { animation: none; } }

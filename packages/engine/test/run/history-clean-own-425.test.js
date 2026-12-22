@@ -90,10 +90,10 @@ test('#425 Remote, local base behind origin/<base>: only the run\'s own commits 
   const wip = await wipCommits({ dir: f.repo, base: 'main', own });
   assert.deepEqual(wip.map((c) => c.sha).sort(), [mine[1], mine[2]].sort(), 'the teammate\'s commit is not the run\'s WIP');
 
-  const r = await cleanHistory({ dir: f.repo, base: 'main', own, commits: [{ message: 'feat(engine): clean the history before it lands (#425)' }] });
+  const r = await cleanHistory({ dir: f.repo, base: 'main', own, commits: [{ message: 'feat(engine): clean the history (#425)' }] });
   assert.equal(r.status, 'cleaned');
   assert.equal(r.replaced, 3, 'the three commits of the run, not the teammate\'s');
-  assert.deepEqual(subjects(f.repo, 'origin/main..HEAD'), ['feat(engine): clean the history before it lands (#425)']);
+  assert.deepEqual(subjects(f.repo, 'origin/main..HEAD'), ['feat(engine): clean the history (#425)']);
   assert.equal(git(f.repo, 'rev-parse', 'HEAD~1'), theirs, 'the clean commit\'s parent is the fork point');
   assert.equal(isAncestor(f.repo, theirs, 'HEAD'), true, 'the teammate\'s commit is still in the history, untouched');
   assert.equal(tree(f.repo), before, 'same tree');

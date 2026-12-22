@@ -3,11 +3,14 @@
 Digests of the skills the other agents follow. The whole skills are in the workspace's `skills/`
 folder (`repo_read` on the app's project, or `seed_status`) when you need a detail.
 
-<!-- skill: backlog-product-owner sha256:866e4d4e5a6d -->
+<!-- skill: backlog-product-owner sha256:29e92405a758 -->
 ## backlog-product-owner (planning the backlog)
 
 - One group of issues = one run (one branch, one PR). The owner applies a plan; you never edit
   issues, start runs or answer gates.
+- The backlog report holds every open issue (#307): the most relevant with their body, the others on
+  one line each. It names the folder with each issue's whole text: the Product Owner reads an issue's
+  file there before it sizes, groups, splits or reviews it on a body it has not seen.
 - Group issues that change the same files or functions, are one feature split in several issues,
   or where one reuses what the other adds. A tests-only issue never runs alone: group it with the
   production issue its tests cover. A group's complexity sum is at most 6 (7 hit the context limit).
@@ -79,29 +82,66 @@ folder (`repo_read` on the app's project, or `seed_status`) when you need a deta
   (#168); "Cannot find module" only in the project's clone = a stale install there; merged locally
   but not pushed = the issues stay open until the owner pushes.
 
-<!-- skill: issue-writing sha256:174d5c5b8ebb -->
+<!-- skill: issue-writing sha256:d6e4a5fe70a6 -->
 ## issue-writing (issues someone else can finish)
 
-- Search first: no duplicate; link related issues. One problem per issue; split past ~8 tasks.
-- Kind `bug` / `enhancement` / `documentation`, only the repository's existing labels.
-- Title: outcome-first, under ~80 characters, the behaviour that changes, no trailing period.
-- Body: the context (what happens today, where, why it matters), the evidence (run id, PR,
-  file:line, numbers; estimates marked as estimates), the decision taken (`**Decision (who): …**`),
-  `## Expected files` (one path per line, `(new)` for a file to create; only the files the change
-  modifies or creates, not the evidence: the city's impact preview reads it first, #429), then
-  `## Tasks`: checkboxes, each a bold lead and one verifiable criterion (where, edge cases,
-  invariants), ending with Tests, Docs and a measure task when a gain is claimed. `Related: #n`.
-- Dependency links (#381): `## Depends on` when the issue cannot start before another one (the
-  order of work, the same files in an order that matters; the assumption recorded), `## Blocks` on
-  the other side; one `- #n` line each, nothing else. Independent issues get neither.
-- A product-wide "Decision (owner)" line gets the Docs task "record the decision in
-  `docs/agents/decisions.md`".
+- Spend the tokens when writing: what is not settled in the issue comes back as a review round, a
+  CI round or a gate in the run.
+- Search first (open and closed, two keyword sets, open PRs): no duplicate; check it is still true
+  on the current base. One problem per issue; split past ~8 tasks.
+- Kind `bug` / `enhancement` / `documentation`, only the repository's existing labels, plus
+  `complexity:n` and `impact:n` (an issue without complexity is sized as 3).
+- Title: outcome-first, under ~80 characters, the behaviour that changes, no trailing period, no
+  document prefix ("Plan:").
+- Refine against the code before writing the technical part: every expected file exists or is
+  `(new)`; the real cause found by following the call; the files the tasks need (settings screen,
+  translations, docs); side effects searched (callers, parsers, tests that assume today's
+  behaviour); size re-checked. Search all tests for affected symbols, selectors and old values.
+  Compare exact assertions, including counts and snapshots, with the protected behaviour. Verify
+  examples against the product or fixtures, or mark them as illustrations.
+- If a proposed task conflicts with protected behaviour, a signed decision, documentation or an
+  open issue, stop before filing. Quote the conflicting text, cite the evidence and propose the
+  smallest reconciliation. Wait for the owner, or return the conflict if unattended. Record
+  assumptions with recommended defaults only for compatible gaps.
+- For signed plans, summarize the effect of each applicable signed decision, citing the document
+  and decision ID or section. Preserve identifiers, values and engine-read sections across
+  languages. Keep optional suggestions outside the acceptance criteria.
+- Verify incident causes against the terminal event and failing step. Counters alone cannot
+  establish a cause. Omit sensitive details and unverified metrics.
+- Check workflow capabilities before filing or refining. Keep executable tests and instrumentation in Tasks.
+  Record live checks outside its permissions under External validation with owner, deadline, evidence
+  and release decision. Keep mandatory release checks mandatory.
+- Body: a product part first (who is affected, what they see today and after, why it matters, no
+  file names), the evidence, the decisions verbatim (`**Decision (who, date): …**`), then
+  `## Technical part` (`## Parte técnica` in Portuguese, no other heading: a refresh replaces the
+  issue from there; the cause confirmed, side effects, what must not change), `## Expected files` (full paths,
+  one per line, the path first, `(new)` for a file to create; a path named only in a line's
+  description is context; the city's impact preview and the roadmap read it, #429), `## Tasks` (a
+  bold lead and one verifiable criterion each, an "Unchanged" task, named tests, docs, executable
+  measurements), an External validation section when proof requires a different environment, `## Assumptions` (`## Suposições` in Portuguese: what an unattended
+  agent assumed, one list item each), the dependency links, `Related: #n`, and the closing line
+  "Refined against the code on <date> (<base> <sha>)" — the issue's freshness stamp.
+- A translation catalog's line under `## Expected files` declares its keys right after the paths
+  (#618): `: keys`, then every key added, changed or removed, whole and in backticks. Two issues share
+  a catalog only when both declare all their keys and none overlap (`a.b` overlaps `a.b.c`); otherwise
+  the second waits, as it does for any other shared file (#1035).
+- Known keys are always declared (#1047): existing ones checked in the catalog on the base, new ones only
+  with the exact name the issue decides. One undecided key: no keys on that catalog, and the technical
+  part says what is undecided. Never a guessed name, a partial list, a wildcard, a parent key for unknown
+  children, or keys for a generated catalog. One line lists the languages whose keys are the same, else
+  one line each. A refresh starts from the declared keys and updates them with the refined tasks.
+- A refresh merges its assumptions into the issue's section and leaves out what the issue keeps:
+  dependency links, owner decisions, the "Related:" line and the freshness line (#956). Mockup links
+  it repeats are copied exactly, commit included (#938).
+- Dependency links (#381): `## Depends on` when the issue cannot start before another one, `## Blocks`
+  on the other side; one `- #n` line each. An issue waiting on files an earlier one creates keeps a
+  provisional technical part and the `refine-on-pull` label (plan-to-issues), refreshed when pulled.
+- A product-wide "Decision (owner)" line gets the Docs task "record the decision" in the
+  repository's decisions log, when it keeps one.
 - Any screen: UI criteria (what leads, which controls, the states, the shared components, the
-  screenshots that prove it) and its hierarchy (#387: the 5-second message, the text budget, what
-  goes behind "more"), not only the sections to show.
-- Open questions become tasks with a recommended default; never a question to a person.
-- In the issues language the Language line names (headings translated where it has them); `- [ ]`,
-  `#n`, `Closes #n` and labels never change; never rewrite existing text only to translate it.
+  screenshots), strong colour only on what asks for action, every shipped language, 1366 px.
+- In the issues language the Language line names; `- [ ]`, `#n`, `Closes #n` and labels never
+  change; never rewrite existing text only to translate it.
 
 <!-- skill: context-economy sha256:80622c7c99cb -->
 ## context-economy (small context)

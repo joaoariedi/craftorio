@@ -1,37 +1,8 @@
 // @ts-check
-// The Oracle's chat (#171; the service is #122, packages/engine/domains/oracle/oracle.js): one conversation in two places.
-// - the dock (#oracle-dock): docked on Home's Overview (the view `dashboard`), open there; hidden on
-//   Home's Analytics tab (#255, the view `analytics`: the drawer, as on the other screens);
-// - the drawer (#oracle-drawer): an overlay opened on any other screen from the header's Oracle
-//   button (#nav-oracle, at the top right next to the notifications bell, #254; on the Dashboard it
-//   focuses the dock). Esc and the backdrop close it. The button's .nav-badge counts the answers that arrived
-//   while neither was in view (oracle:state readAt, saved by oracle:markRead: survives a reload).
-// The state (empty, conversation, answering, error, paused by budget, unavailable in another app
-// process), Send, the pasted images and the memory form come from OracleChatModel
-// (oracle-chat-model.js). Messages reuse .sup-wmsg and markdownHtml; run ids, #issues and run
-// files in an answer open in the app, other paths are copyable. Simulation mode asks the simulated
-// Oracle (no model call). Exposes window.OracleChat (open, ask, attach, reload) for the screenshot script.
-// Part 2 (#123): an action card (what changes, where, the backup, who asked) runs only on its
-// "Do it" (oracle:act), Dismiss drops it, Undo puts its backup back; a wake-up shows its run events
-// folded, with Mute per run; a delegation shows the agent asked and its cost. The head's Night
-// watch opens its form (end time, Start / Cancel); while on, a strip shows it with Turn off, and the
-// runs or roadmaps watched and the runs muted (Unwatch, Unmute). oracle:changed reloads the chat.
-// Live progress (#180, window.LiveTurn, live-turn.js): while it answers, what the Oracle does and its
-// answer as it is written (chat:progress 'oracle'); Stop (api.cancelChatTurn) keeps what was written.
-// A gate's "Interact with Oracle" (#183, gate-oracle.js) calls OracleChat.openWith: the drawer opens
-// beside the screen (no backdrop, the content narrows), the question box shows a removable context
-// chip and the gate's starters; each question carries that context (oracle:ask `context`). A starter
-// clicked while another question is answered queues. An answer's ```gate-feedback block becomes a card whose
-// "Use this text" fills the gate's feedback box. #208: fields are focused with preventScroll and the
-// head wraps its buttons under the title in the narrow dock.
-// Each surface's conversation, text box and Send go through the agents' shared chat (#274,
-// agent-chat.js): the box empties as soon as Send is clicked (the question shows at once) and gets
-// the question back with the error when the send fails or a budget refuses it; while it answers Send
-// is locked and the box stays free.
-// #416: the question box has a visible label and its keyboard hint below it; a finished run of an issue reads as
-// a sentence with the issue as the link (runs that finished together: one message); the suggestions start a conversation.
-// Uses app.js globals ($, esc, state, api, errMsg, simulationMode, fmtCost, markdownHtml, confirmDialog,
-// selectRun, showView, openArtifactsAt, registerView, viewRegistry, Robots).
+// One conversation shared by Home, the drawer and the Agents window (#171, #263).
+// AgentChat handles the message window and drafts (#274, #660). The Updates tab
+// renders system events separately, preserving action cards and gate context in
+// the conversation. Opening an update never runs an action or sends a prompt.
 (() => {
   const M = window.OracleChatModel;
   /** @type {Record<string, any>} */
@@ -42,14 +13,17 @@
     // #183: the question box's context chip ({ label, ref, text, starters }), the questions waiting
     // for the one in flight, and the context of the one in flight
     context: null, queue: [], pendingRef: null,
+    // #660: Home's dock is closed unless the person opened it (remembered on this computer)
+    dock: M.dockOpen(readDock()),
   };
-  // the surfaces the conversation shows in: Home's dock, the drawer, and the Agents window's pane
-  // (#263, 'window': mounted by AgentsWindow when the Oracle is picked there)
+  function readDock() {
+    try { return localStorage.getItem(M.DOCK_KEY); } catch { return null; }
+  }
   const SURFACES = ['dock', 'drawer'];
   const WINDOW = 'window';
   const ALL_SURFACES = [...SURFACES, WINDOW];
   const chats = {}; // each surface's shared chat (#274, agent-chat.js), mounted with it
-  const shownIn = (w) => (w === 'drawer' ? or.drawer : w === WINDOW ? or.window : onDashboard());
+  const shownIn = (w) => (w === 'drawer' ? or.drawer : w === WINDOW ? or.window : dockShown());
   // the surface the owner talks in: the Agents window's pane when it shows the Oracle, else the drawer or Home's dock
   const activeSurface = () => (or.window && chats[WINDOW] ? WINDOW : or.drawer || !onDashboard() ? 'drawer' : 'dock');
   // #23: the starter questions in the interface's language, read at render time
@@ -59,24 +33,29 @@
     t('oracle.suggest_tokens'),
     t('oracle.suggest_next'),
   ];
+  let drawerTrigger = null;
   const attachmentCache = new Map(); // a stored image's name → data: URL (or a pending promise)
-  const avatar = (cls = '') => `<span class="oracle-avatar ${cls}" aria-hidden="true">${Robots.svg('oracle', 'idle', { bubble: false, plaque: '' })}</span>`;
+  const avatar = (cls = '') => `<span class="oracle-avatar ${cls}" aria-hidden="true">${Robots.svg('oracle', 'idle', { visor: true })}</span>`;
   const onDashboard = () => state.view === 'dashboard';
-  const inView = () => or.drawer || onDashboard() || !!or.window;
-  const view = () => M.chatView({ messages: or.messages, service: or.service, pending: or.pending, error: or.error, drafts: or.drafts, open: inView() });
+  const dockShown = () => onDashboard() && or.dock;
+  const inView = () => or.drawer || dockShown() || !!or.window;
+  const view = () => M.chatView({ messages: or.messages, service: or.service, pending: or.pending, error: or.error, drafts: or.drafts, open: inView() && !newsOpen.has(activeSurface()) });
   const money = (n) => I18n.formatCost(n); // #387: the interface language, in US$
   // #143: today's spending and cap ('' with no cap), in tokens (status today.spentTokens / limitTokens) or in US$
   const budgetFigures = (d, tokens) => (tokens
     ? { spent: I18n.formatTokenCost(d.spentTokens), limit: d.limitTokens ? I18n.formatTokenCost(d.limitTokens) : '' }
     : { spent: money(d.spentUsd), limit: d.limitUsd ? money(d.limitUsd) : '' });
   const screen = () => (window.supervisorScreenContext ? window.supervisorScreenContext() : state.view || '');
-
   async function load() {
     try {
       [or.messages, or.service, or.wake] = await Promise.all([api.oracleHistory(), api.oracleState(), api.oracleWakeState().catch(() => null)]);
       or.loaded = true;
-    } catch (e) { or.error = errMsg(e); }
-    render();
+    } catch (e) {
+      or.error = errMsg(e);
+      render();
+      return;
+    }
+    renderAndSendQueued();
   }
   // a wake-up, a card or a result arrived (oracle:changed): reload once the burst is over
   let reloadTimer = null;
@@ -84,7 +63,6 @@
     clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => { if (!or.pending) load(); }, 300);
   }
-
   // ---- action cards, the Night watch, watches and mutes (#123) --------------------------------
   // the result of a card's button: the conversation and the state come back
   async function cardAction(id, call) {
@@ -131,24 +109,89 @@
     try { or.wake = { ...or.wake, ...(await call()) }; } catch (e) { or.error = errMsg(e); }
     render();
   }
-
   // the conversation is in view: its answers so far are read
+  const newsOpen = new Set();
+  const newsMarkup = new WeakMap();
+  const isNews = m => m.role === 'system' && !m.error;
+  const conversation = () => or.messages.filter(m => !isNews(m));
+  const newsKey = () => 'craftorio.oracle.news:' + (state.ws?.projects || location.origin);
+  let seen = '';
+
+  function newsCount() {
+    let at = seen;
+    try { at = localStorage.getItem(newsKey()) || at; } catch { /* session only */ }
+    if (!at && or.loaded) {
+      at = seen = or.service?.readAt || or.messages.find(isNews)?.ts || '';
+      if (at) try { localStorage.setItem(newsKey(), at); } catch { /* session only */ }
+    }
+    return or.messages.filter(m => isNews(m) && m.ts > at).length;
+  }
+
+  function indicator() {
+    return { count: view().unread + newsCount(), open: or.drawer || dockShown() };
+  }
+
+  function selectTab(w, news) {
+    if (news) newsOpen.add(w);
+    else {
+      newsOpen.delete(w);
+      const list = $('#oracle-events-' + w);
+      if (list) { list.replaceChildren(); delete list.dataset.limit; newsMarkup.delete(list); }
+    }
+    $('#oracle-chat-' + w)?.classList.toggle('hidden', news);
+    $('#oracle-updates-' + w)?.classList.toggle('hidden', !news);
+    if (!news) Actions.call('toggleNotificationCenter', false);
+    document.querySelector('[data-oracle-news="' + w + '"]')?.setAttribute('aria-pressed', String(news));
+    document.querySelector('[data-oracle-chat="' + w + '"]')?.setAttribute('aria-pressed', String(!news));
+  }
+
+  function paintNews(w) {
+    const count = newsCount();
+    const badge = document.querySelector('[data-oracle-news="' + w + '"] .oracle-counter');
+    if (badge) badge.textContent = count ? String(count) : '';
+    if (!newsOpen.has(w)) return;
+    const box = $('#oracle-events-' + w);
+    const all = or.messages.filter(isNews);
+    const limit = Number(box.dataset.limit) || 40;
+    const rows = all.slice(-limit).reverse();
+    const html = rows.map((m, i) => messageHtml(m, '', i, rows)).join('');
+    const more = all.length > limit ? `<button type="button" class="btn sm" data-older>${t('agent_chat.show_earlier')}</button>` : '';
+    const mark = count ? `<button type="button" class="btn sm ghost" data-read>${t('oracle.mark_read')}</button>` : '';
+    const content = mark + (html || `<p class="muted">${t('oracle.empty_updates')}</p>`) + more;
+    if (newsMarkup.get(box) === content) return;
+    newsMarkup.set(box, content);
+    box.innerHTML = content;
+    const older = box.querySelector('[data-older]');
+    if (older) older.onclick = () => { box.dataset.limit = String(limit + 40); paintNews(w); };
+    const read = box.querySelector('[data-read]');
+    if (read) read.onclick = () => {
+      seen = rows[0]?.ts || '';
+      try { localStorage.setItem(newsKey(), seen); } catch { /* session only */ }
+      render();
+    };
+  }
   function markRead() {
-    if (!inView()) return;
+    if (!inView() || newsOpen.has(activeSurface())) return;
     const last = or.messages.filter((m) => m.role === 'oracle').at(-1);
     if (!last || (or.service?.readAt && or.service.readAt >= last.ts)) return;
     if (or.service) or.service = { ...or.service, readAt: last.ts };
     api.markOracleRead({ at: last.ts }).catch(() => {});
   }
-
   // A question without the text box (a suggestion, a gate's starter, OracleChat.ask), through the chat
   // in view. queued: the context the question was asked with (a queued gate question keeps its gate)
   function ask(question, queued) {
     const q = String(question ?? '').trim();
+    if (!q) return;
+    const v = view();
     // #183: a question asked while another is answered waits in line, with its context
-    if (or.pending) { if (q) { or.queue.push({ q, context: queued ? queued.context : or.context }); render(); } return; }
-    if (!q || !view().chipsEnabled) return;
+    if (or.pending || v.state === 'answering') {
+      or.queue.push({ q, context: queued ? queued.context : or.context });
+      render();
+      return;
+    }
+    if (!v.chipsEnabled) return;
     nextQueued = queued || null;
+    if (activeSurface() === 'dock') setDock(true); // #660: a question asked on Home opens the dock
     chats[activeSurface()].ask(q);
   }
   // The chat's send (#274; the box is already empty, a failure or a refusal gives the question back):
@@ -175,25 +218,14 @@
       Object.assign(or, { pending: null, pendingRef: null, live: null });
     }
   }
-  // after a send: paused (daily budget) or unavailable, the queue stays on screen, sent after the next question
-  function sent() {
+  // Resume the queue after a reply or refresh. While paused or unavailable, keep showing the queued questions.
+  function renderAndSendQueued() {
     render();
     if (or.queue.length && view().chipsEnabled) { const next = or.queue.shift(); ask(next.q, next); }
   }
-
-  async function reset() {
-    if (!await confirmDialog(t('oracle.new_session'), t('oracle.the_oracle_starts_a_new_session'), t('oracle.new_session'))) return;
-    try {
-      const out = await api.resetOracle({ mock: simulationMode() });
-      or.messages = out.messages;
-      or.service = out.state;
-      or.error = null;
-    } catch (e) { or.error = errMsg(e); }
-    render();
-  }
-
   // ---- the memory form ---------------------------------------------------------------------
   async function openMemory() {
+    selectTab(activeSurface(), false);
     or.memoryOpen = true;
     try { or.memory = M.editMemory(M.memoryForm((await api.oracleMemory()).text)); } catch (e) { or.memory = { ...M.editMemory(M.memoryForm('')), error: errMsg(e) }; }
     render();
@@ -220,7 +252,16 @@
     }
     render();
   }
-
+  /** A click on the memory panel's buttons: true when it handled it. */
+  function memoryClick(t) {
+    if (t.closest('[data-oracle-mem-cancel]')) { or.memory = M.cancelMemory(or.memory); or.memoryOpen = false; render(); return true; }
+    if (t.closest('[data-oracle-mem-close]')) { or.memoryOpen = false; render(); return true; }
+    if (t.closest('[data-oracle-mem-edit]')) { or.memory = M.editMemory(or.memory); render(); return true; }
+    if (t.closest('[data-oracle-mem-import-open]')) { toggleImport(!or.memory.importing); return true; }
+    if (t.closest('[data-oracle-mem-import-cancel]')) { toggleImport(false); return true; }
+    if (t.closest('[data-oracle-mem-import]')) { importMemory(); return true; }
+    return false;
+  }
   // ---- drafts and pasted images ------------------------------------------------------------
   function setDraftText(text) {
     or.drafts.text = text;
@@ -245,7 +286,6 @@
     e.preventDefault();
     attach(await Promise.all(files.map(readFile)));
   }
-
   // ---- links in the answers ----------------------------------------------------------------
   // In the Agents window (#263) the page has no screens: a link's target goes to the main window,
   // which runs the same function (AgentsWindow.onNavigate); in the main window toMain answers false.
@@ -300,6 +340,23 @@
   window.AgentsWindow?.onNavigate?.('oracle:run', openRun);
   window.AgentsWindow?.onNavigate?.('oracle:settings', openSettings);
   // run ids, #issues and local L-n issues (#552) in the text become links; links and absolute paths get their target
+  // Fold only sections with an explicit heading. Preserve the introduction and
+  // the existing link targets; never infer sections from arbitrary prose.
+  function foldSections(box) {
+    if (box.textContent.length < 900 || !box.closest('.oracle-msg')) return;
+    const headings = [...box.children].filter(el => el.matches('h2,h3,h4') ||
+      (el.matches('p') && el.firstElementChild?.matches('strong') && el.textContent.trim() === el.firstElementChild.textContent.trim()));
+    if (headings.length < 2) return;
+    for (const heading of headings) {
+      const fold = document.createElement('details');
+      const title = document.createElement('summary');
+      title.append(...heading.childNodes);
+      fold.append(title);
+      heading.replaceWith(fold);
+      while (fold.nextElementSibling && !headings.includes(fold.nextElementSibling)) fold.append(fold.nextElementSibling);
+      if (fold.childElementCount === 1) fold.replaceWith(title.textContent);
+    }
+  }
   function decorate(box) {
     const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/** @type {HTMLElement} */ (n.parentElement).closest('a, pre') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
     /** @type {any[]} */
@@ -342,8 +399,8 @@
         c.title = I18n.t('oracle.path_click_to_copy', { path: t.path });
       }
     });
+    foldSections(box);
   }
-
   // ---- rendering ---------------------------------------------------------------------------
   const time = (t) => (t ? new Date(t).toLocaleString(undefined, { timeZone: TimeZone.current() }) : '');
   function thumbsHtml(names = []) {
@@ -371,16 +428,18 @@
       <div class="oracle-text">${esc(b)}</div>
       ${ref ? `<div class="row oracle-card-actions"><button class="btn primary sm" type="button" data-oracle-use-text="${esc(ref)}" data-text="${esc(b)}" title="${t('oracle.put_this_text_in_the_gate')}">${t('oracle.use_this_text')}</button></div>` : ''}
     </div>`).join('');
-  // #416: a run notice's issue, key and title, as the link that opens its run (the run id only in the tooltip)
   const runLinkHtml = (n) => `<a href="#" class="oracle-run-link" data-oracle-open-run="${esc(n.runId || '')}" title="${esc(`${n.issueKey} ${n.issueTitle || ''} · ${t('oracle.open_the_run')} ${n.runId || ''}`)}">${esc(n.issueKey)}${n.issueTitle ? ` ${esc(n.issueTitle)}` : ''}</a>`;
   // #244: a routine run event, written by the app (no model call): the status leads, the run id opens the run.
-  // #416: a finished run of an issue reads as a sentence, its issue (key and title) the link to the run; the runs
   // that finished together are one message, "2 runs finished", a line each ('' for the notices the first draws).
+
   function runNoticeHtml(m, i, all) {
     const group = M.noticeGroup(all, i);
     if (group === null) return '';
     if (!group) {
-      return `<div class="sup-wmsg system oracle-notice-msg" data-testid="oracle-run-notice" data-run="${esc(m.runId || '')}"><div class="sup-wmsg-meta oracle-meta">${esc(time(m.ts))} · ${StatusPill.statusPill(m.status || 'notice')}${m.runId ? ` · <a href="#" data-oracle-open-run="${esc(m.runId)}" title="${t('oracle.open_the_run')}">${esc(m.runId)}</a>` : ''}</div><div>${esc(m.text)}</div></div>`;
+      const link = m.runId ? `<a href="#" data-oracle-open-run="${esc(m.runId)}" title="${esc(m.runId)}">${t('oracle.run_details')}</a>` : '';
+      const reason = M.noticeReason(m);
+      const cost = m.runCostUsd == null ? '' : esc(I18n.formatCost(m.runCostUsd));
+      return `<div class="sup-wmsg system oracle-notice-msg" data-testid="oracle-run-notice" data-run="${esc(m.runId || '')}"><div class="sup-wmsg-meta oracle-meta">${StatusPill.statusPill(m.status || 'notice')} ${esc(time(m.ts))} ${cost}</div>${link}<div>${esc(reason || (!m.status || !m.runId ? m.text : ''))}</div></div>`;
     }
     const cost = (n) => esc(I18n.formatCost(n.runCostUsd || 0));
     if (group.length === 1) {
@@ -392,12 +451,18 @@
     return `<div class="sup-wmsg system oracle-notice-msg" data-testid="oracle-run-event"><div class="sup-wmsg-meta oracle-meta">${esc(time(m.ts))} · ${esc(t('oracle.runs_finished', { count: group.length }))}</div>
         <ul class="oracle-notice-group small">${rows}</ul></div>`;
   }
+
   function messageHtml(m, ref, i, all) {
     if (m.role === 'user') {
       loadAttachments(m.attachments);
       return `<div class="sup-wmsg user"><div class="sup-wmsg-meta oracle-meta">${t('oracle.you')} ${esc(time(m.ts))}${m.screen ? ` · <span class="oracle-cut" title="${esc(m.screen)}">${esc(m.screen)}</span>` : ''}${m.unanswered ? ` · <span class="badge warn">${t('oracle.no_answer')}</span>` : ''}${m.refused ? ` · <span class="badge warn" title="${esc(m.refused.text || '')}">${t('oracle.not_sent')} ${m.refused.reason === 'daily-budget' ? t('oracle.daily_budget') : t('oracle.monthly_budget')}</span>` : ''}</div>${m.context?.label ? `<div class="oracle-cut small muted" title="${esc(m.context.label)}">${t('oracle.about')} ${esc(m.context.label)}</div>` : ''}<div class="oracle-text">${esc(m.text)}</div>${thumbsHtml(m.attachments)}</div>`;
     }
     if (m.kind === 'action' && m.action) return cardHtml(m);
+    if (m.kind === 'gate-analysis') {
+      const meta = M.metaParts(m, { fmtTime: time, fmtCost }).map(esc).join(' · ');
+      const proof = m.baseProof?.command ? `<details class="oracle-fold"><summary>${t('oracle.gate_base_check')}</summary><div class="oracle-text">${esc(m.baseProof.output)}</div></details>` : '';
+      return `<div class="sup-wmsg oracle-msg" data-testid="oracle-gate-analysis"><div class="sup-wmsg-meta oracle-meta">${t('oracle.gate_analysis_title')} · ${meta}</div><div class="oracle-text">${esc(m.text)}</div>${proof}</div>`;
+    }
     if (m.kind === 'delegation') {
       return `<div class="sup-wmsg system oracle-delegation${m.failed ? ' error' : ''}"><div class="sup-wmsg-meta oracle-meta">${M.delegationParts(m, { fmtTime: time, fmtCost }).map(esc).join(' · ')}${m.failed ? ` · <span class="pill pill-failed">${t('oracle.failed')}</span>` : ''}</div>
         <div class="oracle-cut small" title="${esc(m.question)}">${esc(m.question)}</div>
@@ -409,12 +474,13 @@
       return `<div class="sup-wmsg system oracle-request${m.failed ? ' error' : ''}" data-testid="oracle-request"><div class="sup-wmsg-meta oracle-meta">${t('oracle.sent_to_the_owner', { owner: esc(owner) })} <span class="badge">${esc(m.requestKind)}</span> · <span class="pill ${m.failed ? `pill-failed">${t('oracle.failed')}` : m.pending ? `pill-cancelled" title="${t('oracle.a_card_waits_for_your_click', { owner: esc(owner) })}">${t('oracle.waits_for_your_click')}` : `pill-success">${t('oracle.done')}`}</span> · ${esc(window.AgentRequest.usd(m.costUsd))} · ${esc(time(m.ts))} · <a href="#" data-oracle-open-request="${esc(m.to)}" data-ref="${esc(m.ref)}" data-project="${esc(m.projectId || '')}" title="${t('oracle.the_request_and_its_result_in', { owner: esc(owner) })}">${t('oracle.open')}</a></div><div class="oracle-cut small" title="${esc(m.text)}">${esc(m.text)}</div></div>`;
     }
     if (m.kind === 'wake') {
+      const targets = (m.runIds || []).map((id, index, ids) => `<a href="#" data-oracle-open-run="${esc(id)}" title="${esc(id)}">${t('oracle.run_details')}${ids.length > 1 ? ' ' + (index + 1) : ''}</a>`).join(' · ');
       const mutes = (m.runIds || []).map((id) => {
         const muted = (or.wake?.muted || []).includes(id);
         return `<button class="btn ghost sm" type="button" data-oracle-mute="${esc(id)}" data-on="${muted ? '0' : '1'}" title="${muted ? t('oracle.its_events_wake_the_oracle_again') : t('oracle.its_events_no_longer_wake_the')}">${muted ? t('oracle.unmute') : t('oracle.mute')} ${esc(id)}</button>`;
       }).join('');
       return `<div class="sup-wmsg system oracle-wake"><details class="oracle-fold"><summary><span class="sup-wmsg-meta">${esc(time(m.ts))}</span> ${esc(m.text)}</summary>
-        <ul class="oracle-events small">${(m.events || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${mutes ? `<div class="row oracle-card-actions">${mutes}</div>` : ''}</details></div>`;
+        <ul class="oracle-events small">${(m.events || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${mutes ? `<div class="row oracle-card-actions">${mutes}</div>` : ''}</details>${targets}</div>`;
     }
     if (m.kind === 'notice') return runNoticeHtml(m, i, all);
     // #244: the wake-ups a budget refused, as one digest
@@ -426,7 +492,7 @@
     const meta = M.metaParts(m, { fmtTime: time, fmtCost }).map(esc).join(' · ');
     const tag = m.wake ? ` · <span class="badge">${t('oracle.wake_up')}</span>` : m.kind === 'night-summary' ? ` · <span class="badge warn">${t('oracle.night_watch')}</span>` : m.stopped ? ` · <span class="badge warn" title="${t('oracle.you_stopped_this_turn_the_answer')}">${t('oracle.stopped')}</span>` : '';
     const fb = feedbackBlocks(m.text);
-    return `<div class="sup-wmsg oracle-msg"><div class="sup-wmsg-meta oracle-meta">${avatar('xs')} ${t('oracle.oracle')} ${meta}${tag}</div><div class="md md-compact oracle-md">${markdownHtml(fb.rest)}</div>${feedbackCardsHtml(fb.blocks, ref)}${m.kind === 'night-summary' ? summaryUndoHtml(m) : ''}</div>`;
+    return `<div class="sup-wmsg oracle-msg"><div class="sup-wmsg-meta oracle-meta">${t('oracle.oracle')} ${meta}${tag}</div><div class="md md-compact oracle-md">${markdownHtml(fb.rest)}</div>${feedbackCardsHtml(fb.blocks, ref)}${m.kind === 'night-summary' ? summaryUndoHtml(m) : ''}</div>`;
   }
   // a card: the title leads; what changes, where, the backup and why; who asked; its buttons
   function cardHtml(m) {
@@ -434,7 +500,7 @@
     const v = M.actionView({ ...a, status: or.acting.has(a.id) ? 'running' : a.status }, { unavailable: view().state === 'unavailable' });
     const field = (label, value) => (value ? `<dt>${label}</dt><dd>${esc(value)}</dd>` : '');
     return `<div class="sup-wmsg oracle-msg oracle-card${v.fromContent ? ' from-content' : ''}" data-oracle-card="${esc(a.id)}">
-      <div class="sup-wmsg-meta oracle-meta">${avatar('xs')} ${t('oracle.oracle')} ${esc(time(m.ts))}</div>
+      <div class="sup-wmsg-meta oracle-meta">${t('oracle.oracle')} ${esc(time(m.ts))}</div>
       <div class="oracle-card-head"><span class="oracle-card-title" title="${esc(a.title)}">${esc(a.title)}</span><span class="pill pill-${esc(v.pill)}">${esc(v.label)}</span></div>
       <dl class="oracle-card-fields small">${field(esc(t('oracle.card_change')), a.change)}${field(esc(t('oracle.card_where')), a.where)}${field(esc(t('oracle.card_backup')), a.backup)}${field(esc(t('oracle.card_why')), a.why)}</dl>
       <div class="oracle-card-from small${v.fromContent ? ' warn' : ' muted'}">${v.auto ? `<span class="badge warn">${t('oracle.night_watch')}</span> ${t('oracle.done_without_asking')} ` : ''}${esc(v.requester)}</div>
@@ -527,24 +593,22 @@
     </form>`;
   }
   // #244: the model every turn uses, and whether the last turn started a fresh session or resumed it
+
   function statusHtml() {
     const s = or.service;
     if (!s?.model) return '';
-    const mode = s.sessionMode === 'fresh'
-      ? `<span class="badge" data-testid="oracle-session-mode" title="${t('oracle.the_last_turn_started_a_new')}">${t('oracle.fresh_session')}</span>`
-      : s.sessionMode === 'resumed'
-        ? `<span class="badge" data-testid="oracle-session-mode" title="${t('oracle.the_last_turn_went_on_with')}">${t('oracle.resumed_session')}</span>` : '';
-    return `<span class="badge" data-testid="oracle-model" title="${esc(s.model)}${s.effort ? t('oracle.effort_effort', { effort: esc(s.effort) }) : ''}">${esc(Robots.plaqueFor(s.model))}</span> ${mode}`;
+    const session = s.sessionMode === 'fresh' ? t('oracle.fresh_session') : s.sessionMode === 'resumed' ? t('oracle.resumed_session') : '';
+    const title = [s.model, session, s.effort].filter(Boolean).join(' · ');
+    return `<span class="badge" data-testid="oracle-model" title="${esc(title)}">${esc(Robots.plaqueFor(s.model))} ${window.Icons.icon('info')}</span>`;
   }
-  // #23: the budget line in the interface's language
+
   function footHtml(v) {
     const today = v.today;
     // #143: a daily cap in tokens only (or the one that paused it) reads in tokens
     const f = budgetFigures(today || {}, !!today?.limitTokens && (today.unit === 'tokens' || !today.limitUsd));
     const budget = !today ? '' : f.limit ? t('oracle.foot_budget', { spentUsd: f.spent, limitUsd: f.limit }) : t('oracle.foot_no_cap', { spentUsd: f.spent });
-    return `${budget} ${simulationMode() ? t('oracle.foot_simulated') : t('oracle.foot_each_message')}`;
+    return simulationMode() ? t('oracle.foot_simulated') : budget;
   }
-
   // #274: the turn a surface shows without having sent it: the other surface's question in flight, or
   // the Oracle's own turn
   function turnElsewhere(w) {
@@ -556,7 +620,6 @@
   function localizeForm(w) {
     const input = $(`#oracle-q-${w}`);
     if (input && input.placeholder !== t('oracle.ask_the_oracle')) input.placeholder = t('oracle.ask_the_oracle');
-    // #416: the box's label and its keyboard hint below it
     const label = $(`#oracle-q-label-${w}`);
     if (label && label.textContent !== t('oracle.your_question')) label.textContent = t('oracle.your_question');
     const hint = $(`#oracle-hint-${w}`);
@@ -565,18 +628,36 @@
     if (send && !send.querySelector('*') && send.textContent !== t('agent_chat.send')) send.textContent = t('agent_chat.send');
   }
 
+  function paintBudget(w, v) {
+    const foot = $(`#oracle-foot-${w}`);
+    foot.title = footHtml(v);
+    const day = v.today || {};
+    const tokens = !!day.limitTokens && (day.unit === 'tokens' || !day.limitUsd);
+    const f = budgetFigures(day, tokens);
+    const pct = tokens ? day.spentTokens / day.limitTokens : day.spentUsd / day.limitUsd;
+    foot.textContent = simulationMode() ? t('oracle.sim_short') : v.today ? t('oracle.today_short', { amount: f.limit ? t('oracle.today_limit', f) : f.spent }) : '';
+    if (!simulationMode() && f.limit && Number.isFinite(pct)) foot.style.setProperty('--oracle-spent', Math.min(100, 100 * pct) + '%');
+    else foot.style.removeProperty('--oracle-spent');
+  }
+
+  function surfaceLabel() {
+    const project = !or.window && onDashboard() && state.projects?.find((p) => p.id === window.CurrentProject?.get());
+    return project ? t('oracle.project_name', { name: project.name }) : screen();
+  }
+
   function render() {
     const v = view();
     // a failed answer keeps its question in the input, once
     const last = or.messages.at(-1);
     if (v.state === 'error' && v.resendText && !or.drafts.text && last && or.refilledFor !== last.id) { or.refilledFor = last.id; setDraftText(v.resendText); }
-    const where = screen();
+    const where = surfaceLabel();
     // a turn the Oracle answers on its own (the service is busy, no send here) runs since it was first seen
     if (!or.service?.busy) or.busySince = null; else if (!or.busySince) or.busySince = Date.now();
     for (const w of ALL_SURFACES) {
       if (!shownIn(w) || !chats[w]) continue;
       const chat = chats[w];
-      chat.update({ messages: or.messages, turn: turnElsewhere(w) });
+      paintNews(w);
+      chat.update({ messages: conversation(), turn: turnElsewhere(w) });
       localizeForm(w);
       const memBox = $(`#oracle-memory-${w}`);
       const editingHere = memBox.querySelector('textarea');
@@ -601,40 +682,43 @@
       $(`#oracle-screen-${w}`).title = where;
       $(`#oracle-status-${w}`).innerHTML = statusHtml();
       $(`#oracle-notice-${w}`).innerHTML = noticeHtml(v);
-      // #183: with a context chip, its starters stay under the box (asked while busy, they queue)
       $(`#oracle-context-${w}`).innerHTML = or.context ? `<span class="oracle-context-chip" data-testid="oracle-context-chip" title="${esc(or.context.label)}"><span class="oracle-cut">${esc(or.context.label)}</span><button class="icon-btn" type="button" data-oracle-uncontext aria-label="${t('oracle.remove_the_gate_context')}" title="${t('oracle.remove_the_gate_context_the_next')}">${window.Icons.icon('close')}</button></span>` : '';
       const starters = or.context?.starters?.length ? or.context.starters : null;
       const startersOn = v.state !== 'unavailable' && (v.chipsEnabled || v.state === 'answering');
       $(`#oracle-starters-${w}`).innerHTML = starters
         ? starters.map((q) => `<button class="chip" type="button" data-oracle-q="${esc(q)}"${startersOn ? '' : ' disabled'}>${esc(q)}</button>`).join('') : '';
-      // #416: the suggested questions start a conversation, also one that holds only run notices
       $(`#oracle-chips-${w}`).innerHTML = !starters && v.state !== 'unavailable' && M.conversationStart(or.messages)
         ? suggestions().map((q) => `<button class="chip" type="button" data-testid="oracle-suggestion" data-oracle-q="${esc(q)}"${v.chipsEnabled ? '' : ' disabled'}>${esc(q)}</button>`).join('') : '';
       $(`#oracle-thumbs-${w}`).innerHTML = v.attachments.map((i) => `<span class="oracle-thumb draft" title="${esc(i.name || t('oracle.pasted_image'))}"><img src="${esc(i.dataUrl)}" alt="${t('oracle.pasted_image')}" /><button class="icon-btn" type="button" data-oracle-unpaste="${esc(i.id)}" title="${t('oracle.remove_this_image')}" aria-label="${t('oracle.remove_this_image')}">${window.Icons.icon('close')}</button></span>`).join('');
       chat.form.classList.toggle('hidden', v.state === 'unavailable');
-      // #416: the question's label and keyboard hint go with the box (they sit outside the form)
-      for (const id of [`oracle-q-label-${w}`, `oracle-hint-${w}`]) $(`#${id}`)?.classList.toggle('hidden', v.state === 'unavailable');
       // Send and the text box follow the state (paused, unavailable, answering); the chips just redrawn get the busy lock
       chat.refresh();
+      const input = $('#oracle-q-' + w);
+      input.title = t('oracle.question_hint') + ' ' + t('oracle.foot_each_message');
+      chat.form.querySelector('.oracle-clip').disabled = !v.inputEnabled;
+      const sendButton = chat.form.querySelector('.oracle-send');
+      if (sendButton) {
+        sendButton.setAttribute('aria-label', t('agent_chat.send'));
+        sendButton.innerHTML = window.Icons.icon('arrow-up');
+      }
       const pe = $(`#oracle-paste-error-${w}`);
       pe.textContent = or.pasteError || '';
       pe.classList.toggle('hidden', !or.pasteError);
-      $(`#oracle-foot-${w}`).textContent = footHtml(v);
-      /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-oracle-reset]')).forEach((b) => (b.disabled = v.state === 'answering' || v.state === 'unavailable'));
+      paintBudget(w, v);
     }
-    const badge = $('#nav-oracle-count');
-    badge.textContent = String(v.unread);
-    badge.classList.toggle('hidden', !v.unread);
-    badge.title = t('oracle.new_answers_from_the_oracle', { count: v.unread });
     markRead();
+    window.dispatchEvent(new CustomEvent('nav-oracle-refresh', { detail: v.unread }));
     window.GateOracle?.paint?.();
     window.AgentsWindow?.changed?.();
   }
-
   // ---- the drawer and the dock -------------------------------------------------------------
-  // side: beside the screen (#183, a gate stays answerable on the left): no backdrop, the content narrows
-  function openDrawer({ side = false } = {}) {
-    if (onDashboard()) { render(); $('#oracle-q-dock')?.focus({ preventScroll: true }); return; }
+  // side: beside the screen (#183, a gate stays answerable on the left): no backdrop, the content narrows.
+  // A screen drawn to narrow with it (#929: Settings › Agents and accounts) marks itself data-oracle-beside: it opens beside it
+  const wantsSide = () => [...document.querySelectorAll('.content [data-oracle-beside]')].some((el) => /** @type {HTMLElement} */ (el).offsetParent !== null);
+
+  function openDrawer({ side = wantsSide(), news = false } = {}) {
+    selectTab(onDashboard() ? 'dock' : 'drawer', news);
+    if (onDashboard()) { setDock(true); render(); $(news ? '[data-oracle-news="dock"]' : '#oracle-q-dock')?.focus({ preventScroll: true }); return; }
     or.drawer = true;
     $('#oracle-drawer').classList.add('open');
     $('#oracle-drawer').classList.toggle('side', side);
@@ -643,50 +727,86 @@
     $('#oracle-backdrop').classList.toggle('hidden', side);
     render();
     const loading = load();
-    setTimeout(() => $('#oracle-q-drawer')?.focus({ preventScroll: true }), 200);
+    setTimeout(() => { if (or.drawer) $(newsOpen.has('drawer') ? '[data-oracle-news="drawer"]' : '#oracle-q-drawer')?.focus({ preventScroll: true }); }, 200);
     return loading;
   }
+
   function closeDrawer() {
     if (!or.drawer) return;
+    selectTab('drawer', false);
     or.drawer = false;
     $('#oracle-drawer').classList.remove('open', 'side');
     $('.shell')?.classList.remove('oracle-side');
     $('#oracle-drawer').setAttribute('aria-hidden', 'true');
     $('#oracle-backdrop').classList.add('hidden');
+    drawerTrigger?.focus({ preventScroll: true });
+    drawerTrigger = null;
+    chats.drawer?.showLatest(); // #660: the earlier messages asked for leave with the conversation
     render();
+  }
+  // #660: Home's dock opened or closed (one click on its head's toggle; remembered on this computer).
+
+  function setDock(open) {
+    const changed = or.dock !== open;
+    if (changed) {
+      if (!open) { $('#view-dashboard').classList.remove('oracle-wide'); $('.oracle-expand')?.setAttribute('aria-pressed', 'false'); }
+      or.dock = open;
+      try { localStorage.setItem(M.DOCK_KEY, open ? 'open' : 'closed'); } catch { /* storage unavailable */ }
+      if (!open && chats.dock) { chats.dock.update({ messages: [] }); chats.dock.showLatest(); }
+    }
+    paintDock();
+    if (changed) render();
+  }
+  function paintDock() {
+    $('#oracle-dock')?.classList.toggle('closed', !or.dock);
+    $('#view-dashboard')?.classList.toggle('oracle-dock-closed', !or.dock);
+    const b = $('[data-oracle-dock-toggle]');
+    if (!b) return;
+    b.setAttribute('aria-expanded', String(or.dock));
+    b.title = t(or.dock ? 'oracle.dock_close' : 'oracle.dock_open');
+    b.setAttribute('aria-label', b.title);
+    b.innerHTML = window.Icons.icon(or.dock ? 'close' : 'chevron-left');
   }
   // #183: the chat about something on screen (a gate): its context chip and starters, the drawer beside it
   // #271: a context with a first `question` (a failed roadmap item) asks it at once, once the chat is
   // loaded (a chat that could not load shows its error, nothing is asked); while the Oracle answers
   // another question it waits in line with its context (ask)
+
   function openWith(context) {
     or.context = context || null;
     const loading = openDrawer({ side: true });
     if (context?.question) Promise.resolve(loading).then(() => { if (or.loaded && or.context === context) ask(context.question); });
   }
-
-  // #263: the drawer's "Open in a window" (the Agents window on the Oracle; agents-window.js hides it in the browser UI)
-  const OPEN_WINDOW_BUTTON = `<button class="icon-btn" type="button" data-agents-window="oracle" data-testid="agent-chat-open-window" title="${t('oracle.open_in_a_window_ctrl_shift')}" aria-label="${t('oracle.open_the_oracle_in_a_window')}">${window.Icons.icon('open')}</button>`;
+  const iconLabel = (attr, key) => `data-i18n-${attr}="${key}" ${attr}="${esc(t(key))}"`;
+  const OPEN_WINDOW_BUTTON = `<button class="icon-btn" type="button" data-agents-window="oracle" data-testid="agent-chat-open-window" ${iconLabel('title', 'oracle.open_in_a_window_ctrl_shift')} ${iconLabel('aria-label', 'oracle.open_the_oracle_in_a_window')}>${window.Icons.icon('open')}</button>`;
   const surfaceHtml = (w) => `
     <div class="drawer-head oracle-head">
       <div class="oracle-who">${avatar()}
         <div class="sup-head">
           <h2 class="drawer-title oracle-title" data-i18n="oracle.oracle_2">${t('oracle.oracle_2')}</h2>
-          <div class="muted small oracle-cut">${t('oracle.on')} <span id="oracle-screen-${w}"></span></div>
-          <div class="small oracle-status" id="oracle-status-${w}"></div>
+          <div class="muted small oracle-cut" id="oracle-screen-${w}"></div>
         </div>
       </div>
       <div class="row">
-        <!-- #23: the head is mounted once: its buttons' data-i18n text is repainted when the language changes (interface-language.js) -->
-        <button class="btn ghost sm" type="button" data-oracle-night data-testid="oracle-night-watch" data-i18n="oracle.night_watch" title="${t('oracle.let_the_oracle_fix_what_stops')}">${t('oracle.night_watch')}</button>
-        <button class="btn ghost sm" type="button" data-oracle-memory data-i18n="oracle.memory" title="${t('oracle.the_owner_s_standing_decisions_read')}">${t('oracle.memory')}</button>
-        <button class="btn ghost sm" type="button" data-oracle-reset data-i18n="oracle.new_session" title="${t('oracle.a_new_session_from_a_handoff')}">${t('oracle.new_session')}</button>
-        ${w === WINDOW ? '' : OPEN_WINDOW_BUTTON}${w === 'drawer' ? `<button id="btn-oracle-close" class="icon-btn" type="button" title="${t('oracle.close_esc')}">${window.Icons.icon('close')}</button>` : ''}
+        <button class="icon-btn" type="button" data-oracle-night data-testid="oracle-night-watch" ${iconLabel('aria-label', 'oracle.night_watch')} ${iconLabel('title', 'oracle.night_watch')}>${window.Icons.icon('moon')}</button>
+        <button class="icon-btn" type="button" data-oracle-memory ${iconLabel('aria-label', 'oracle.memory')} ${iconLabel('title', 'oracle.memory')}>${window.Icons.icon('layers')}</button>
+        ${w === 'dock' ? `<button type="button" class="icon-btn oracle-expand" aria-pressed="false" ${iconLabel('title', 'oracle.widen')} ${iconLabel('aria-label', 'oracle.widen')}>${window.Icons.icon('expand')}</button>` : w === WINDOW ? '' : OPEN_WINDOW_BUTTON}
+        ${w === 'dock' ? '<button class="icon-btn oracle-dock-toggle" type="button" data-oracle-dock-toggle data-testid="oracle-dock-toggle"></button>' : ''}
+        ${w === 'drawer' ? `<button id="btn-oracle-close" data-testid="oracle-close" class="icon-btn" type="button" ${iconLabel('aria-label', 'oracle.close_esc')} ${iconLabel('title', 'oracle.close_esc')}>${window.Icons.icon('close')}</button>` : ''}
       </div>
     </div>
+    <div class="oracle-switch">
+      <button type="button" aria-pressed="false" data-testid="oracle-activity" data-oracle-news="${w}"><span data-i18n="oracle.activity_tab">${t('oracle.activity_tab')}</span><span class="oracle-counter"></span></button>
+      <button type="button" aria-pressed="true" data-testid="oracle-conversation" data-oracle-chat="${w}" data-i18n="oracle.chat_tab">${t('oracle.chat_tab')}</button>
+    </div>
+    <div id="oracle-updates-${w}" class="oracle-news-list hidden">
+      <div class="oracle-news-notifications">
+        <button class="btn sm ghost" type="button" data-oracle-notifications data-testid="oracle-notifications" aria-expanded="false" data-i18n="oracle.notifications">${t('oracle.notifications')}</button>
+      </div>
+      <div id="oracle-events-${w}"></div>
+    </div>
     <div id="oracle-chat-${w}" class="drawer-body svc-body oracle-body"></div>`;
-  // #274: each surface's conversation, text box and Send go through the shared chat; the Oracle's own
-  // parts sit in its slots (memory and Night watch above the conversation, the gate's starters below)
+
   function mountChat(w) {
     const chat = window.AgentChat.create($(`#oracle-chat-${w}`), {
       agent: 'Oracle',
@@ -698,8 +818,7 @@
       emptyHtml,
       pendingHtml,
       afterHtml,
-      onRender: (log) => log.querySelectorAll('.oracle-md').forEach(decorate),
-      // typing only changes Send (the log is not redrawn on every key)
+      onRender: (log, added) => added.forEach((el) => el.querySelectorAll('.oracle-md').forEach(decorate)),
       onInput: setDraftText,
       canSend: () => view().ready,
       inputEnabled: () => view().inputEnabled,
@@ -707,37 +826,40 @@
       onPaste,
       send: (q) => send(q, w),
       onStop: () => api.cancelChatTurn('oracle', '').catch((err) => { or.error = errMsg(err); render(); }),
-      onDone: sent,
+      onDone: renderAndSendQueued,
     });
     chat.slot('top').innerHTML = `<div id="oracle-memory-${w}" class="oracle-memory hidden" data-testid="oracle-memory"></div>
       <div id="oracle-ops-${w}" class="oracle-ops hidden"></div>`;
     chat.slot('pills').innerHTML = `<div id="oracle-notice-${w}" class="oracle-notice"></div>
       <div id="oracle-chips-${w}" class="svc-chips"></div>`;
+    const tools = chat.slot('actions');
+    tools.innerHTML = `<button type="button" class="icon-btn oracle-clip" ${iconLabel('aria-label', 'oracle.upload_image')} ${iconLabel('title', 'oracle.upload_image')}>${window.Icons.icon('paperclip')}</button><input type="file" hidden multiple accept="image/*" ${iconLabel('aria-label', 'oracle.upload_image')}>`;
+    const picker = tools.querySelector('input');
+    tools.querySelector('button').onclick = () => picker.click();
+    picker.onchange = async () => { const files = [...picker.files]; picker.value = ''; if (files.length) attach(await Promise.all(files.map(readFile))); };
     chat.slot('compose').innerHTML = `<div id="oracle-thumbs-${w}" class="oracle-thumbs"></div>
       <div id="oracle-context-${w}" class="oracle-context"></div>
-      <label for="oracle-q-${w}" id="oracle-q-label-${w}" class="oracle-q-label">${t('oracle.your_question')}</label>`;
-    // #416: the visible label names the box (the shared chat's aria-label would win over it)
+      <label for="oracle-q-${w}" id="oracle-q-label-${w}" class="sr-only">${t('oracle.your_question')}</label>`;
     $(`#oracle-q-${w}`)?.removeAttribute('aria-label');
-    chat.slot('foot').innerHTML = `<p id="oracle-hint-${w}" class="muted small oracle-q-hint" data-testid="oracle-question-hint">${t('oracle.question_hint')}</p>
+    chat.slot('foot').innerHTML = `<p id="oracle-hint-${w}" class="sr-only" data-testid="oracle-question-hint">${t('oracle.question_hint')}</p>
       <div id="oracle-starters-${w}" class="svc-chips oracle-starters" role="group" aria-label="${t('oracle.suggested_questions_about_the_gate')}"></div>
       <p id="oracle-paste-error-${w}" class="error small oracle-paste-error hidden"></p>
-      <p id="oracle-foot-${w}" class="muted small svc-note"></p>`;
+      <div class="oracle-budget"><p id="oracle-foot-${w}" class="muted small svc-note"></p><div class="small oracle-status" id="oracle-status-${w}"></div></div>`;
     chats[w] = chat;
   }
-
-  // the head buttons of every surface (bound again when the window's surface is mounted, #263)
   function bindOps() {
-    /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-oracle-reset]')).forEach((b) => (b.onclick = reset));
+    /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-oracle-notifications]')).forEach((b) => {
+      b.onclick = () => Actions.call('openOracleNotifications', b, b.parentElement);
+    });
     /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-oracle-memory]')).forEach((b) => (b.onclick = () => (or.memoryOpen && or.memory.editing ? null : openMemory())));
     /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-oracle-night]')).forEach((b) => (b.onclick = () => {
       if (M.nightWatchView(or.service?.nightWatch).active) return;
+      selectTab(activeSurface(), false);
       or.nightForm = or.nightForm ? null : { until: M.defaultNightEnd(new Date(), TimeZone.current()), saving: false, error: null };
       render();
       if (or.nightForm) /** @type {HTMLElement | null} */ (document.querySelector(`#oracle-night-until-${or.window ? WINDOW : or.drawer ? 'drawer' : 'dock'}`))?.focus({ preventScroll: true });
     }));
   }
-
-  // #263: the Oracle in the Agents window: the same conversation as a third surface in the pane
   window.AgentsWindow?.register({
     id: 'oracle',
     name: 'Oracle',
@@ -765,41 +887,34 @@
       tokens: or.messages.some((m) => m.tokens != null) ? or.messages.reduce((a, m) => a + (Number(m.tokens) || 0), 0) : null,
     }),
   });
-
   registerView({
     id: 'oracle',
     modals: () => `
   <div id="oracle-backdrop" class="drawer-backdrop sup-backdrop hidden"></div>
   <aside id="oracle-drawer" class="drawer sup-drawer oracle-drawer" aria-hidden="true" aria-label="${t('oracle.oracle_2')}">${surfaceHtml('drawer')}</aside>`,
     mount() {
-      // the dock on Home (its section is in place: views load in path order)
+      // Anchor the drawer and its backdrop below the header even when the toolbar wraps.
+      $('.shell').append($('#oracle-backdrop'), $('#oracle-drawer'));
       const dash = $('#view-dashboard');
       dash.classList.add('oracle-docked');
       (window.ViewRegistry?.draw || ((box, html) => box.insertAdjacentHTML('beforeend', html())))(dash, () => `<aside id="oracle-dock" class="card oracle-dock" aria-label="${t('oracle.oracle_2')}">${surfaceHtml('dock')}</aside>`);
-      // the header's button (#254), at the top right before the notifications bell
-      const btn = document.createElement('button');
-      btn.id = 'nav-oracle';
-      btn.type = 'button';
-      btn.className = 'btn ghost btn-icon nav-oracle';
-      btn.title = t('oracle.talk_to_the_oracle_on_home');
-      btn.innerHTML = `${avatar('nav')}<span>${t('oracle.oracle_2')}</span><span id="nav-oracle-count" class="nav-badge oracle-unread hidden"></span>`;
-      btn.onclick = (e) => { e.stopPropagation(); if (or.drawer) closeDrawer(); else openDrawer(); };
-      const corner = $('.topbar .header-right');
-      corner.insertBefore(btn, corner.querySelector('.notif-wrap'));
       // Home's Overview shows the dock: the drawer closes there
       SURFACES.forEach(mountChat);
+      const expand = dash.querySelector('.oracle-expand');
+      expand.onclick = () => expand.setAttribute('aria-pressed', String(dash.classList.toggle('oracle-wide')));
+      selectTab('dock', true);
+      paintDock();
       const dashView = viewRegistry.get('dashboard');
       const showDash = dashView.show;
       dashView.show = () => { showDash(); closeDrawer(); render(); };
-
       $('#btn-oracle-close').onclick = closeDrawer;
       $('#oracle-backdrop').onclick = closeDrawer;
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && or.drawer) closeDrawer(); });
       bindOps();
       // #273: the messages' times follow the chosen zone, in the surfaces not shown too (render skips
-      // them, and coming back to one does not redraw it)
+      // them, and coming back to one does not redraw it); #660: a closed dock draws none (opening it draws them)
       TimeZone.onChange(() => {
-        for (const w of ALL_SURFACES) chats[w]?.update({ messages: or.messages, turn: turnElsewhere(w) });
+        for (const w of ALL_SURFACES) if (w !== 'dock' || or.dock) chats[w]?.update({ messages: conversation(), turn: turnElsewhere(w) });
         render();
       });
       document.addEventListener('input', (/** @type {Event & { target: any }} */ e) => {
@@ -827,24 +942,22 @@
         // a turn started elsewhere has no surface of its own: every mounted chat shows its steps
         for (const c of or.liveIn ? [chats[or.liveIn]] : Object.values(chats)) c?.setLiveTurn(or.live);
         if (started) render();
-        // at its end the conversation is reloaded, then the questions queued here meanwhile are sent (sent)
-        if (p.phase === 'end' && or.elsewhere) { Object.assign(or, { pending: null, live: null, liveIn: null, elsewhere: false }); load().then(sent); }
+        // Reload the conversation and send queued questions when a turn from another window ends.
+        if (p.phase === 'end' && or.elsewhere) { Object.assign(or, { pending: null, live: null, liveIn: null, elsewhere: false }); load(); }
       });
       document.addEventListener('click', (e) => {
         const t = /** @type {EventTarget & { closest(selector: string): (HTMLElement & { disabled?: boolean, target?: string }) | null }} */ (e.target);
-        const chip = t.closest('[data-oracle-q]');
+        const tab = t.closest('[data-oracle-chat], [data-oracle-news]');
+      if (tab) { selectTab(tab.dataset.oracleChat || tab.dataset.oracleNews, !!tab.dataset.oracleNews); render(); return; }
+      const chip = t.closest('[data-oracle-q]');
         if (chip) { ask(chip.dataset.oracleQ); return; }
+        if (t.closest('[data-oracle-dock-toggle]')) { setDock(!or.dock); if (or.dock) $('#oracle-q-dock')?.focus({ preventScroll: true }); return; }
         if (t.closest('[data-oracle-uncontext]')) { or.context = null; render(); return; }
         const use = t.closest('[data-oracle-use-text]');
         if (use) { window.GateOracle?.useText(use.dataset.oracleUseText, use.dataset.text); return; }
         const un = t.closest('[data-oracle-unpaste]');
         if (un) { or.drafts.images = M.removeImage(or.drafts.images, un.dataset.oracleUnpaste); or.pasteError = null; render(); return; }
-        if (t.closest('[data-oracle-mem-cancel]')) { or.memory = M.cancelMemory(or.memory); or.memoryOpen = false; render(); return; }
-        if (t.closest('[data-oracle-mem-close]')) { or.memoryOpen = false; render(); return; }
-        if (t.closest('[data-oracle-mem-edit]')) { or.memory = M.editMemory(or.memory); render(); return; }
-        if (t.closest('[data-oracle-mem-import-open]')) { toggleImport(!or.memory.importing); return; }
-        if (t.closest('[data-oracle-mem-import-cancel]')) { toggleImport(false); return; }
-        if (t.closest('[data-oracle-mem-import]')) { importMemory(); return; }
+        if (memoryClick(t)) return;
         const act = t.closest('[data-oracle-act]');
         if (act) { act.disabled = true; doAction(act.dataset.oracleAct); return; }
         const dismiss = t.closest('[data-oracle-dismiss]');
@@ -874,5 +987,14 @@
     },
   });
 
-  window.OracleChat = { ask, attach, open: () => openDrawer(), openWith, close: closeDrawer, reload: load, pendingRef: () => (or.pending ? or.pendingRef || '' : null) };
+  function toggle(trigger) {
+    if ((or.drawer || dockShown()) && !newsOpen.has(activeSurface())) { selectTab(activeSurface(), true); render(); }
+    else if (or.drawer) closeDrawer();
+    else if (dockShown()) setDock(false);
+    else {
+      if (!onDashboard()) drawerTrigger = trigger;
+      openDrawer({ news: true });
+    }
+  }
+  window.OracleChat = { indicator, toggle, ask, attach, open: () => openDrawer({ news: true }), openWith, close: closeDrawer, reload: load, pendingRef: () => (or.pending ? or.pendingRef || '' : null) };
 })();

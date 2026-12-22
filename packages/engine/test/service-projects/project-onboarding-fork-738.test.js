@@ -21,6 +21,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { pathToFileURL } = require('url');
+const { makeCase } = require('../fixtures/team-repos');
 
 const loadArea = () => require('../../service/areas/project-onboarding');
 const projects = require('../../domains/project/projects');
@@ -86,7 +88,7 @@ function fakeGh({ push, forked = false }) {
 function setup(t, gh) {
   const root = tmp(t);
   const projectsDir = path.join(root, 'projects');
-  const ob = loadArea().createOnboarding({
+  const reopen = () => loadArea().createOnboarding({
     projectsDir,
     reposDir: path.join(root, 'repos'),
     git,
@@ -99,10 +101,95 @@ function setup(t, gh) {
     },
     slotsDir: path.join(root, 'locks'),
   });
-  return { ob, projectsDir };
+  return { ob: reopen(), projectsDir, reopen };
 }
 
 const remoteUrl = (folder, name) => realGit(['remote', 'get-url', name], folder).trim().replace(/\.git$/, '');
+
+test('#717 activating an existing folder fork keeps its original and uses the fork as origin', async (t) => {
+  const root = tmp(t);
+  const source = path.join(root, 'source');
+  fs.mkdirSync(source);
+  makeCase('fork', source, { cfgDir: root });
+  const projectsDir = path.join(root, 'projects');
+  const ob = loadArea().createOnboarding({ projectsDir, reposDir: path.join(root, 'repos'), slotsDir: path.join(root, 'locks'),
+    cli: async () => ({ installed: false, signedIn: false }), jobs: {} });
+  const { projectId } = await ob.start({ name: 'Local fork', repo: pathToFileURL(source).href });
+  const state = await until(ob, projectId, (s) => s.readings.history.status === 'done', 'fork history');
+  assert.equal(state.readings.history.facts.find((f) => f.key === 'landing')?.value, 'fork');
+  projects.updateProject(projectsDir, projectId, { runDefaults: { mode: 'fork' }, autoMerge: { enabled: false } });
+  await ob.finish(projectId);
+  const record = projects.readProject(projectsDir, projectId);
+  assert.equal(record.active, true);
+  assert.deepEqual(record.fork, { url: 'https://github.com/ana-souza/lib.git', upstream: 'https://github.com/acme/lib.git' });
+  assert.equal(remoteUrl(record.folder, 'origin'), 'https://github.com/ana-souza/lib');
+});
+
+for (const fixture of [
+  { platform: 'github', repo: 'https://github.com/me/widgets', upstream: ORIGINAL, request: 'repos/me/widgets', info: { fork: true, parent: { full_name: 'acme/widgets', html_url: ORIGINAL }, permissions: { push: true } }, pr: `${ORIGINAL}/pull/12` },
+  { platform: 'gitlab', repo: 'https://gitlab.com/me/tools/widgets', upstream: 'https://gitlab.com/acme/tools/widgets', request: 'projects/me%2Ftools%2Fwidgets', info: { forked_from_project: { path_with_namespace: 'acme/tools/widgets' }, permissions: { project_access: { access_level: 30 } } }, pr: 'https://gitlab.com/acme/tools/widgets/-/merge_requests/12' },
+  { platform: 'github', folder: true, repo: 'https://github.com/me/widgets', upstream: ORIGINAL, request: 'repos/me/widgets', info: { fork: true, parent: { full_name: 'acme/widgets' }, permissions: { push: true } }, pr: `${ORIGINAL}/pull/12` },
+]) {
+  test(`#717 ${fixture.platform} fork metadata sets the PR target for an import by ${fixture.folder ? 'folder' : 'URL'}`, async (t) => {
+    const calls = [];
+    const { ob, projectsDir } = setup(t, { platformCli: async (provider, args) => {
+      calls.push([provider, ...args]);
+      return { ok: true, out: JSON.stringify(fixture.info) };
+    } });
+    let repo = fixture.repo;
+    if (fixture.folder) {
+      const root = tmp(t);
+      const source = path.join(root, 'source');
+      fs.mkdirSync(source);
+      makeCase('alone', source, { cfgDir: root });
+      realGit(['remote', 'add', 'origin', repo], source);
+      repo = pathToFileURL(source).href;
+    }
+    const { projectId } = await ob.start({ name: 'Hosted fork', repo });
+    const state = await until(ob, projectId, (s) => s.readings.history.status === 'done', 'fork history');
+    assert.equal(state.readings.history.facts.find((f) => f.key === 'landing')?.value, 'fork');
+    assert.equal(state.readings.history.facts.find((f) => f.key === 'upstream')?.where, 'platform repository metadata');
+    assert.deepEqual(calls, [[fixture.platform, 'api', fixture.request]]);
+    projects.updateProject(projectsDir, projectId, { runDefaults: { mode: 'fork' } });
+    await ob.finish(projectId);
+    const record = projects.readProject(projectsDir, projectId);
+    assert.deepEqual(record.fork, { url: fixture.repo, upstream: fixture.upstream });
+    assert.equal(remoteUrl(record.folder, 'origin'), fixture.repo);
+    assert.equal(remoteUrl(record.folder, 'upstream'), fixture.upstream);
+    const { prOnProject } = require('../../domains/run/run-pr');
+    assert.equal(prOnProject({ number: 12 }, record).url, fixture.pr);
+  });
+}
+
+for (const existing of [false, true]) {
+  test(`#717 a read-only hosted fork ${existing ? 'reuses' : 'creates'} the person’s fork of the original`, async (t) => {
+    const mirror = 'https://github.com/third-party/widget-mirror';
+    const calls = [];
+    const { ob, projectsDir, reopen } = setup(t, { platformCli: async (_provider, args) => {
+      calls.push(args);
+      const [, route] = args;
+      if (route === 'repos/third-party/widget-mirror') return { ok: true, out: JSON.stringify({ fork: true, parent: { full_name: 'acme/widgets' }, permissions: { push: false } }) };
+      if (route === 'user') return { ok: true, out: JSON.stringify({ login: 'me' }) };
+      if (route === 'repos/me/widgets' && existing) return { ok: true, out: JSON.stringify({ fork: true, parent: { full_name: 'acme/widgets' }, html_url: FORK, permissions: { push: true } }) };
+      if (route === 'fork' && args[2] === 'acme/widgets') return { ok: true, out: FORK };
+      return { ok: false, out: 'Not found' };
+    } });
+    const { projectId } = await ob.start({ name: 'Read-only fork', repo: mirror });
+    const ready = await until(ob, projectId, (s) => s.readings.history.status === 'done', 'fork history');
+    assert.deepEqual(ready.fork, { status: 'suggested', repo: 'acme/widgets', origin: 'third-party/widget-mirror' });
+    const resumed = reopen();
+    assert.deepEqual(resumed.status(projectId).fork, ready.fork);
+    projects.updateProject(projectsDir, projectId, { runDefaults: { mode: 'fork' } });
+    await assert.rejects(async () => resumed.finish(projectId), /push permission|your own fork/i);
+    assert.equal((await resumed.fork(projectId)).fork.status, existing ? 'reused' : 'created');
+    await resumed.finish(projectId);
+    const record = projects.readProject(projectsDir, projectId);
+    assert.deepEqual(record.fork, { url: FORK, upstream: ORIGINAL });
+    assert.equal(remoteUrl(record.folder, 'origin'), FORK);
+    assert.equal(remoteUrl(record.folder, 'upstream'), ORIGINAL);
+    assert.equal(calls.filter((args) => args[0] === 'repo' && args[1] === 'fork').length, existing ? 0 : 1);
+  });
+}
 const profileDone = (s) => s.jobs?.profile?.status === 'done';
 
 test('#738 the access check reads the push permission through gh api repos/<owner>/<repo>', async (t) => {
@@ -174,4 +261,20 @@ test('#738 Work locally: no fork, origin stays the original, the profile mode is
   assert.equal(gh.forks(), 0);
   const { folder } = projects.readProject(projectsDir, s.projectId);
   assert.equal(remoteUrl(folder, 'origin'), ORIGINAL);
+});
+
+test('#717 Work locally is restored after a later wizard save and a restart', async (t) => {
+  const gh = fakeGh({ push: false });
+  const { ob, reopen } = setup(t, gh);
+  const { projectId } = await ob.start({ name: 'Widgets', repo: GITHUB });
+  await until(ob, projectId, (s) => profileDone(s) && s.fork?.status === 'suggested', 'the fork offer');
+  await ob.workLocally(projectId);
+  const picks = { answers: { ai_merge: 'see_first' } };
+  await ob.saveWizard(projectId, { step: 'understood', picks });
+
+  const resumed = await until(reopen(), projectId, profileDone, 'the resumed profile');
+  assert.deepEqual(resumed.wizard, { step: 'understood', picks, finished: false });
+  assert.equal(resumed.fork?.status, 'declined');
+  assert.equal(resumed.jobs.profile.profile.mode, 'local');
+  assert.equal(gh.forks(), 0);
 });

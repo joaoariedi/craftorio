@@ -43,12 +43,13 @@
     return project ? window.Platforms?.projectPlatform?.(project)?.id : null;
   };
 
-  // the sidebar's entry: its label (PRs / MRs) and its count, a badge removed at 0 (its name then has no digit)
+  // the Build menu's entry (#622): its label (Pull requests / Merge requests) and its count, a badge removed at 0
+  // (its name then has no digit)
   function paintMenu(count) {
     const btn = document.querySelector('nav.sidebar .nav-item[data-view="pulls"]');
     if (!btn) return;
     const label = btn.querySelector('span');
-    if (label && !label.classList?.contains('nav-badge')) label.textContent = menuLabel(currentPlatform());
+    if (label && !label.classList?.contains('nav-badge')) label.textContent = platformText('pulls_preview.list_label', null, currentPlatform());
     btn.querySelector('[data-testid="pulls-menu-count"]')?.remove();
     if (count > 0) btn.insertAdjacentHTML('beforeend', `<span class="nav-badge pulls-menu-count" data-testid="pulls-menu-count" title="${esc(platformText('pulls.count_title', null, currentPlatform()))}">${count}</span>`);
   }
@@ -83,7 +84,7 @@
 
   registerView({
     id: 'pulls',
-    nav: { label: 'PRs', order: 46, group: 'build', title: 'Every open pull request of the project, by what it needs from you', icon: window.Icons.icon('pull-request') },
+    nav: { label: 'PRs', area: 'build', title: 'Every open pull request of the project, by what it needs from you', icon: window.Icons.icon('pull-request') },
     markup: () => `
       <section id="view-pulls" class="view hidden" data-testid="pulls-screen">
         <div class="page-head pulls-head">

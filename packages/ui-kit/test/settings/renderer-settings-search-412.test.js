@@ -4,16 +4,16 @@
 // (packages/shared/i18n/en.json, pt-BR.json).
 //
 // Contract:
-// - each menu item (.settings-tab[data-stab]) is one line: its visible text is the section's name alone; the
-//   summary that used to be a second line is no longer inside it, but still reachable (the item's title attribute,
-//   or the section's own page);
+// - each item of the menu (#984: the app's submenu, the only one) is one line: its visible text is the section's name
+//   alone; the summary that used to be a second line is no longer inside it, but still reachable in the section's own
+//   page (its text or a title attribute in it);
 // - the Settings view has a search field: an <input type="search"> whose accessible name (aria-label,
 //   aria-labelledby or a <label>) says "Search settings";
 // - every section's page says, once and before its first control, that changes are saved automatically;
 // - the new texts are catalog keys (settings.*) in English and translated in pt-BR (the key parity and order of
 //   the two catalogs is i18n-catalog-lines-35.test.js's).
-// The search's behaviour (typing a name opens its section with the setting in view, a nonsense query shows the
-// empty state) has no unit seam (settings.js is a page script without a DOM harness): the e2e covers it.
+// The search's behaviour (its results, the setting in view, the empty state) is settings-single-navigation-984.test.js's
+// and the e2e's.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -22,6 +22,7 @@ const vm = require('vm');
 const { t } = require('../settings-source-329');
 const { elements, visibleText } = require('../page-pieces');
 const { withIcons } = require('../kit-icons');
+const { loadPage } = require('../agent-chat-page-harness');
 
 const DIR = path.join(__dirname, '..', '..', 'views', 'settings');
 const SECTIONS = ['general', 'interface', 'notifications', 'agents', 'execution', 'backlog', 'budget', 'oracle', 'data', 'advanced', 'about'];
@@ -40,28 +41,21 @@ const hasClass = (el, c) => String(el.attrs.class || '').split(/\s+/).includes(c
 const catalog = (lang) => require(`@craftorio/shared/i18n/${lang}.json`);
 const flat = (v) => (typeof v === 'string' ? v : Object.values(v || {}).join(' '));
 
-test('#412 each menu item is one line: the section name alone, no summary inside it', () => {
-  const all = elements(drawnMarkup());
-  const tabs = all.filter((e) => e.name === 'button' && hasClass(e, 'settings-tab'));
-  assert.deepEqual(tabs.map((e) => e.attrs['data-stab']), SECTIONS);
-  for (const tab of tabs) {
-    const id = tab.attrs['data-stab'];
-    const name = decode(t(`settings.tabs.${id}`));
-    assert.equal(visibleText(tab.inner), name, `${id}: the item reads its name only`);
-    const summaryInside = elements(tab.outer).some((e) => e.attrs['data-testid'] === `settings-summary-${id}`);
-    assert.equal(summaryInside, false, `${id}: no summary line inside the menu item`);
-  }
+test('#412 each menu item is one line: the section name alone, no summary inside it', async () => {
+  const page = await loadPage({ api: { getSettings: async () => ({ setupDone: true }) } });
+  const items = Array.from(page.document.querySelectorAll('#sidebar-menu .nav-item[data-view="settings"]'));
+  assert.deepEqual(items.map((el) => [el.dataset.tab, el.textContent.trim()]), SECTIONS.map((id) => [id, decode(t(`settings.tabs.${id}`))]));
 });
 
-test('#412 the summary is still reachable: the item\'s tooltip or its section\'s page', () => {
+test('#412 the summary is still reachable in its section\'s page', () => {
   const all = elements(drawnMarkup());
+  const within = (el, page) => { for (let n = el; n; n = n.parent) if (n === page) return true; return false; };
   for (const id of SECTIONS) {
     const summary = decode(t(`settings.summary.${id}`));
-    const tab = all.find((e) => e.name === 'button' && e.attrs['data-stab'] === id);
     const page = all.find((e) => e.attrs['data-spage'] === id);
-    const inTitle = decode(tab?.attrs.title || '') === summary;
-    const inPage = !!page && visibleText(page.inner).includes(summary);
-    assert.equal(inTitle || inPage, true, `${id}: "${summary}" as the item's title or in the section's header`);
+    const inTitle = all.some((e) => decode(e.attrs.title || '') === summary && within(e, page));
+    const inText = !!page && visibleText(page.inner).includes(summary);
+    assert.equal(inTitle || inText, true, `${id}: "${summary}" in the section's page`);
   }
 });
 

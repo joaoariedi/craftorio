@@ -18,8 +18,9 @@
 // document; hintText falls back on TYPICAL_MS ("~2 min") with no past run; a failed step ends its moment and
 // reviewFailed(events) says the last review failed (step.failed, or step.finished with `error` through on_error).
 // endedWell(ev): a run-ending event of a run that succeeded (#566 the next document is written only then).
+// #568 issuesFailed(events): why the run ended without filing the plan's issues (null when it did not fail there).
 // Browser: window.DocsRun; Node: module.exports (RUN_ENDED, STEP_MOMENTS, TYPICAL_MS, current, duration, endedWell,
-// reviewFailed, stretches, usual).
+// issuesFailed, reviewFailed, stretches, usual).
 (function (root) {
   'use strict';
 
@@ -33,6 +34,8 @@
     evidence: 'reading',
     compete: 'first-draft',
     draft: 'first-draft',
+    automatic_review: 'reviewing',
+    automatic_apply: 'reviewing',
     review: 'reviewing',
     file_issues: 'filing-issues',
   };
@@ -106,6 +109,25 @@
     return failed;
   }
 
+  // #568 the run ended without filing the plan's issues: the last file_issues visit failed (step.failed, step.finished
+  // with `error`, which the engine emits only when the supervisor redirects the step) or the run ended failed while it
+  // ran (the supervisor gave up: only workflow.finished with its error). → null (none, still running, or a later visit
+  // filed them) | the reason ('' when no event says it). A new visit forgets the failure of the last one.
+  /** @param {any[] | undefined} events */
+  function issuesFailed(events) {
+    let filing = false;
+    let reason = '';
+    for (const ev of Array.isArray(events) ? events : []) {
+      if (ev?.step_id === 'file_issues' && ev.type === 'step.started') { filing = true; reason = ''; }
+      else if (ev?.step_id === 'file_issues' && (ev.type === 'step.failed' || ev.type === 'step.finished')) {
+        const err = ev.output?.error || (typeof ev.error === 'string' ? ev.error : '');
+        if (ev.type === 'step.finished' && !ev.error) filing = false;
+        else if (err) reason = String(err);
+      } else if (filing && ENDED.has(ev?.type)) return endedWell(ev) ? null : String(reason || (typeof ev.error === 'string' ? ev.error : '') || '');
+    }
+    return null;
+  }
+
   // #366 the sign-off is answered at the edit gate now (`edit` accept); `approval` stays for the runs started before
   /** @param {any} ev */
   const isAccept = (ev) => ((ev.step_id === 'approval' || ev.step_id === 'edit') && ev.choice === 'accept') || (ev.step_id === 'merge_blocked' && ev.approved === true);
@@ -172,7 +194,7 @@
   }
 
   // not named api: load() reads the preload's window.api (g.api)
-  const pure = { RUN_ENDED, STEP_MOMENTS, TYPICAL_MS, current, duration, endedWell, reviewFailed, stretches, usual };
+  const pure = { RUN_ENDED, STEP_MOMENTS, TYPICAL_MS, current, duration, endedWell, issuesFailed, reviewFailed, stretches, usual };
   if (typeof module === 'object' && module.exports) { module.exports = pure; return; }
 
   // the moment's words; #566 the first draft names the document ("The writer is writing the plan")
@@ -224,13 +246,59 @@
     /** @type {string | null} */
     let shownId = null;
     const momentOf = (/** @type {any} */ o) => (o?.runId ? current(o.events, Date.now()) : null);
+    // #829 Keep the writer's waiting card through the final preparation steps,
+    // including the gaps between events, until the document can be edited.
+    /** @param {any} o @param {any} m @param {boolean} preparing */
+    function preparationCard(o, m, preparing) {
+      if (preparing && o.runId && !g.DocsPrimary?.MANUAL_REVIEW && g.DocsInterview?.writingHtml) {
+        const last = o.events?.findLast((/** @type {any} */ e) =>
+          ENDED.has(e.type) || e.type === 'approval.resolved' || e.type === 'step.finished' && e.step_id === 'draft'
+          || e.type === 'step.started' && STEP_MOMENTS[e.step_id] === 'reviewing');
+        if (m?.id === 'reviewing' || (last?.type?.startsWith('step.') && !last.error)) {
+          return { band: g.DocsInterview.writingHtml(null, { preparing: true }), clock: '', hint: '' };
+        }
+      }
+      return null;
+    }
+
     // the band's markup and the bar's hint of the moment now ('' / '' without one)
     /** @param {any} o */
     function html(o) {
+      const next = o?.handoff || o?.writeNext;
+      if (next && !o.gate && g.DocsInterview?.waitingHtml) return { band: g.DocsInterview.waitingHtml('', false, next), clock: '', hint: '' };
       const m = momentOf(o);
       shownId = m ? m.id : null;
       const args = { moment: m, usualMs: m && o.pastRuns ? usual(o.pastRuns, m.id) : null, doc: o?.doc };
-      return { band: bandHtml(args), hint: hintText(args) };
+      const preparing = ['intent', 'spec', 'plan'].includes(o?.doc) && !o.gate && !o.interview;
+      const clock = m ? momentHtml({ ...args, usualMs: args.usualMs ?? TYPICAL_MS[m.id] }) : '';
+      const closing = closingPlan(o, m?.id === 'merging' ? clock : '');
+      if (closing) return { band: closing, clock, hint: '' };
+      const waiting = preparationCard(o, m, preparing);
+      if (waiting) return waiting;
+      let band = bandHtml(args);
+      const interim = preparing && !m && betweenSteps(o);
+      if (interim && g.DocsInterview?.waitingHtml) band = g.DocsInterview.waitingHtml('', interim.reading, o.doc);
+      if (preparing && m?.id === 'reading' && g.DocsInterview?.waitingHtml) band = g.DocsInterview.waitingHtml(clock, true, o.doc);
+      if (preparing && m?.id === 'first-draft' && g.DocsInterview?.writingHtml) band = g.DocsInterview.writingHtml(null, { doc: o.doc }, clock);
+      return { band, clock, hint: hintText(args) };
+    }
+    function closingPlan(o, clock) {
+      if (o?.doc !== 'plan' || !o.noIssueStep || o.gate || !g.DocsInterview?.planSavingHtml) return '';
+      const end = o.events?.findLast((/** @type {any} */ ev) => ENDED.has(ev.type));
+      if (end) return '';
+      const decision = o.events?.findLast((/** @type {any} */ ev) => ev.type === 'approval.resolved');
+      return o.runId && decision && isAccept(decision) ? g.DocsInterview.planSavingHtml(clock) : '';
+    }
+    function betweenSteps(o) {
+      if (!o.runId && !o.creating) return null;
+      const last = o.events?.findLast((/** @type {any} */ ev) => ev.type?.startsWith('step.') || ev.type?.startsWith('approval.') || ENDED.has(ev.type));
+      if (o.doc !== 'intent' && (o.creating || o.awaitingDraft) && !o.events?.some((/** @type {any} */ e) =>
+        ENDED.has(e.type) || e.type === 'approval.requested' || e.type === 'step.failed' || e.error ||
+        e.step_id === 'review' || (e.step_id === 'draft' && e.type === 'step.finished'))) return { reading: true };
+      if ((!last && (o.creating || o.awaitingDraft)) || (last?.type === 'step.finished' && !last.error && STEP_MOMENTS[last.step_id] === 'reading')) {
+        return { reading: !!last || o.doc === 'intent' };
+      }
+      return null;
     }
     function stop() { if (timer) clearInterval(timer); timer = null; }
     // after an event or a load: a new moment redraws the bar, the clock runs while there is one
@@ -258,6 +326,11 @@
         const recorded = (await api.runEvents?.(o.runId).catch(() => [])) || [];
         const seen = new Set(recorded.map((/** @type {any} */ e) => e.seq).filter((/** @type {any} */ s) => s != null));
         o.events = [...recorded, ...(o.events || []).filter((/** @type {any} */ e) => e.seq == null || !seen.has(e.seq))];
+        // Reopening mid-interview can miss its start before there is a gate to restore.
+        if (ctx.docs.open === o && o.doc === 'intent' && !o.interview && !o.gate && ctx.onPreparing) {
+          const last = [...o.events].reverse().find((e) => RUN_ENDED.includes(e.type) || e.type?.startsWith('step.'));
+          if (last?.type === 'step.started' && last.step_id === 'interview') ctx.onPreparing(o, last);
+        }
       }
       if (!o.pastRuns) {
         /** @type {any[][]} */
@@ -276,7 +349,25 @@
       }
       if (ctx.docs.open === o) { shownId = '?'; sync(); } // drawn again with the usual durations
     }
-    return { html, load, moment: momentOf, push, stop, sync };
+    // Keep the avatar and progress animation mounted across successive writer events.
+    function paint(el, band) {
+      el.hidden = !band;
+      const current = el.querySelector?.('.docs-interview-writing');
+      if (!current || !band.includes('docs-interview-writing') || !el.ownerDocument) {
+        el.innerHTML = band;
+        return;
+      }
+      const next = el.ownerDocument.createElement('template');
+      next.innerHTML = band;
+      for (const selector of ['h2', 'p', '.docs-intent-clock']) {
+        const field = current.querySelector(selector);
+        const value = next.content.querySelector(selector);
+        if (!field || !value || field.innerHTML === value.innerHTML) continue;
+        if (selector === '.docs-intent-clock' && !value.innerHTML && !next.content.querySelector('[data-preparing]')) continue;
+        field.innerHTML = value.innerHTML;
+      }
+    }
+    return { html, load, moment: momentOf, paint, push, stop, sync };
   }
 
   g.DocsRun = { ...pure, bandHtml, create, hintText, momentHtml };

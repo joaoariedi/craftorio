@@ -78,3 +78,23 @@ test('a pin keeps its spot on the capture when the window is resized', async () 
   sandbox.dispatchEvent(new dom.classes.Event('resize'));
   assert.deepEqual(pinStyle(document), ['left:200px;top:100px']);
 });
+
+// #985: a project's page has no tabs, so its screen comes from the page's state, never from a tab drawn inside it
+test('the context of a finding on a project page names the open project screen', async () => {
+  const seen = [];
+  for (const pv of [{ tab: 'security' }, { tab: 'code', codeView: 'conflicts' }, { tab: 'settings' }, null]) {
+    const { sandbox, dom, document } = loadOverlay();
+    const saved = [];
+    // Save draws the picture: a canvas that accepts every call
+    dom.classes.Element.prototype.getContext = () => new Proxy({}, { get: () => () => ({ width: 0 }), set: () => true });
+    dom.classes.Element.prototype.toDataURL = () => 'data:image/png;base64,';
+    sandbox.api.saveFinding = async (finding) => { saved.push(finding); return { id: 'f1', dir: 'C:/f1' }; };
+    sandbox.Findings.usePageState(() => ({ view: 'project', pv }));
+    document.body.insertAdjacentHTML('beforeend', '<section class="view"><button role="tab" aria-selected="true">Feature</button></section>');
+    await sandbox.Findings.open();
+    document.querySelector('[data-testid="findings-save"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    seen.push(saved[0]?.context.tab);
+  }
+  assert.deepEqual(seen, ['security', 'conflicts', 'settings', null]);
+});

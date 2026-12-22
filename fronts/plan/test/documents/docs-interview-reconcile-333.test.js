@@ -14,10 +14,10 @@ const QUESTIONS = [
   { id: 'where', q: 'Onde?', options: [{ id: 'a', label: 'Aqui', recommended: true }, { id: 'b', label: 'Ali' }] },
 ];
 
-function page(api) {
+function page(api, localStorage) {
   const box = { hidden: true, innerHTML: '', dataset: {}, addEventListener() {}, classList: { toggle() {} } };
   const sandbox = {
-    structuredClone, console,
+    structuredClone, console, localStorage,
     esc: (s) => String(s),
     t: (k, p) => (p ? `${k} ${JSON.stringify(p)}` : k),
     api,
@@ -34,10 +34,10 @@ const tick = () => new Promise((r) => setImmediate(r));
 const doc = (extra = {}) => ({ runId: 'r1', item: 'i1', doc: 'intent', data: { source: { markdown: '# x\n' } }, events: [], messages: [], problems: [], gate: null, ...extra });
 
 // the interview asked, then the document opened again (another object, as docs.js's openDoc builds) after `left`
-async function reopened(api, left) {
+async function reopened(api, left, reload = async () => {}) {
   const m = page(api);
   const docs = { open: null, projectId: 'p' };
-  const c = m.controller({ docs, renderGate() {}, error() {}, reload: async () => {} });
+  const c = m.controller({ docs, renderGate() {}, error() {}, reload });
   const first = doc();
   docs.open = first;
   c.event(first, { type: 'step.finished', step_id: 'interview', output: { understanding: 'U1', questions: QUESTIONS } });
@@ -48,18 +48,23 @@ async function reopened(api, left) {
   return { m, c, again };
 }
 
-test('#333 reopened after the draft finished while left: the ready card, not "Writing the draft"', async () => {
+test('#333 the completed interview defers to the document when reopened after drafting', async () => {
   const events = [
     { type: 'approval.requested', step_id: 'interview_answers', approval_id: 'a1' },
     { type: 'approval.resolved', approval_id: 'a1' },
     { type: 'step.started', step_id: 'draft', ts: '2026-12-07T10:00:00.000Z' },
     { type: 'step.finished', step_id: 'draft', ts: '2026-12-07T10:01:48.000Z' },
   ];
-  const { c, again } = await reopened({ runEvents: async () => events }, (iv, m) => { iv.s = m.finish(m.confirm(iv.s)); });
+  let reloads = 0;
+  const { c, again } = await reopened(
+    { runEvents: async () => events },
+    (iv, m) => { iv.s = m.finish(m.confirm(iv.s)); },
+    async () => { reloads++; },
+  );
   c.render(again);
   await tick();
-  assert.equal(again.interview.s.phase, 'ready');
-  assert.equal(again.interview.ui.tookMs, 108000);
+  assert.equal(again.interview, null);
+  assert.equal(reloads, 1);
 });
 
 test('#333 reopened while the draft is still being written: the writing card stays', async () => {
@@ -87,6 +92,31 @@ test('#333 reopened after the correction was rewritten while left: the new under
   await tick();
   assert.equal(again.interview.s.phase, 'understanding');
   assert.equal(again.interview.s.understanding, 'U2');
+  const m = page({});
+  const card = m.boxHtml(again.interview.s);
+  assert.match(card, /docs-interview-confirm/);
+  assert.match(card, /docs-interview-adjust/);
+  assert.match(card, /docs.intent_up_next .*"count":2/);
+  assert.doesNotMatch(card, /docs-interview-draft/);
+  assert.match(m.boxHtml(null), /docs.intent_preparing/);
+  assert.doesNotMatch(m.boxHtml(null), /docs-interview-draft/);
+  const first = m.confirm(again.interview.s);
+  const firstHtml = m.boxHtml(first);
+  assert.match(firstHtml, /docs-interview-option/);
+  assert.match(firstHtml, /data-recommended="true"/);
+  assert.doesNotMatch(firstHtml, /docs-interview-draft-line/);
+  const second = m.proceed(m.answer(first, 'a'));
+  const secondHtml = m.boxHtml(second);
+  assert.match(secondHtml, /docs-intent-question/);
+  assert.match(secondHtml, /docs.intent_question_number .*"num":2/);
+  assert.doesNotMatch(secondHtml, /docs-interview-draft/);
+  assert.match(secondHtml, /data-answered="true"/);
+  const writing = m.boxHtml(m.finish(second));
+  assert.match(writing, /docs.intent_writing/);
+  assert.doesNotMatch(writing, /docs-interview-draft|docs.interview_stop_and_back|docs-interview-idea/);
+  const ready = m.boxHtml(m.ready(m.finish(second)));
+  assert.match(ready, /<details class="docs-question-idea">/);
+  assert.match(ready, /data-tag="answered"/);
 });
 
 test('#333 reopened after the run ended while left: the interview is gone', async () => {
@@ -117,6 +147,34 @@ test('#333 reopened with new answers waiting and the edit gate waiting: they are
   assert.equal(again.problems.length, 1);
   assert.deepEqual(Array.from(again.messages, (x) => `${x.role}:${x.text}`),['user:1. A', 'agent:Feito.']);
   assert.equal(again.interview.s.phase, 'ready');
+});
+
+test('#333 a reload restores answers and position only for the same pending interview', async () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => store.get(k),
+    setItem: (k, v) => store.set(k, v),
+    removeItem: (k) => store.delete(k),
+  };
+  async function loadGate(id) {
+    const o = doc();
+    const m = page({ runEvents: async () => [
+      { type: 'step.finished', step_id: 'interview', output: { understanding: 'U1', questions: QUESTIONS } },
+    ] }, storage);
+    const c = m.controller({ docs: { open: o, projectId: 'p' }, renderGate() {}, error() {} });
+    c.event(o, { type: 'approval.requested', step_id: 'interview_answers', approval_id: id });
+    await tick();
+    return { o, m, c };
+  }
+  const { o, m, c } = await loadGate('a1');
+  o.interview.s = m.answer(m.confirm(o.interview.s), 'a');
+  c.click(() => ({ dataset: { docsInterviewNext: 'answer-next' } }));
+  const restored = await loadGate('a1');
+  assert.equal(restored.o.interview.s.index, 1);
+  assert.equal(restored.o.interview.s.answers.pain, 'a');
+  assert.equal((await loadGate('a2')).o.interview.s.phase, 'understanding');
+  c.event(o, { type: 'approval.resolved', approval_id: 'a1' });
+  assert.equal(store.size, 0);
 });
 
 test('#333 the document never left: the run log is not read again', async () => {
@@ -265,13 +323,13 @@ function readyCard(lang, answers) {
 
 test('#333 ready card in pt-BR, one answer and one open question: both counts singular', () => {
   const html = readyCard('pt-BR', ['a']);
-  assert.match(html, /1 resposta sua já está no texto e 1 pergunta sem resposta virou decisão em aberto, com a recomendação do writer\./);
+  assert.match(html, /1 resposta sua já está no texto e 1 pergunta sem resposta virou decisão em aberto, com a recomendação do Escritor\./);
   assert.doesNotMatch(html, /cada uma/);
 });
 
 test('#333 ready card in pt-BR, every question answered: the plural answers and no open part', () => {
   const html = readyCard('pt-BR', ['a', 'b']);
-  assert.match(html, /2 respostas suas já estão no texto\. Daqui em diante/);
+  assert.match(html, /2 respostas suas já estão no texto\. Você pode ler cada seção e pedir mudanças/);
   assert.doesNotMatch(html, /decis(ão|ões) em aberto/);
 });
 

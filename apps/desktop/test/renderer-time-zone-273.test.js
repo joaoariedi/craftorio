@@ -13,8 +13,10 @@ const allEls = (app) => [...app.elements.values(), ...app.created];
 const markupOf = (d) => (typeof d.markup === 'function' ? d.markup() : d.markup || '');
 const allMarkup = (app) => [...app.defs.values()].map(markupOf).concat(allEls(app).map((e) => e.innerHTML || '')).join('\n');
 
+// #660: Home's Oracle dock is closed by default; these tests read its messages, so this computer remembers it open
 async function page(api = {}) {
   const app = loadApp({
+    storage: { 'craftorio.oracleDock': 'open' },
     api: {
       getSettings: async () => ({ timeZone: 'Asia/Tokyo' }), getWorkspace: async () => ({ root: 'C:/ws' }),
       // Settings draws its other pages too (the CLIs, the voice CLI's status, the index)

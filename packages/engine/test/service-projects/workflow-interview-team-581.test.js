@@ -78,7 +78,7 @@ for (const { name, about, expected } of CASES) {
 }
 
 test('#581 the generator makes the same repository again: same commits, same history', (t) => {
-  const head = (dir) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } }).toString().trim();
+  const head = (dir) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
   const a = build(t, 'git-flow');
   const b = build(t, 'git-flow');
   assert.equal(head(a.dir), head(b.dir));

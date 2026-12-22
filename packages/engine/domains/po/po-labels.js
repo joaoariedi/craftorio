@@ -6,7 +6,8 @@
 // the ones roadmap:propose left out), and an issue that already has a complexity label keeps it. A simulated
 // answer sends no `estimated` (backlog-po.js apply). A local issue is labelled in the workspace at once
 // (local-backlog.js), before the first await, so the caller may leave the rest running; a platform issue gets the
-// label with gh/glab (the label created first when the repository lacks it: issues.js ensureLabel) and the synced
+// label with gh/glab (the label created first when the repository lacks it: issues.js ensureLabel, with the look
+// issues.js triageLabel gives it, the same as a plan's issues get at "Create issues", #833) and the synced
 // cache is patched. Best effort: a failure is logged and never blocks the roadmap edit. No exec (simulation-only)
 // skips the platform calls.
 
@@ -17,6 +18,7 @@ const {
   cliTarget,
   ensureLabel,
   runCommand,
+  triageLabel,
 } = require('../backlog/issues');
 const { complexityOf, estimatesOf } = require('./po-size');
 const {
@@ -27,8 +29,6 @@ const {
   keyRef,
 } = require('@craftorio/shared/roadmap-model');
 
-const LABEL_COLOR = 'c5def5';
-const LABEL_DESCRIPTION = 'Size of the issue (the Product Owner sizes groups with it)';
 
 /** An item's issues by issueKey (#207: "L-<n>" a local issue; issue copies, or keys; `opts`: issueKeyOf's). */
 const plannedOf = (item, opts) => new Set((Array.isArray(item?.issues) ? item.issues : []).map((i) => issueKeyOf(i, opts)));
@@ -84,7 +84,7 @@ async function labelEstimates({ dir, projectId, stages, leftOut = [], issues = [
   let names;
   for (const { issue, label } of remote) {
     try {
-      names = await ensureLabel({ platform, repo, exec, label: { name: label, color: LABEL_COLOR, description: LABEL_DESCRIPTION }, known: names });
+      names = await ensureLabel({ platform, repo, exec, label: triageLabel(label), known: names });
       await runCommand(exec, adapter.issueLabelCommand({ target, n: String(issue), label, add: true }));
       backlog.patchCachedIssue(dir, projectId, issue, (i) => ({ ...i, labels: [...(i.labels || []), { name: label, color: null }] }));
       done.push(issue);

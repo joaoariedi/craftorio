@@ -255,6 +255,10 @@ function childrenCostHtml(r) {
   return ` <span class="muted small" title="${t('run_list.what_its_child_runs_cost_their')}">${t('run_list.childrencostusd_child_runs', { childrenCostUsd: fmtUsd(r.childrenCostUsd, r.childrenCostApprox) })}</span>`;
 }
 
+function runListPrice(r) {
+  return r.tokens && showsTokens() ? runPriceHtml(r.costUsd, r.costApprox, r.costUnknown, r.costPartial) : '';
+}
+
 function runListRow(r, pv) {
   const open = pv.expanded.has(r.runId);
   const task = String(r.task || '').trim();
@@ -270,8 +274,8 @@ function runListRow(r, pv) {
         </div>
         <span class="pr-meta"><label>${t('run_list.started')}</label>${r.startedAt ? `<span data-testid="run-list-started"${typeof TimeZone !== 'undefined' ? ` title="${esc(TimeZone.titleOf(r.startedAt, TimeZone.current()))}"` : ''}>${esc(dateOf(r.startedAt))}</span>` : '—'}</span>
         <span class="pr-meta"><label>${t('run_list.duration')}</label>${fmtDur(dur)}</span>
-        <span class="pr-meta"><label>${t('run_list.tokens')}</label>${fmtTok(r.tokens?.total)}</span>
-        <span class="pr-meta"><label>${t('run_list.cost')}</label><span data-testid="run-list-cost">${runCostText({ usd: r.costUsd, approx: r.costApprox, unknown: r.costUnknown, partial: r.costPartial, runTokens: r.tokens }, fmtUsd)}</span>${r.childrenCostUsd ? childrenCostHtml(r) : ''}</span>
+        <span class="pr-meta"><label>${t('run_list.tokens')}</label>${fmtTok(SessionCost.tokenTotal(r.tokens))}</span>
+        <span class="pr-meta"><label>${t('run_list.cost')}</label><span data-testid="run-list-cost">${runCostText({ usd: r.costUsd, approx: r.costApprox, unknown: r.costUnknown, partial: r.costPartial, runTokens: r.tokens }, fmtUsd)}</span>${runListPrice(r)}${r.childrenCostUsd ? childrenCostHtml(r) : ''}</span>
         <span class="pr-chev" aria-hidden="true">${open ? '▾' : '▸'}</span>
         ${runProgressStrip(r)}
       </div>
@@ -510,8 +514,9 @@ const TOKEN_PARTS = [['input', 'Input'], ['output', 'Output'], ['cache_read', 'C
 function tokensCell(t, cls = '') {
   const c = cls ? ` ${cls}` : '';
   if (!t?.total) return `<td class="num mono muted${c}">—</td>`;
+  // #820: the figure every screen shows (input + output); the cache is in the title
   const tip = TOKEN_PARTS.map(([k, label]) => `${label}: ${fmtNum(t[k])}`).join('\n');
-  return `<td class="num mono${c}" title="${esc(tip)}">${fmtTok(t.total)}</td>`;
+  return `<td class="num mono${c}" title="${esc(tip)}">${fmtTok(SessionCost.tokenTotal(t))}</td>`;
 }
 // #233: a cost that includes an estimate (attempts stopped before their result, priced from their
 // model calls), or that misses a stopped attempt of a run recorded before costs were estimated.

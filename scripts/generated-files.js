@@ -15,6 +15,9 @@
 // - no doc of docs/agents/ grows over the size limit (200 lines; test/docs-topic-indexes-573.test.js) but
 //   the ones not split yet (DOCS_NOT_SPLIT_YET, the same list as that test's): split it into
 //   docs/agents/<topic>/ files and run `npm run docs`.
+// #654: a finding the command alone fixes ends with `[fix: <command>]` (the module map, the module
+// contract hashes, the pages), so the engine's rule_check runs that command and commits with no
+// developer turn; contract.json and its pin need a changeset too, and a long doc a split: no suffix.
 // The contract is checked only on this checkout (the engine that builds it is this one's), and each part
 // only where its files exist, so a scratch root (the rules' own tests) has no finding.
 
@@ -29,6 +32,9 @@ const DOCS_NOT_SPLIT_YET = [
   'docs/agents/engine/gates-and-run-end.md',
 ];
 
+// #654: the finding with the command that rewrites the file, as the engine reads it (check-step.js)
+const withFix = (finding, command) => `${finding} [fix: ${command}]`;
+
 // root → [finding]
 function checkGenerated(root = ROOT) {
   const problems = [];
@@ -41,14 +47,19 @@ function checkGenerated(root = ROOT) {
       currentContract,
     } = require('./contract');
     const contract = currentContract();
-    problems.push(...[checkContract(contractFile, contract), checkPin(contract.hash), checkModuleHashes()].filter(Boolean));
+    const contractProblems = [checkContract(contractFile, contract), checkPin(contract.hash)].filter(Boolean);
+    problems.push(...contractProblems);
+    // `npm run contract` rewrites contract.json and its pin too: with a contract finding (it needs a changeset)
+    // the hashes' finding has no [fix: …] either, so the engine never commits the contract without one
+    const hashes = checkModuleHashes();
+    if (hashes) problems.push(contractProblems.length ? hashes : withFix(hashes, 'npm run contract'));
   }
   // #520: the suite's module map is the layer rule's (scripts/layers.js moduleMap)
   const { checkModuleMap } = require('./layers');
   const map = checkModuleMap(root);
-  if (map) problems.push(map);
+  if (map) problems.push(withFix(map, 'node scripts/layers.js --write-map'));
   // #242: the pages' script and stylesheet lists are generated from the module map (scripts/front-page.js)
-  problems.push(...require('./front-page').checkPages(root));
+  problems.push(...require('./front-page').checkPages(root).map((p) => withFix(p, 'npm run docs')));
   if (fs.existsSync(path.join(root, 'docs', 'agents'))) {
     const { oversizedDocs } = require('./docs');
     for (const d of oversizedDocs(root)) {

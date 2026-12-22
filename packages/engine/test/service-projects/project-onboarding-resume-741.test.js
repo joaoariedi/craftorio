@@ -116,7 +116,25 @@ test('#741 the saved wizard survives a new onboarding over the same workspace (t
   assert.deepEqual({ step: s.wizard?.step, picks: s.wizard?.picks }, { step: 'analysis', picks: PICKS });
 });
 
-test('#741 finish marks the onboarding finished', async (t) => {
+// #606: the full-screen import's own screens are saved too, its corrections with them
+for (const step of ['reading', 'understood']) {
+  test(`#606 saveWizard keeps the import's step "${step}" and its corrections, the app restarted`, async (t) => {
+    const { ob, root, fake, projectId } = await savedAtAnalysis(t);
+    const picks = { source: 'import', repository: GITHUB, name: 'Widgets', corrections: { baseBranch: 'develop' } };
+    await ob.saveWizard(projectId, { step, picks });
+    const s = await make(root, fake.git).status(projectId);
+    assert.deepEqual({ step: s.wizard?.step, picks: s.wizard?.picks, finished: s.wizard?.finished }, { step, picks, finished: false });
+  });
+}
+
+test('#606 saveWizard refuses a step no screen has, and keeps the one saved', async (t) => {
+  const { ob, projectId } = await savedAtAnalysis(t);
+  await assert.rejects(async () => ob.saveWizard(projectId, { step: 'choose', picks: {} }), /wizard step must be one of/);
+  const s = await ob.status(projectId);
+  assert.deepEqual({ step: s.wizard?.step, picks: s.wizard?.picks }, { step: 'analysis', picks: PICKS });
+});
+
+test('#741 finish marks the onboarding finished',async (t) => {
   const { ob, projectId } = await savedAtAnalysis(t);
   assert.equal(typeof ob.finish, 'function', 'onboarding.finish');
   await ob.finish(projectId);

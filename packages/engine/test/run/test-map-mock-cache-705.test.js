@@ -60,24 +60,24 @@ function setup(t, mock) {
 }
 
 // two turns of the step, with src/b.js and its test committed between them → the two maps' text
-function twoTurns(repo, run) {
-  const first = fs.readFileSync(run.writeTestMap('developer'), 'utf8');
+async function twoTurns(repo, run) {
+  const first = fs.readFileSync(await run.writeTestMap('developer'), 'utf8');
   write(repo, { 'src/b.js': 'exports.b = 1;\n', 'test/b.test.js': "require('../src/b');\n" });
-  const second = fs.readFileSync(run.writeTestMap('developer'), 'utf8');
+  const second = fs.readFileSync(await run.writeTestMap('developer'), 'utf8');
   return { first, second };
 }
 
-test('#705 a mock run writes the same code → tests map on every turn: the checkout is mapped once', (t) => {
+test('#705 a mock run writes the same code → tests map on every turn: the checkout is mapped once', async (t) => {
   const { repo, run } = setup(t, true);
-  const { first, second } = twoTurns(repo, run);
+  const { first, second } = await twoTurns(repo, run);
   assert.match(first, /src\/a\.js/);
   assert.doesNotMatch(first, /src\/b\.js/);
   assert.equal(second, first);
 });
 
-test('#705 a real run maps the checkout again on each turn: the second map has the file committed since the first', (t) => {
+test('#705 a real run maps the checkout again on each turn: the second map has the file committed since the first', async (t) => {
   const { repo, run } = setup(t, false);
-  const { first, second } = twoTurns(repo, run);
+  const { first, second } = await twoTurns(repo, run);
   assert.doesNotMatch(first, /src\/b\.js/);
   assert.match(second, /src\/b\.js/);
   assert.match(second, /test\/b\.test\.js/);

@@ -98,8 +98,11 @@ module.exports = (ctx) => [
   } },
   // #304 a new documents repository ({ docs: { mode: 'new' } }) is refused by updateProject, which writes nothing:
   // the rest of the wizard's Finish (workflows, kind) is saved first, then the refusal reaches the toast
-  { channel: 'projects:update', method: 'updateProject', params: ['id', 'patch'], schema: { params: args({ id: PROJECT_ID, patch: PROJECT_DATA }, ['id']), result: OBJECT }, fn: ({ id, patch }) => {
+  { channel: 'projects:update', method: 'updateProject', params: ['id', 'patch'], schema: { params: args({ id: PROJECT_ID, patch: PROJECT_DATA }, ['id']), result: OBJECT }, fn: ({ id, patch: given }) => {
     const pid = requireId(id, 'project id');
+    // #1017: the clone's status is the engine's own (updateProject takes it from the domain only)
+    const patch = { ...(given || {}) };
+    delete patch.status;
     const opts = { workflowsOf: (next) => projectKindWorkflows(ctx, next) };
     if (patch?.docs?.mode === 'new') {
       const { docs, ...rest } = patch;

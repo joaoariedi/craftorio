@@ -11,7 +11,7 @@ Feature: First-run Setup
   # Assumes a first start is a workspace folder with no settings.json, and that Skip asks the app's
   # confirm dialog before it closes the Setup. The machine has no AI CLI (CRAFTORIO_E2E_CLI_MISSING, simulation
   # only), so the first step's lock does not depend on the machine running the scenario. A new workspace has
-  # no project: arriving on First project opens the project wizard over the Setup (#643).
+  # no project: arriving on First project opens the project import over the Setup (#643, #607).
   @issue-319 @smoke
   Scenario: A new workspace opens the Setup on its AIs step, which has no Skip, and Skip on its last step leads to Home
     Given the app is open on a new workspace of a machine with no AI CLI
@@ -27,8 +27,8 @@ Feature: First-run Setup
     And the Setup marks "Git" as required
     And the Setup offers no Skip on this step
     When I go to the Setup's next step
-    Then the project wizard is open on its first step
-    When I close the project wizard
+    Then the new project import is open on its "choose" screen
+    When I go back in the import
     And I skip the Setup and confirm
     Then the first-run Setup is not shown
     And Home is on its "Overview" tab
@@ -66,8 +66,8 @@ Feature: First-run Setup
     When I go to the Setup's next step
     Then the first-run Setup is open on its "Version control" step
     When I go to the Setup's next step
-    Then the project wizard is open on its first step
-    When I close the project wizard
+    Then the new project import is open on its "choose" screen
+    When I go back in the import
     And I finish the Setup
     Then the workspace settings record the setup as done
     And the workspace settings have simulation mode "off"

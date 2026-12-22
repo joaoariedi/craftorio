@@ -43,3 +43,53 @@ test('#381 roadmap card: an item waiting for a shared file offers the owner\'s o
   const depBox = H.itemEl(render([planned({ waitReason: 'waits for #413' })]), 'b');
   assert.deepEqual([itemButton(fileBox, 'allow-shared-files') === null, itemButton(depBox, 'allow-shared-files') === null], [false, true]);
 });
+
+// ---- #618 a file wait in plain words (`waitFiles`, roadmap-schedule.js): the running issue, the folder, the names, and why
+// a translation catalog holds
+const I18n = require('@craftorio/shared/i18n.js');
+const EN = 'packages/shared/i18n/en.json';
+const PT = 'packages/shared/i18n/pt-BR.json';
+const fileWait = (files, extra = {}) => planned({ waitReason: 'waits for #413: same file x', waitFiles: { waitsFor: 413, files }, ...extra });
+/** The wait line of the item's card in `lang`: { text, title, html, button }. */
+function waitLine(t, waiting, lang = 'en') {
+  t.after(() => I18n.setLanguage('en'));
+  I18n.setLanguage(lang);
+  const { outer } = H.itemEl(render([waiting]), 'b');
+  const line = byTestId(outer, 'roadmap-item-wait-reason');
+  return { text: H.visibleText(line.inner), title: H.decode(line.attrs.title), html: line.outer, muted: classes(line).includes('muted'), button: itemButton({ outer }, 'allow-shared-files') !== null };
+}
+
+test('#618 roadmap card: a wait on a catalog names the issue, the folder, the files and why, in each language', (t) => {
+  const said = (why, lang) => waitLine(t, fileWait([{ path: EN, why }, { path: PT, why }]), lang).text;
+  const en = 'Waits for #413 to free packages/shared/i18n/ (en.json, pt-BR.json)';
+  const pt = 'Espera a #413 liberar packages/shared/i18n/ (en.json, pt-BR.json)';
+  assert.deepEqual(['keys_missing', 'keys_overlap', 'keys_undeclared'].map((why) => [said(why, 'en'), said(why, 'pt-BR')]), [
+    [`${en} Translation keys not listed in both issues`, `${pt} Chaves de tradução não listadas nas duas`],
+    [`${en} Both change the same translation keys`, `${pt} As duas mudam as mesmas traduções`],
+    [`${en} #413 changed translation keys it does not list, or its file cannot be read`, `${pt} A #413 mudou chaves de tradução que não lista, ou o arquivo dela não pode ser lido`],
+  ]);
+});
+
+test('#618 roadmap card: ordinary files by folder, a pattern as written, a folder and a root file; muted, the full paths on hover', (t) => {
+  const line = waitLine(t, fileWait(['src/a.js', 'README.md', 'src/b.js', 'src/home/', 'packages/shared/i18n/*.json', '*.json'].map((path) => ({ path }))));
+  assert.deepEqual([line.text, line.title, line.muted], [
+    'Waits for #413 to free src/ (a.js, b.js), README.md, src/home/, packages/shared/i18n/ (*.json), *.json',
+    'Waits for #413 to free src/a.js, README.md, src/b.js, src/home/, packages/shared/i18n/*.json, *.json',
+    true,
+  ]);
+  assert.equal(waitLine(t, fileWait([{ path: 'src/a.js' }])).text, 'Waits for #413 to free src/ (a.js)');
+});
+
+test('#618 roadmap card: a path is shown as text, never as markup', (t) => {
+  const line = waitLine(t, fileWait([{ path: 'src/<img src=x>"/a.js' }]));
+  assert.deepEqual([line.html.includes('<img'), line.title.includes('src/<img src=x>"/a.js')], [false, true]);
+});
+
+test('#618 roadmap card: Run anyway on every file wait, not on a dependency, a cycle, files to review or a wait already allowed', (t) => {
+  const offered = (waiting) => waitLine(t, waiting).button;
+  assert.deepEqual([
+    ...[undefined, 'keys_missing', 'keys_overlap', 'keys_undeclared'].map((why) => offered(fileWait([{ path: EN, why }]))),
+    ...['waits for #413', 'cycle #1, #2', 'files to review: lost.js', 'waits for #413: its files to review lost.js'].map((waitReason) => offered(planned({ waitReason }))),
+    offered(fileWait([{ path: EN }], { allowSharedFiles: true })),
+  ], [true, true, true, true, false, false, false, false, false]);
+});

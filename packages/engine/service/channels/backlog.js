@@ -4,10 +4,12 @@
 // E2E hook (simulation only): CRAFTORIO_E2E_ISSUES_FAIL=disabled|network (#845, e2eIssuesFail).
 // #35: a project with no remote has a local backlog: New issue / edit / close, archive and restore of its issues stay
 // in the workspace, its sync reads nothing; backlog:file-local files them once a repository was added.
+// #618: a sync that changes a planned roadmap item's text dispatches the roadmaps (its files, keys and waits follow it).
 // #38: backlog:clear-simulated removes the simulated local issues (filed in simulation) in one action.
 
 const path = require('path');
 const backlog = require('../../domains/backlog/backlog');
+const issueFiling = require('../../domains/backlog/issue-filing');
 const localBacklog = require('../../domains/backlog/local-backlog');
 const refreshes = require('../../domains/backlog/backlog-refresh');
 const simulation = require('../../engine/simulation');
@@ -60,6 +62,14 @@ module.exports = (ctx) => {
     fn(id);
     return current(id);
   };
+  // #746 a new local issue as one planned item at the end of the stage `stageId` (the project's default workflow), the
+  // stage's ids and run states kept (roadmap.saveStages, as the Plan sign-off's "next stage" does)
+  const placeOnStage = (id, roadmap, stageId, issue) => {
+    const ref = { number: issue.number, title: issue.title, url: issue.url || null, ...(issue.local ? { local: true } : {}) };
+    const workflow = projects.projectDefaultWorkflow(projectOf(id) || {});
+    const stages = roadmap.stages.map((s) => (s.id === stageId ? { ...s, items: [...s.items, { workflow, issues: [ref] }] } : s));
+    roadmaps.saveStages(ctx.ws.backlog, id, stages, { issues: [ref] });
+  };
   // #35: which of `numbers` are local issues (archived and restored in the workspace) and which are the platform's.
   // #207: by issue key ("L-<n>" a local issue; a bare number the platform's, else the local one, issueKeyOf)
   const splitLocal = (id, numbers) => {
@@ -80,6 +90,10 @@ module.exports = (ctx) => {
       ...(simulate || simulation.simulationOnly() ? { exec: async () => '' } : {}),
     };
   };
+  // #618: the issues' texts of the roadmap's items not started yet, by item id, as a sync refreshes them (refreshCopies)
+  const plannedTexts = (id) => new Map(roadmaps.readRoadmap(ctx.ws.backlog, id).stages.flatMap((s) => s.items)
+    .filter((x) => !x.runId && !RoadmapModel.isFinished(x))
+    .map((x) => [x.id, JSON.stringify(RoadmapModel.itemIssues(x).map((i) => i.body || ''))]));
   const progress = new Map(); // #781: project id → the sync in progress: { source, what, read, total }
   // #845 E2E hook, simulation only: CRAFTORIO_E2E_ISSUES_FAIL=disabled|network makes any project the GitHub repository
   // e2e-owner/<its folder's name> whose issue reads fail as gh does (Issues turned off, or no network); null otherwise
@@ -104,11 +118,13 @@ module.exports = (ctx) => {
       params: ['projectId'],
       schema: { params: ON_PROJECT, result: BACKLOG },
       fn: ({ projectId }) => {
-        ctx.checkWaitingPrs(project(projectId));
         // #845 E2E hook: the project stands for a GitHub repository never read yet, so there is no cache (null, as before
         // a first sync) and the reader syncs, which fails as gh does; a local import alone would answer its local backlog
         if (e2eIssuesFail(projectOf(projectId)) && !backlog.readBacklog(ctx.ws.backlog, project(projectId))?.syncedAt) return null;
-        return current(projectId);
+        return ctx.whenRoadmapRead(projectId, () => {
+          ctx.checkWaitingPrs(project(projectId));
+          return current(projectId);
+        });
       },
     },
     // #491: the Roadmap's live reloads read only what changes while runs go (packages/engine/domains/backlog/backlog.js backlogState)
@@ -151,12 +167,14 @@ module.exports = (ctx) => {
         // #35: no repository, no platform: the local backlog as it is (no git fetch, no PR read)
         if (!proj.repo && !e2e) return current(id);
         progress.set(id, { source, what: 'issues', read: 0, total: null });
+        const before = plannedTexts(id);
         try {
           const [data] = await Promise.all([
             backlog.syncBacklog({ dir: ctx.ws.backlog, project: proj, platform: asked, followed: !!followed, onProgress: (p) => progress.set(id, { source, ...p }), ...e2e }),
             ctx.refreshLocal(projectId).catch((e) => console.error('local status:', e.message)),
           ]);
-          await ctx.syncWaitingPrs(id); // #797
+          const changed = [...plannedTexts(id)].some(([item, text]) => before.has(item) && before.get(item) !== text);
+          await ctx.syncWaitingPrs(id, { changed }); // #797
           return ctx.withIssueRuns(data);
         } finally {
           progress.delete(id);
@@ -195,8 +213,8 @@ module.exports = (ctx) => {
     // false = the watcher failed, the screen polls while visible
     { event: 'backlog:changed', method: 'onBacklogChanged' },
     // #465: the base check (#405) started or ended ({ projectId, status: waiting | running | green | red | error,
-    // commit, log, startedAt, endedAt, failures, error, message, holder }, areas/base-health.js; #527:
-    // waiting = for the machine's suite slot); its log opens in a 'base-check' terminal
+    // commit, log, startedAt, endedAt, failures, error, message, holder, place, ahead }, areas/base-health.js; #527:
+    // waiting = for the machine's suite slot, #645 at `place` in its line, after `ahead`); its log opens in a 'base-check' terminal
     { event: 'baseCheck:changed', method: 'onBaseCheckChanged' },
     {
       channel: 'baseCheck:state',
@@ -321,15 +339,38 @@ module.exports = (ctx) => {
     },
     // #35: the local backlog of a project with no remote (packages/engine/domains/backlog/local-backlog.js): New issue,
     // edit and close write to the workspace (simulation-only too: nothing leaves the machine); each answers the Backlog
+    // #746 three optional params (the Documents screen creates a signed plan's issues with them, one call each):
+    // `parent` an epic's number (the epic itself: a call with the `epic` label and no parent), kept in the local issue
+    // as its sub-issue link; `stage` a Roadmap stage id, the new issue placed there as a planned item (the project's
+    // default workflow); `key` a stable key (`<item>/<plan step>`), a second call with it answers the issue already
+    // created and writes nothing. Without them, as before. A project with a remote (outside simulation) files the issue
+    // on its platform (epics.js createIssue: GitHub's sub-issue link, GitLab's epic::<slug> label and "Part of #n" line; the keys kept in
+    // <backlog>/<project>.created-keys.json); the outside sessions' guard still refuses that (control/index.js).
+    // The answer: the Backlog plus `created` ({ number, title, url, local? }), the issue made or found by its key.
     {
       channel: 'backlog:create-issue',
       method: 'createBacklogIssue',
-      params: ['projectId', 'title', 'body', 'labels'],
-      schema: { params: args({ projectId: PROJECT_ID, title: STRING, body: nullable(STRING), labels: nullable(listOf(STRING)) }, ['projectId', 'title']), result: BACKLOG },
-      fn: ({ projectId, title, body, labels }) => localChange(projectId, (id) => {
-        const taken = (backlog.readBacklog(ctx.ws.backlog, id)?.issues || []).map((i) => i.number);
-        localBacklog.createLocalIssue(ctx.ws.backlog, id, { title, body: body || '', labels: labels || [], taken });
-      }),
+      params: ['projectId', 'title', 'body', 'labels', 'parent', 'stage', 'key'],
+      schema: {
+        params: args({
+          projectId: PROJECT_ID, title: STRING, body: nullable(STRING), labels: nullable(listOf(STRING)),
+          parent: nullable(ISSUE_NUMBER), stage: nullable(STRING), key: nullable(STRING),
+        }, ['projectId', 'title']),
+        result: BACKLOG,
+      },
+      fn: async ({ projectId, title, body, labels, parent, stage, key }) => {
+        const id = project(projectId);
+        const proj = projectOf(id);
+        if (!proj) throw clientError(`Project not found: ${projectId}`);
+        const before = stage ? roadmaps.readRoadmap(ctx.ws.backlog, id) : null;
+        if (stage && !before.stages.some((s) => s.id === stage)) throw clientError(`Roadmap stage not found: ${stage}`);
+        const { known, created } = await issueFiling.create({
+          dir: ctx.ws.backlog, projectId: id, target: platformTarget(id), remote: !!proj.repo && !simulation.simulationOnly(),
+          title, body, labels, parent, key,
+        });
+        if (stage && !known) placeOnStage(id, before, stage, created);
+        return { ...current(id), created };
+      },
     },
     {
       channel: 'backlog:update-issue',

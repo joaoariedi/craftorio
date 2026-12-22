@@ -86,7 +86,7 @@ function appEnv(scratch, { theme, size, now, mockDelayScale = 0.02, extra = {} }
 async function screenshotSlot(take) {
   if (!take) return { release() {} };
   return machineSlot.acquireSlot('screenshot', {
-    dir: machineSlot.machineSlotDir(), holder: 'e2e', onWait: (h) => console.log(`e2e: waiting for the screenshot slot (pid ${h?.pid ?? '?'})`),
+    dir: machineSlot.machineSlotDir(), holder: 'e2e', onWait: (h, queue) => console.log(`e2e: waiting for the screenshot slot (pid ${h?.pid ?? '?'}): ${machineSlot.lineText(queue)}`),
   });
 }
 

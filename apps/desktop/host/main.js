@@ -7,6 +7,10 @@
 // #355: a closed console (the launching terminal, a redirected output gone) never crashes the app
 require('./console-pipe').ignoreBrokenPipe();
 require('@craftorio/engine/domains/workspace/legacy-env'); // MULTIAGENT_* → CRAFTORIO_* for scripts and shells written before the rename (T2b)
+// #1006: before every other engine module, so a failure from here on is recorded
+require('@craftorio/engine/domains/events').startEvents({
+  identity: () => require('@craftorio/engine/domains/machine/engine-guard').instanceIdentity(),
+});
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -37,7 +41,7 @@ const {
   createMockupsWindow,
   serveMockup,
 } = require('./mockups-window');
-const { resolveCommand } = require('@craftorio/engine/engine/providers');
+const { resolveCommand, warmLoginShellPath } = require('@craftorio/engine/engine/providers');
 const {
   externalTerminal,
   NO_TERMINAL,
@@ -45,6 +49,7 @@ const {
 } = require('./external-terminal');
 const { pathKey } = require('@craftorio/engine/domains/machine/platform-paths');
 const { psQuote } = require('@craftorio/engine/domains/machine/shell');
+const { recordFailure } = require('@craftorio/shared/event-record');
 const I18n = require('@craftorio/shared/i18n');
 const { t } = I18n;
 const workspace = require('@craftorio/engine/domains/workspace/workspace');
@@ -179,6 +184,7 @@ async function createAccount() {
   auth.onChange((s) => broadcast('auth:changed', s));
 }
 
+warmLoginShellPath(); // #657: the login shell's PATH while the window opens, not inside the first channel that looks for a CLI
 const service = createService({
   host: {
     trashItem: (p) => shell.trashItem(p),
@@ -648,6 +654,9 @@ app.whenReady().then(async () => {
   const touchAccount = () => auth.refresh().catch((e) => console.error('account:', e.message));
   touchAccount();
   setInterval(touchAccount, 24 * 60 * 60 * 1000).unref();
+}).catch((e) => {
+  // #1006: recorded, and thrown again as before
+  throw recordFailure(e, { name: 'engine.startup.failed', module: 'transport' });
 });
 app.on('window-all-closed', () => {
   if (remoteMode) return app.quit();

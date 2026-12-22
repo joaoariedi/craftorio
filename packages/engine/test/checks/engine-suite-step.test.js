@@ -479,14 +479,15 @@ test('runSuite with files: runs the filtered command, reports scope files, recor
   assert.equal(fs.existsSync(history.file), false);
 });
 
-test('runSuite with files: an empty list passes without running anything', async (t) => {
+// #578: nothing was tested, so the round is not a pass
+test('runSuite with files: an empty list runs nothing and is not_run, saying why nothing was selected', async (t) => {
   const runDir = tmp(t);
   const cwd = tmp(t);
   const run = async () => { throw new Error('the command must not run'); };
   const out = await runSuite({ command: 'npm test', cwd, runDir, round: 1, run, files: [], selection: { why: 'no test reaches the 1 changed file(s)', files: [] } });
-  assert.equal(out.status, 'pass');
+  assert.equal(out.status, 'not_run');
   assert.equal(out.scope, 'files');
-  assert.match(out.message, /No test file to run in round 1: no test reaches the 1 changed file\(s\)\./);
+  assert.match(out.message, /no test reaches the 1 changed file\(s\)/);
 });
 
 test('runSuite with files: a command that cannot take files runs whole and says so in selection.why', async (t) => {

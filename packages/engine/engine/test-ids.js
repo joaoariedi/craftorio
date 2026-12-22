@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 // #80, #57: what a UI file is (the `ui_files` filter, the project's UI folders, the result summary)
 const {
+  NON_UI_DIRS,
   normFolder,
   screenNotReviewed,
   STYLE_FILE,
@@ -26,14 +27,11 @@ const {
 const DEFAULT_STEPS = 'features/steps';
 const DEFAULT_RENDERER = 'src/renderer';
 const STEP_EXTS = ['.js', '.cjs', '.mjs', '.ts'];
-const RENDERER_EXTS = ['.cjs', '.html', '.js', '.jsx', '.mjs', '.svelte', '.ts', '.tsx', '.vue'];
+const RENDERER_EXTS = ['.astro', '.cjs', '.cshtml', '.ejs', '.erb', '.handlebars', '.hbs', '.html', '.js', '.jsp', '.jsx', '.mjs', '.php', '.razor', '.svelte', '.ts', '.tsx', '.twig', '.vue'];
 // .test-output: the tests' own scratch (copies of the repository a test plants and removes, Playwright's
 // artifacts): never the project's sources, and a copy being written or deleted made the v1.5.0 Mac build read
 // a file that was gone (visual-baselines.js walks the whole repository)
 const SKIPPED_DIRS = new Set(['.git', '.test-output', 'node_modules']);
-// #80: the folders that hold no UI of a project (builds, tests, docs, tooling): skipped when its UI
-// folders are looked for (domains/project/project-run-defaults.js) and when the renderer is the root
-const NON_UI_DIRS = new Set(['.craftorio', '.git', '.github', '.multiagent', 'build', 'coverage', 'dist', 'docs', 'e2e', 'features', 'node_modules', 'out', 'target', 'test', 'tests', 'vendor']);
 
 // The unique static ids of `getByTestId(...)` in a source text, in order of first use.
 function testIdsUsed(source) {

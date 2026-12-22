@@ -11,6 +11,8 @@
   const LIST_PAGES = [1, 2, 3, 4];
   const LIST_PAGE_SIZE = 25;
   const cmd = (args) => ({ cli: 'glab', args });
+  // #938: a repository path in a Markdown link: each segment encoded, the parentheses too
+  const linkPath = (file) => String(file).split('/').map((s) => encodeURIComponent(s).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/');
   // the catalog's helper, at call time (in the browser i18n.js loads after this file)
   const t = (...a) => (typeof module === 'object' && module.exports ? require('../i18n') : root.I18n)?.t(...a) ?? a[0];
   // The pipeline states. The one copy (#812): the engine's probes.js and run-pr.js use them too.
@@ -102,12 +104,18 @@
     epics: 'labels',
     get epicHelp() { return t('platform.gitlab.epic_help'); },
     readsLabels: false,
+    // a claim on a shared pool (packages/engine/domains/backlog/claims.js) is the label only
+    claimAssignsIssues: false,
     // #230: no "request changes" review from the app (the MRs screen hides the choice, the engine refuses it)
     requestsChanges: false,
     closeReason: null,
     actionsQuota: false,
     // #285: the release flow's pipeline file (packages/engine/domains/releases/release-flow-templates.js)
     releasePipeline: '.gitlab-ci.yml',
+    // #787: the CI file a hotfix's verification starts by hand (any pipeline can), and the argv that starts it
+    ciFile: () => '.gitlab-ci.yml',
+    ciDispatchable: () => true,
+    ciDispatchArgv: ({ ref }) => ['glab', 'ci', 'run', '--branch', ref],
     // the pipeline states and an MR's card lines (#812: one copy, used by the engine's probes.js and run-pr.js)
     GL_FAILED,
     GL_PENDING,
@@ -123,8 +131,15 @@
     retargetHint: ({ number, base }) => `glab mr update ${number || '<its MR>'} --target-branch ${base}`, // i18n-ignore
 
     // ---- a repository ({ host, path }: packages/engine/domains/backlog/issues.js parseRepoUrl)
-    cliTarget: ({ host, path }) => (host === OWN_HOST ? path : `https://${host}/${path}`),
+    cliTarget: ({ host, path }, { explicitHost = false } = {}) => (host === OWN_HOST && !explicitHost ? path : `https://${host}/${path}`),
     apiHostArgs: ({ host }) => (host === OWN_HOST ? [] : ['--hostname', host]),
+
+    deploymentCommand: ({ host, path }, page) => gitlab.projectApiCommand({ host, repo: path }, `deployments?status=success&order_by=id&sort=desc&per_page=100&page=${page}`),
+    deploymentEnvironmentsCommand: ({ host, path }) => gitlab.projectApiCommand({ host, repo: path }, 'environments?per_page=100'),
+    deploymentCommitsCommand: ({ host, path }, branch, count) => gitlab.projectApiCommand({ host, repo: path }, `repository/commits?ref_name=${encodeURIComponent(branch)}&per_page=${count}`),
+    deploymentPullsCommand: ({ host, path }) => gitlab.projectApiCommand({ host, repo: path }, 'merge_requests?order_by=updated_at&sort=desc&per_page=5'),
+    deploymentCommentsCommand: ({ host, path }, number) => gitlab.projectApiCommand({ host, repo: path }, `merge_requests/${number}/notes?sort=desc&per_page=100`),
+    deploymentChecksCommands: ({ host, path }, ref) => [gitlab.projectApiCommand({ host, repo: path }, `repository/commits/${encodeURIComponent(ref)}/statuses?per_page=100`)],
     issuesUrl: ({ host, path }) => `https://${host}/${path}/-/issues/`,
     issueUrl: (base, number) => `${base}/-/issues/${number}`,
     // #845: where the project's Issues are turned on again
@@ -132,6 +147,13 @@
     // a file of the default branch (#486): the repository files API (raw text), else a public raw read
     fileCommand: ({ host, path }, file) => cmd(['api', ...gitlab.apiHostArgs({ host }), `projects/${encodeURIComponent(path)}/repository/files/${encodeURIComponent(file)}/raw?ref=HEAD`]),
     rawFileUrl: ({ host, path }, file) => `https://${host}/${path}/-/raw/HEAD/${file}`,
+    // #938: a file at a commit, for a signed-in member of a private project too, and a file's link read back
+    // → { host, path, ref, file } (`ref`: its first segment, a branch's slashes stay in `file`)
+    pinnedFileUrl: ({ host, path }, { commit, file }) => `https://${host || OWN_HOST}/${path}/-/raw/${commit}/${linkPath(file)}`,
+    parseFileUrl: (url) => {
+      const m = /^https?:\/\/([^/@]+)\/(.+?)\/-\/(?:blob|raw)\/([^/]+)\/(.+)$/i.exec(String(url || '').replace(/[?#].*$/, ''));
+      return m ? { host: m[1].toLowerCase(), path: m[2], ref: m[3], file: m[4] } : null;
+    },
     // #274: the project's releases (`glab api`, read a page at a time by packages/engine/domains/releases/release-import.js)
     // and one of them as { tag, name, date, notes, prerelease (an upcoming release), draft, url }
     releasesRoute: ({ path }) => `projects/${encodeURIComponent(path)}/releases`,
@@ -188,6 +210,7 @@
     // ---- labels: GitLab creates a missing label itself, so none is read or created first
     labelListCommand: () => null,
     labelCreateCommand: () => null,
+    missingLabel: () => null, // glab creates the labels an issue names
     parseLabelNames: (out) => JSON.parse(out || '[]').map((l) => l.name),
 
     // ---- merge requests
@@ -195,6 +218,8 @@
     olderCli: () => false,
     // #845: the project has Issues turned off (a setting, not a failed read)
     issuesDisabled: (message) => /issues? feature is disabled|issues are disabled/i.test(String(message || '')),
+    // #621: every GitLab project can have a draft merge request
+    draftsUnavailable: () => false,
     // → { number, title, url, draft, body, closing: issue numbers }
     parseRequests: (out) => JSON.parse(out || '[]').map((m) => ({
       number: m.iid, title: m.title, url: m.web_url, draft: !!(m.draft || m.work_in_progress), body: m.description, closing: [],
@@ -206,12 +231,29 @@
     requestBodyCommand: (t) => gitlab.requestViewCommand(t),
     parseRequestBody: (out) => String(JSON.parse(out || '{}').description ?? ''),
     requestBodySaveCommand: (t, { file }) => gitlab.projectApiCommand({ ...t, host: t.host || OWN_HOST }, `merge_requests/${t.id}`, ['-X', 'PUT', '-F', `description=@${file}`]),
+    // #616: an evidence image of the MR's description, uploaded to the project (POST projects/<path>/uploads, the
+    // company's GitLab through --hostname); parseEvidenceUpload → the link it answered, null without one. The endpoint
+    // takes a multipart file, which `glab api -F file=@x` never sends (it sends the file's text as a field): `form` is
+    // the multipart/form-data body the caller wrote for `file` with `boundary` (run/pr-evidence.js uploadForm)
+    evidenceUploadCommand: (t, { file, form = `${file}.form`, boundary = 'craftorio-evidence' }) => gitlab.projectApiCommand({ ...t, host: t.host || OWN_HOST }, 'uploads',
+      ['-X', 'POST', '-H', `Content-Type: multipart/form-data; boundary=${boundary}`, '--input', form]),
+    parseEvidenceUpload(out, t) {
+      let r;
+      try { r = JSON.parse(String(out || '')); } catch { return null; }
+      const host = t?.host || OWN_HOST;
+      if (r && typeof r.full_path === 'string' && r.full_path) return `https://${host}${r.full_path.startsWith('/') ? '' : '/'}${r.full_path}`;
+      if (r && typeof r.url === 'string' && r.url && t?.repo) return `https://${host}/${t.repo}${r.url.startsWith('/') ? '' : '/'}${r.url}`;
+      return null;
+    },
     // #810: the merge from the app is a merge commit (no --squash / --rebase); GitLab has no merge that ignores
     // the approval rules (admin → null)
     requestMergeCommand: (t, { admin = false, deleteBranch = false } = {}) => (admin ? null
       : cmd(['mr', 'merge', String(t.id), '--repo', `https://${t.host}/${t.repo}`, '--yes', ...(deleteBranch ? ['--remove-source-branch'] : [])])),
     // #588: a version's merge request from the work branch to the production branch, run in the clone (its origin)
-    requestCreateCommand: ({ head, base, title, body = '' }) => cmd(['mr', 'create', '--source-branch', head, '--target-branch', base, '--title', title, '--description', body, '--yes']),
+    // #621: a draft by default (ready once its whole pipeline passed); draft: false opens it ready
+    requestCreateCommand: ({ head, base, title, body = '', draft = true }) => cmd(['mr', 'create', '--source-branch', head, '--target-branch', base, '--title', title, '--description', body, ...(draft ? ['--draft'] : []), '--yes']),
+    // #621: the run's draft marked ready once its pipeline passed (engine/run/pr-draft.js)
+    requestReadyCommand: (t) => cmd(['mr', 'update', String(t.id), '--repo', `https://${t.host}/${t.repo}`, '--ready']),
     // #422: the run's auto-merge, with the project's method (squash → --squash, rebase → --rebase, merge: neither;
     // anything else a squash); native: merge when the pipeline succeeds (--auto-merge)
     autoMergeCommand: (t, { method = 'squash', native = false } = {}) => cmd(['mr', 'merge', String(t.id), '--repo', `https://${t.host}/${t.repo}`, '--yes',
@@ -221,6 +263,7 @@
     // #230: the MRs screen's detail and review actions on one MR (t: parseTargetUrl's { host, repo, id }): a route of
     // the MR's project through `glab api` (its full path encoded, --hostname for a self-hosted server)
     projectApiCommand: (t, route, extra = []) => cmd(['api', ...gitlab.apiHostArgs({ host: t.host }), `projects/${encodeURIComponent(t.repo)}/${route}`, ...extra]),
+    deploymentsCommand: ({ host, path }, limit) => gitlab.projectApiCommand({ host, repo: path }, `deployments?per_page=${limit}&order_by=id&sort=desc`, host === OWN_HOST ? ['--hostname', host] : []),
     // a note in a discussion (a reply: the screen's and the run's, run-pr.js replyToFixed)
     // (the discussion's id encoded: a free text from the channel never changes the route)
     discussionReplyCommand: (t, discussion, text) => gitlab.projectApiCommand(t, `merge_requests/${t.id}/discussions/${encodeURIComponent(discussion)}/notes`, ['-X', 'POST', '-f', `body=${text}`]),
@@ -233,6 +276,11 @@
     // (plain text: read through the runner, never parsed as JSON) and a job's retry (a write)
     pipelineJobsCommand: (t, pipeline) => gitlab.projectApiCommand(t, `pipelines/${Number(pipeline)}/jobs?per_page=100`),
     jobTraceCommand: (t, job) => gitlab.projectApiCommand(t, `jobs/${Number(job)}/trace`),
+    // #639: when a failed job's trace comes back empty (engine/check-logs.js readFailedJob): the job itself
+    // ({ name, failure_reason, pipeline: { id } }) and its pipeline's test report (the JUnit reports GitLab parsed from
+    // the jobs' artifacts: { test_suites: [{ name, test_cases: [{ status, name, classname, file, system_output }] }] })
+    jobCommand: (t, job) => gitlab.projectApiCommand(t, `jobs/${Number(job)}`),
+    pipelineTestReportCommand: (t, pipeline) => gitlab.projectApiCommand(t, `pipelines/${Number(pipeline)}/test_report`),
     jobRetryCommand: (t, job) => gitlab.projectApiCommand(t, `jobs/${Number(job)}/retry`, ['-X', 'POST']),
     // a job's status → its check bucket (pass | fail | pending | skipping): a manual job that was not played and a
     // skipped one did not run (skipping)
@@ -284,12 +332,13 @@
     searchCommand: ({ target, query, state, limit }) => cmd(['issue', 'list', '--repo', target, ...(query ? ['--search', query] : []), ...(state === 'open' ? [] : [`--${state}`]), '--per-page', String(limit), '--output', 'json']),
     viewCommand: (target, n) => cmd(['issue', 'view', n, '--repo', target, '--output', 'json']),
     labelsCommand: (target, limit) => cmd(['label', 'list', '--repo', target, '--per-page', String(limit), '--output', 'json']),
-    // the CI's recent pipelines, read by an analysis seed that declares the need (#360)
-    ciRunsCommand: ({ target, limit }) => cmd(['api', `projects/${encodeURIComponent(target)}/pipelines?per_page=${Number(limit) || 20}`]),
+    // the CI's recent pipelines, read by an analysis seed that declares the need (#360); #613 `ref`: only a tag's or branch's
+    ciRunsCommand: ({ target, limit, ref = '' }) => cmd(['api', `projects/${encodeURIComponent(target)}/pipelines?per_page=${Number(limit) || 20}${ref ? `&ref=${encodeURIComponent(ref)}` : ''}`]),
+    // #1103: `sha` the commit the pipeline tested (the gate's evidence pack ties CI to it), null when not given
     parseCiRuns: (text) => {
       let list;
       try { list = JSON.parse(String(text || '')); } catch { return []; }
-      return Array.isArray(list) ? list.map((p) => ({ id: p.id, name: p.ref || null, status: p.status, conclusion: null, createdAt: p.created_at, updatedAt: p.updated_at, url: p.web_url })) : [];
+      return Array.isArray(list) ? list.map((p) => ({ id: p.id, name: p.ref || null, status: p.status, conclusion: null, createdAt: p.created_at, updatedAt: p.updated_at, url: p.web_url, sha: p.sha || null })) : [];
     },
 
     // ---- the signed-in account's repositories (#669, the wizard's list under the repository field)
@@ -307,7 +356,7 @@
     // ---- the push permission and the owner's fork (#738, the onboarding's Fork + PR)
     // a project is named by its full path (subgroups kept)
     subgroups: true,
-    repoInfoCommand: (path) => cmd(['api', `projects/${encodeURIComponent(path)}`]),
+    repoInfoCommand: (path, host = OWN_HOST) => cmd(['api', ...gitlab.apiHostArgs({ host }), `projects/${encodeURIComponent(path)}`]),
     // the access level that may push: Developer (30) or more (parsePush; #811 run-pr.js, a comment's author)
     WRITE_LEVEL: 30,
     // `glab api` → the project's member `id` (its groups' members too): { access_level }
@@ -329,13 +378,14 @@
     // #422: GitLab's project answer does not say reliably whether merge when the pipeline succeeds is usable: the
     // run merges directly
     parseAutoMergeAllowed: () => false,
-    userCommand: () => cmd(['api', 'user']),
+    userCommand: (host = OWN_HOST) => cmd(['api', ...gitlab.apiHostArgs({ host }), 'user']),
     parseUser: (info) => info?.username,
+    forkParentPath: (info) => info?.forked_from_project?.path_with_namespace,
     // the project info is a fork of the project `name` (its full path)
-    isForkOf: (info, name) => info?.forked_from_project?.path_with_namespace === name,
+    isForkOf: (info, name) => gitlab.forkParentPath(info) === name,
     repoWebUrl: (info) => info?.web_url || null,
     // `glab repo fork` does not print the fork's URL: the caller reads the project again
-    forkCommand: (name) => cmd(['repo', 'fork', name, '--clone=false']),
+    forkCommand: (name, host = OWN_HOST) => cmd(['repo', 'fork', gitlab.cliTarget({ host, path: name }), '--clone=false']),
     parseForkUrl: () => null,
 
     // ---- git's push access (#79, workspace.js pushableUrl / checkPushAccess): glab has no command that sets

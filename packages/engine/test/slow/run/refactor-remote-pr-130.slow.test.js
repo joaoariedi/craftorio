@@ -87,7 +87,8 @@ test.describe('#130 refactor.yaml whole mock runs, by mode', { concurrency: true
   test('#130 refactor.yaml (local): an approved refactor still ends with the local merge, no PR step', { timeout: 180000 }, async (t) => {
     const { transitions, visited, finished } = await runRefactor(t, { mode: 'local' });
     assert.equal(finished?.status, 'success', `${finished?.error || ''} ${transitions.join(' ')}`);
-    assert.equal(transitions.at(-1), 'review>end', transitions.join(' '));
+    // #690: the local merge goes to push_main, which pushes only when push_after_merge is on (off here)
+    assert.deepEqual(transitions.slice(-2), ['review>push_main', 'push_main>end'], transitions.join(' '));
     assert.deepEqual(['ci', 'pr_monitor'].filter((id) => visited.includes(id)), []);
   });
 });

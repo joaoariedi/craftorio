@@ -251,6 +251,11 @@
     // #799: "You've hit your weekly limit"; "You've hit your 5-hour limit · resets 5:40pm (America/Sao_Paulo)"
     quotaPattern: /\blimit reached\b|you['’]ve hit your (?:[\w-]+ )?limit/i,
     usageLimitMessage: 'Claude AI usage limit reached|1760227200',
+    // #900: "Not logged in · Please run /login", "API Error: 401 …authentication_error… OAuth token has expired"
+    signInPattern: /authentication_error|oauth (?:token|session) (?:has )?expired|not logged in|please run \/login/i,
+    // #785: an answer cut by the output limit (CLAUDE_CODE_MAX_OUTPUT_TOKENS): "API Error: Claude's response
+    // exceeded the 8192 output token maximum"; the engine retries it once asking for a shorter answer
+    outputLimitPattern: /response exceeded the \d+ output token maximum/i,
     // #312: when the limit resets (epoch ms), read from its message, or null: "…|<epoch s>", or
     // "resets 3pm" (the next 15:00, local)
     quotaReset: (message, now = Date.now()) => {
@@ -262,6 +267,12 @@
     },
     // #312: the variable that gives the CLI its config folder (one account per folder)
     configDirEnv: 'CLAUDE_CONFIG_DIR',
+    // #910: on macOS its sign-in is in the login Keychain, not in that folder: one account there
+    macKeychainSignIn: true,
+    consoleApi: {
+      creditRejection: /credit balance is too low|insufficient[_ ]credits?\b/i,
+      billingUrl: 'https://platform.claude.com/spending/billing',
+    },
     costReported: true,
     installNote: 'then run `claude` once to log in',
     // its conversations: <config>/projects/<project>/<id>.jsonl (packages/engine/domains/cli/cli-sessions.js, packages/engine/domains/local/local-usage.js)

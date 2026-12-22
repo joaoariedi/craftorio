@@ -6,8 +6,9 @@
 // (repeated ones get -2, -3…). states(list, facts) → { [id]: 'changes' | 'decisions' | 'reviewed' | 'to-read' |
 // null } from real facts only (facts.changes: the line ranges unreviewed changes touched; facts.reviewed: the ids
 // marked reviewed; either undefined when not known): a state that cannot be told is null, never guessed.
+// span(list, ids) → { start, end, first, last } | null: whole sections from the first to the last of `ids` (#808).
 // Pure, no DOM and no DocModel (its slug and fence rules are mirrored here: the Node tests load this file alone).
-// Browser: window.DocsSections; Node: module.exports (split, states).
+// Browser: window.DocsSections; Node: module.exports (split, span, states).
 (function (root) {
   'use strict';
 
@@ -73,7 +74,17 @@
     return out;
   }
 
-  const api = { split, states };
+  // #808 the lines of whole sections of split(md), from the first to the last of `ids` (a note that moves text between
+  // them): { start, end, first, last } (first / last: their indexes), null when one of them is not there
+  function span(list, ids) {
+    const at = (ids || []).map((id) => (list || []).findIndex((s) => s.id === id));
+    if (!at.length || at.some((k) => k < 0)) return null;
+    const first = Math.min(...at);
+    const last = Math.max(...at);
+    return { start: list[first].start, end: list[last].end, first, last };
+  }
+
+  const api = { split, span, states };
   if (typeof module === 'object' && module.exports) { module.exports = api; return; }
   root.DocsSections = api;
 })(typeof window !== 'undefined' ? window : globalThis);

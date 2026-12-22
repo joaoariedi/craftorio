@@ -6,7 +6,7 @@
 //
 // What the Run screen exposes (the renderer's contract for these steps):
 // - data-testid="pr-monitor-card": the PR monitor's card on the run while it waits on the PR.
-// - data-testid="pr-monitor-link": on the card, href = the PR's URL, its text has "#<number>".
+// - data-testid="pr-open-link": inside Details, href = the PR's URL, pr-banner-number has "#<number>".
 // - one line per check, each with its label and its state:
 //   data-testid="pr-monitor-ci"         "CI": passed / failed (the job) / running / does not run on PRs
 //   data-testid="pr-monitor-review"     "Review": approved / changes requested by <who> / approvals missing
@@ -33,7 +33,9 @@ const PR_FILE = 'pull-request.json'; // the file name roadmap-waiting-merge.step
 const MONITOR_TIMEOUT = 150000;
 const READ_TIMEOUT = 60000;
 
-const LINES = { CI: 'pr-monitor-ci', Review: 'pr-monitor-review', Conflicts: 'pr-monitor-conflicts', Comments: 'pr-monitor-comments', Result: 'pr-monitor-result' };
+// #621: NEW data-testid="pr-monitor-state", the line "State": the pull request's state, "draft, testing" or
+// "ready", and when it opened ready, why (no CI on pull requests: where it was tested, "tested on this computer")
+const LINES = { State: 'pr-monitor-state', CI: 'pr-monitor-ci', Review: 'pr-monitor-review', Conflicts: 'pr-monitor-conflicts', Comments: 'pr-monitor-comments', Result: 'pr-monitor-result' };
 
 const card = (page) => page.getByTestId('pr-monitor-card').filter({ visible: true }).first();
 
@@ -81,16 +83,25 @@ Given('the pull request #{int} on the platform has the job {string} failed, chan
 Then('the run waits in the PR monitor of the pull request #{int}', async ({ e2e }, number) => {
   const page = e2e.window;
   await expect(card(page)).toBeVisible({ timeout: MONITOR_TIMEOUT });
-  const link = card(page).getByTestId('pr-monitor-link');
-  await expect(link).toHaveAttribute('href', new RegExp(`/pull/${number}$`));
-  await expect(link).toContainText(`#${number}`);
+  const banner = card(page);
+  await expect(banner.getByTestId('pr-banner-number')).toContainText(`#${number}`);
+  const details = banner.getByTestId('pr-banner-details');
+  if (await details.getAttribute('aria-expanded') !== 'true') await details.click();
+  await expect(banner.getByTestId('pr-open-link')).toHaveAttribute('href', new RegExp(`/pull/${number}$`));
   await expect(runScreenStatus(page)).toHaveAttribute('data-status', 'running');
 });
 
-// the line carries its label and its state (the state's words in the scenario: a job, a person, a number)
 Then('the PR monitor shows {string} for {string}', async ({ e2e }, value, name) => {
-  const line = lineOf(e2e.window, name);
-  await expect(line).toContainText(name, { timeout: READ_TIMEOUT });
+  const banner = card(e2e.window);
+  if ((name === 'Conflicts' && value === 'none') || (name === 'Comments' && value === '0')) {
+    const status = banner.getByTestId('pr-info-' + name.toLowerCase());
+    await expect(status).toHaveAccessibleName(name === 'Comments' ? /0 unanswered/ : /No conflicts/);
+    await expect(lineOf(e2e.window, name)).toHaveCount(0);
+    return;
+  }
+  const line = name === 'State' ? banner.getByTestId('pr-ready-detail') :
+    name === 'CI' && value === 'unit-tests' ? banner.getByTestId('pr-check-failure').filter({ hasText: value }).first() :
+      lineOf(e2e.window, name);
   await expect(line).toContainText(value, { timeout: READ_TIMEOUT });
 });
 
@@ -104,7 +115,7 @@ Then('the PR monitor\'s result is not {string}', async ({ e2e }, text) => {
 Then('the run offers no Approve', async ({ e2e }) => {
   const page = e2e.window;
   await expect(page.getByTestId('run-gate').filter({ visible: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Approve\b/ }).filter({ visible: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Approve$/ }).filter({ visible: true })).toHaveCount(0);
 });
 
 Then('the PR monitor says the pull request could not be read: {string}', async ({ e2e }, reason) => {

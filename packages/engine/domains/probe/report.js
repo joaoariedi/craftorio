@@ -11,7 +11,9 @@
 //   says why and never a run's words (a round, its log); a tool missing on this computer says where it comes from
 //   (step-outcome.js installHint) and is not the project's fault; `waited_ms` is the time in the machine's queue,
 //   apart from `duration_ms`. A break is { file, description, noticed: true | false | null }: null when the tests
-//   could not run before it (nobody could notice: never counted as unnoticed).
+//   could not run before it (nobody could notice: never counted as unnoticed). #627: each row keeps `tries`, how many commands it took
+//   (a report saved before has none). #1139: a row that did not work and has a `failure_kind` (step-outcome.js:
+//   environment | code | unknown) also gives `failure_kind`, `evidence` (one line) and `recovery` (the next step).
 // - breakNoticed(before, after): two suite results { status, failed }; noticed only with a new failure;
 // - canTryAgain(tries): another command is proposed only while no try passed and fewer than MAX_TRIES were made
 //   (workflows/probe.yaml's transitions repeat its limit: at most MAX_TRIES visits of a step);
@@ -21,6 +23,7 @@
 'use strict';
 
 const I18n = require('@craftorio/shared/i18n');
+const { recoveryOf } = require('@craftorio/shared/failure-kind.cjs');
 const { installHint } = require('./step-outcome');
 
 const MAX_TRIES = 3;
@@ -45,6 +48,19 @@ function whatToDo(s) {
   const advice = (WHAT_TO_DO[s.status] || WHAT_TO_DO.fail)(s);
   const why = String(s.why || (s.status === 'fail' && !s.broken?.length ? s.message || '' : '')).split(/\r?\n/)[0].trim();
   return why && s.status !== 'missing_tool' ? `${advice} ${I18n.t('engine.probe_why', { why })}` : advice;
+}
+
+// #1139: a failure's kind (environment | code | unknown), its evidence (the one line of the log, the missing tool)
+// and its recovery step: an environment failure is the machine's to fix, never a code change; unknown is never
+// called environment
+const KINDS = ['code', 'environment', 'unknown'];
+/** @param {any} s @param {string} what */
+function failureOf(s, what) {
+  const evidence = s.tool ? I18n.t('engine.failure_evidence_tool', { tool: s.tool }) : String(s.why || '').split(/\r?\n/)[0].trim();
+  const recovery = s.failure_kind === 'unknown'
+    ? recoveryOf('unknown', null, I18n.t('engine.failure_again_probe'))
+    : s.failure_kind === 'environment' && s.tool ? recoveryOf('environment', { reason: 'command_missing', tool: s.tool }, I18n.t('engine.failure_again_probe')) : what;
+  return { failure_kind: s.failure_kind, evidence, recovery };
 }
 
 /** @param {{ command?: string, status?: string }[]} tries */
@@ -80,10 +96,12 @@ function buildReport({ steps = [], broken_before = [], break: broken = null, sto
       status: s.status,
       worked,
       ...(s.status === 'not_asked' ? { asked: false } : {}),
+      tries: tries.length,
       duration_ms: Number(s.duration_ms) || 0,
       ...(waited > 0 ? { waited_ms: waited } : {}),
       ...(s.tool ? { tool: s.tool } : {}),
       what_to_do: what,
+      ...(!worked && KINDS.includes(s.failure_kind) ? failureOf(s, what) : {}),
     };
   });
   const unnoticed = broken?.file && broken.noticed === false ? [{ file: broken.file, description: broken.description || '' }] : [];

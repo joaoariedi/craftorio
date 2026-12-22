@@ -44,7 +44,7 @@ The orchestrator runs the project's whole test suite (`type: suite`, #177): comm
   that release run ends. The check takes the machine-wide `suite` slot (#527, like a run's
   whole-suite round, #455) before its `npm test` and frees it on every exit (green, red, error);
   while a run holds it the check waits, logs "base check waiting for the suite slot" in the server
-  log and shows `waiting` on the Roadmap's base-check card. Before the suite the checkout gets its
+  log and shows `waiting` and its place ([machine-slot.md](machine-slot.md)) on the Roadmap's base-check card. Before the suite the checkout gets its
   dependencies (#598, `depsFor` in `packages/engine/service/areas/base-health.js`): the shared cache
   when it serves the project (a workspaces monorepo included, #599), else the project's own install
   (`npm ci --no-audit --no-fund` for npm), its time and output in the check's log
@@ -84,10 +84,9 @@ The orchestrator runs the project's whole test suite (`type: suite`, #177): comm
   development workflow (`projects.projectDefaultWorkflow(p)`, #413, #790: the project's own, then its
   manifest's `default`, then its first build workflow, then `feature`; no global setting). A red or failed check notifies the owner.
   It never pushes, never answers a gate and never changes a running item. The Roadmap bar shows
-  "N known failures on the base" (`backlog:get` `baseFailures`). The
-  suite gets a shell-like env (`suiteEnv`: no Electron/npm/inspector variables, no scratch
-  workspace, its own `CRAFTORIO_LOCKS_DIR`, #210). A round has no limit on its total time unless the
-  step writes a `timeout:`; it is stopped once nothing moved for `STALL_MS`
+  "N known failures on the base" (`backlog:get` `baseFailures`). The suite gets a shell-like env (`suiteEnv`: no
+  Electron/npm/inspector variables, no scratch workspace, its own `CRAFTORIO_LOCKS_DIR`, #210). A round has no
+  limit on its total time unless the step writes a `timeout:`; it is stopped once nothing moved for `STALL_MS`
   ([suite-stall.md](suite-stall.md), #570). A timed-out or stopped round is checked like a
   failure (#396, `rerunAlone`): each file still running reruns alone on the branch and, when it hangs
   there too, alone on the base, each with its own timeout (3× its recent alone runs, at least 2 min;
@@ -103,17 +102,19 @@ The orchestrator runs the project's whole test suite (`type: suite`, #177): comm
   in the change), and the output counts `in_change` / `outside_change`. AI Development (local hero)
   routes `output.in_change == 0` with the input `suite_red_outside_change: continue` to the build (or
   e2e) without `test_failed`, with `set: { tested: "not green" }` (so does Continue at the gate);
-  `summary.json` then has `tested` and `tested_failures`. #71 (`suite-no-command.js`): with no command
-  and no test file (`tests_paths`) the status is `not_run`, routed on by feature and fix with
-  `set: { tested: "no tests" }` unless `no_tests: ask`; a step whose transitions do not name `not_run`
-  gets it as `blocked`. #81: test files with no command found end `not_run` with `no_command: true`,
-  routed on by feature and fix with `set: { tested: "no test command" }` whatever `no_tests` says.
-  Before that, at the run's start, `checkout.js logRepoCommands` sets `no_test_command` in the
-  templates' context (no command given or found; never in a mock run): the test writer writes no test
-  file, and code_review (feature, fix) skips the test steps straight to the build / verification with
+  `summary.json` then has `tested` and `tested_failures`. #71 (`suite-no-command.js`): with no command and no
+  test file (`tests_paths`) the status is `not_run`, routed on by feature and fix with `set: { tested: "no tests" }`
+  unless `no_tests: ask`; a step whose transitions do not name `not_run` gets it as `blocked`. #81: test files with
+  no command found end `not_run` with `no_command: true` (`tested: "no test command"`). #578: a command that ran no
+  test (suite-counts.js `ranNoTest`) and an empty selection are `not_run` with `no_test_ran: true`. A pass nobody
+  can count says "tests not counted": always for Go without `-v` (the detected `go test ./...`; a `test_command`
+  of `go test -v ./...` is counted) and for Gradle, which prints a count only when a test fails.
+  Before that, at the run's start, `checkout.js logRepoCommands` sets `no_test_command` in the templates' context
+  (no command given or found; never in a mock run): the test writer writes no test file, and code_review
+  (feature, fix) skips the test steps straight to the build / verification with
   the same `tested` (unless `no_tests: ask` or test files were written anyway). Filter `suite_failures`
-  (`{{ steps.suite.output | suite_failures }}`): the message plus one line per failing test (with
-  its class), for a prompt or a gate. Simulation: `mockSequences.suite: { <step>: ['fail', 'pass'] }` per visit
+  gives the message and one line per failing test (with its class). Agent prompts in Feature, Fix, Dependencies,
+  Performance and Chore delimit it with `untrusted('suite-output')`. Simulation: `mockSequences.suite: { <step>: ['fail', 'pass'] }` per visit
   (default pass; `preexisting` = only the run's pre-existing failures fail, so it passes; `base` =
   the failures fail on the simulated base too, a pass; `mixed` = 2 failures, one on the base, a
   fail; `outside` = a failure outside the change, a fail; `blocked`), a simulated log is written.
@@ -123,7 +124,7 @@ The orchestrator runs the project's whole test suite (`type: suite`, #177): comm
     files are the run's gate: when they pass, the round passes, with no whole-suite round after it. The
     whole suite runs only for a selection of mode `all` (a shared root changed, more than half of the
     project's test files selected, `MOST_OF_SUITE` in run/affected-round.js against the selection's
-    `total`, no file selected while a changed file is code, not docs or images, `mostOfSuite`, or a
+    `total`, no file selected while a changed file is code or a build file, not docs or images, `mostOfSuite`, or a
     selection that cannot be computed, `selection.why` saying which), for `scope: full` (and a move
     refactor's round, `same_test_files` set), at release (release.yaml's `unit`) and every night on
     main (`.github/workflows/unit-nightly.yml`, an issue when it fails). Output adds `scope` (full |

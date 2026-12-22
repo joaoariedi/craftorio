@@ -8,6 +8,7 @@
 // - cliTarget / apiHostArgs / issuesUrl / issueUrl / settingsUrl: a repository ({ host, path }) as the CLI and links want it;
 // - olderCli / issuesDisabled: what a CLI error message means (an older CLI; Issues turned off, #845);
 //   fileCommand / rawFileUrl: one file of its default branch, through the CLI or a public raw read;
+//   pinnedFileUrl / parseFileUrl: the link of a file at a commit, and a file's link read back (#938);
 // - *Command: the { cli, args } of each operation (issues, labels, pull requests, epics, the Oracle, probes);
 // - parse*: the CLI's JSON → the app's objects;
 // - parseIssueUrl / parseTargetUrl: issue, pull request and Actions run URLs.
@@ -33,6 +34,8 @@
   const LIST_STEPS = [40, 100, 200];
   const ISSUE_COUNT_QUERY = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){issues{totalCount}}}';
   const cmd = (args) => ({ cli: 'gh', args });
+  // #938: a repository path in a Markdown link: each segment encoded, the parentheses too
+  const linkPath = (file) => String(file).split('/').map((s) => encodeURIComponent(s).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/');
   // the catalog's helper, at call time (in the browser i18n.js loads after this file)
   const t = (...a) => (typeof module === 'object' && module.exports ? require('../i18n') : root.I18n)?.t(...a) ?? a[0];
 
@@ -135,6 +138,8 @@
     get epicHelp() { return t('platform.github.epic_help'); },
     // the repository's labels are read before one is used (GitLab creates a missing label itself)
     readsLabels: true,
+    // a claim on a shared pool (packages/engine/domains/backlog/claims.js) assigns the signed-in account too
+    claimAssignsIssues: true,
     // #230: a review may request changes (GitLab's may not)
     requestsChanges: true,
     closeReason: 'not planned',
@@ -142,6 +147,10 @@
     actionsQuota: true,
     // #285: the release flow's pipeline file (packages/engine/domains/releases/release-flow-templates.js)
     releasePipeline: '.github/workflows/release.yml',
+    // #787: the CI file a hotfix's verification starts by hand, whether it allows it, and the argv that starts it
+    ciFile: (/** @type {string} */ workflow) => `.github/workflows/${workflow}`,
+    ciDispatchable: (/** @type {string} */ text) => /\bworkflow_dispatch\b/.test(String(text || '')),
+    ciDispatchArgv: ({ workflow, ref }) => (workflow ? ['gh', 'workflow', 'run', workflow, '--ref', ref] : null),
     // the check conclusions and a PR's card lines (#812: one copy, used by the engine's probes.js and run-pr.js)
     GH_FAILED,
     GH_PASSED,
@@ -159,15 +168,33 @@
     retargetHint: ({ host, repo, number, base }) => `gh api --method PATCH${host ? github.apiHostArgs({ host }).map((a) => ` ${a}`).join('') : ''} repos/${repo || '<owner>/<repo>'}/pulls/${number || '<its PR number>'} -f base=${base}`, // i18n-ignore
 
     // ---- a repository ({ host, path }: packages/engine/domains/backlog/issues.js parseRepoUrl)
-    cliTarget: ({ host, path }) => (host === OWN_HOST ? path : `${host}/${path}`),
-    apiHostArgs: ({ host }) => (host === OWN_HOST ? [] : ['--hostname', host]),
+    cliTarget: ({ host, path }, { explicitHost = false } = {}) => (host === OWN_HOST && !explicitHost ? path : `${host}/${path}`),
+    apiHostArgs: ({ host }, { explicitHost = false } = {}) => (host === OWN_HOST && !explicitHost ? [] : ['--hostname', host]),
+
+    deploymentCommand: ({ host, path }, page) => cmd(['api', ...github.apiHostArgs({ host }), `repos/${path}/deployments?per_page=100&page=${page}`]),
+    deploymentStatusesCommand: ({ host, path }, id) => cmd(['api', ...github.apiHostArgs({ host }), `repos/${path}/deployments/${id}/statuses?per_page=100`]),
+    deploymentCommitsCommand: ({ host, path }, branch, count) => cmd(['api', ...github.apiHostArgs({ host }), `repos/${path}/commits?sha=${encodeURIComponent(branch)}&per_page=${count}`]),
+    deploymentPullsCommand: ({ host, path }) => cmd(['api', ...github.apiHostArgs({ host }), `repos/${path}/pulls?state=all&per_page=5`]),
+    deploymentCommentsCommand: ({ host, path }, number) => cmd(['api', ...github.apiHostArgs({ host }), `repos/${path}/issues/${number}/comments?per_page=100`]),
+    deploymentChecksCommands: ({ host, path }, ref) => ['check-runs', 'status'].map((route) => cmd(['api', ...github.apiHostArgs({ host }), `repos/${path}/commits/${encodeURIComponent(ref)}/${route}`])),
     issuesUrl: ({ host, path }) => `https://${host}/${path}/issues/`,
     issueUrl: (base, number) => `${base}/issues/${number}`,
     // #845: where the repository's Issues are turned on again
     settingsUrl: ({ host, path }) => `https://${host}/${path}/settings`,
     // a file of the default branch (#486): the contents API (JSON, base64 content), else a public raw read
     fileCommand: ({ host, path }, file) => cmd(['api', ...github.apiHostArgs({ host }), `repos/${path}/contents/${file}`]),
+    deploymentsCommand: (repo, limit) => cmd(['api', ...github.apiHostArgs(repo, { explicitHost: true }), `repos/${repo.path}/deployments?per_page=${limit}`]),
     rawFileUrl: ({ path }, file) => `https://raw.githubusercontent.com/${path}/HEAD/${file}`,
+    // #938: a file at a commit, for a signed-in person of a private repository too (evidenceImageUrl's form), and a
+    // file's link read back → { host, path, ref, file } (`ref`: its first segment, a branch's slashes stay in `file`)
+    pinnedFileUrl: ({ host, path }, { commit, file }) => `https://${host || OWN_HOST}/${path}/blob/${commit}/${linkPath(file)}?raw=true`,
+    parseFileUrl: (url) => {
+      const s = String(url || '').replace(/[?#].*$/, '');
+      const raw = /^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/(?:refs\/heads\/)?([^/]+)\/(.+)$/i.exec(s);
+      if (raw) return { host: OWN_HOST, path: raw[1], ref: raw[2], file: raw[3] };
+      const m = /^https?:\/\/([^/@]+)\/([^/]+\/[^/]+)\/(?:blob|raw)\/(?:refs\/heads\/)?([^/]+)\/(.+)$/i.exec(s);
+      return m && m[2].split('/')[1] !== '-' ? { host: m[1].toLowerCase(), path: m[2], ref: m[3], file: m[4] } : null;
+    },
     // #274: the repository's releases (`gh api`, read a page at a time by packages/engine/domains/releases/release-import.js)
     // and one of them as { tag, name, date, notes, prerelease, draft, url }
     releasesRoute: ({ path }) => `repos/${path}/releases`,
@@ -249,7 +276,16 @@
 
     // ---- labels
     labelListCommand: (target) => cmd(['label', 'list', '--repo', target, '--limit', '500', '--json', 'name']),
-    labelCreateCommand: ({ target, name, color, description, force }) => cmd(['label', 'create', name, '--repo', target, '--color', color, '--description', description, ...(force ? ['--force'] : [])]),
+    // #1048: the label `gh issue create` says the repository does not have, or null: gh looks the labels up before it
+    // files anything, so this refusal means no issue was made
+    missingLabel: (message) => /could not add label: '(.+)' not found/i.exec(String(message || ''))?.[1] || null,
+    // A label with no configured color uses gh's default. An empty --color is sent to GitHub as an invalid color.
+    labelCreateCommand: ({ target, name, color, description, force }) => cmd([
+      'label', 'create', name, '--repo', target,
+      ...(color ? ['--color', color] : []),
+      ...(description == null ? [] : ['--description', description]),
+      ...(force ? ['--force'] : []),
+    ]),
     parseLabelNames: (out) => JSON.parse(out || '[]').map((l) => l.name),
 
     // ---- pull requests
@@ -258,11 +294,16 @@
     olderCli: (message) => new RegExp(CLOSING_FIELD).test(String(message || '')),
     // #845: the repository has Issues turned off (a setting, not a failed read)
     issuesDisabled: (message) => /has disabled issues/i.test(String(message || '')),
+    // #621: the repository cannot have a draft pull request (a private repository on GitHub's free plan): the run's
+    // pull request opens ready instead (requestCreateCommand draft: false)
+    draftsUnavailable: (message) => /draft pull requests are not supported/i.test(String(message || '')),
     // → { number, title, url, draft, body, closing: issue numbers }
     parseRequests: (out) => JSON.parse(out || '[]').map((p) => ({
       number: p.number, title: p.title, url: p.url, draft: !!p.isDraft, body: p.body, closing: (p[CLOSING_FIELD] || []).map((i) => i.number),
     })),
     // t: parseTargetUrl's { host, repo, id }; fields: gh's --json list
+    // #614 the PR as the REST API gives it ({ base: { ref, sha } ... }): what an older gh's `pr view` cannot say
+    pullApiCommand: (t) => cmd(['api', `repos/${t.repo}/pulls/${t.id}`, ...github.apiHostArgs({ host: t.host })]),
     requestViewCommand: (t, fields) => cmd(['pr', 'view', String(t.id), '--repo', `${t.host}/${t.repo}`, '--json', fields]),
     // #467: the description of a PR (read, then saved again from a file) → its text
     requestBodyCommand: (t) => github.requestViewCommand(t, 'body'),
@@ -270,11 +311,20 @@
     // #612: saved through the REST API (`gh pr edit` reads Projects (classic) and fails on gh 2.46), the body read
     // from the file as written (headings, lists, line breaks)
     requestBodySaveCommand: (t, { file }) => cmd(['api', '--method', 'PATCH', ...github.apiHostArgs({ host: t.host || OWN_HOST }), `repos/${t.repo}/pulls/${t.id}`, '-F', `body=@${file}`]),
+    // #616: an evidence image of the PR's body, stored on a branch of its own (engine/run/pr-evidence.js) and linked
+    // by commit: it renders for a signed-in member of a private repository and stays after the merge (never
+    // raw.githubusercontent.com, which needs a token there); GitHub Enterprise on its own host
+    evidenceImageUrl: (t, { commit, file }) => `https://${t.host || OWN_HOST}/${t.repo}/blob/${commit}/${file}?raw=true`,
     // #810: the merge from the app is always a merge commit (never --squash / --rebase / --auto); admin ignores
-    // the branch protection (the account's permission is checked before), deleteBranch the project's setting
-    requestMergeCommand: (t, { admin = false, deleteBranch = false } = {}) => cmd(['pr', 'merge', String(t.id), '--repo', `${t.host}/${t.repo}`, '--merge', ...(admin ? ['--admin'] : []), ...(deleteBranch ? ['--delete-branch'] : [])]),
+    // the branch protection (the account's permission is checked before), deleteBranch the project's setting;
+    // #787: method (squash | merge | rebase) only for a hotfix's bypass, which merges with the project's method
+    requestMergeCommand: (t, { admin = false, deleteBranch = false, method = 'merge' } = {}) => cmd(['pr', 'merge', String(t.id), '--repo', `${t.host}/${t.repo}`,
+      `--${MERGE_METHODS.includes(method) ? method : 'merge'}`, ...(admin ? ['--admin'] : []), ...(deleteBranch ? ['--delete-branch'] : [])]),
     // #588: a version's pull request from the work branch to the production branch, run in the clone (its origin)
-    requestCreateCommand: ({ head, base, title, body = '' }) => cmd(['pr', 'create', '--head', head, '--base', base, '--title', title, '--body', body]),
+    // #621: a draft by default (ready once its whole pipeline passed); draft: false where drafts do not exist
+    requestCreateCommand: ({ head, base, title, body = '', draft = true }) => cmd(['pr', 'create', '--head', head, '--base', base, '--title', title, '--body', body, ...(draft ? ['--draft'] : [])]),
+    // #621: the run's draft marked ready for review once every check passed (engine/run/pr-draft.js)
+    requestReadyCommand: (t) => cmd(['pr', 'ready', String(t.id), '--repo', `${t.host}/${t.repo}`]),
     // #422: the run's auto-merge, with the project's method (squash | merge | rebase, anything else a squash);
     // native: the repository's own auto-merge (--auto, merges once the checks pass). Never --admin.
     autoMergeCommand: (t, { method = 'squash', native = false } = {}) => cmd(['pr', 'merge', String(t.id), '--repo', `${t.host}/${t.repo}`,
@@ -287,6 +337,14 @@
     // #229 #397: a failed job's log (its failed steps, plain text; ids: checkRunOf's) and the re-run of a run's
     // failed jobs; t: the PR's target
     jobLogCommand: (t, ids) => cmd(['run', 'view', String(ids.run), '--job', String(ids.job), '--log-failed', '--repo', `${t.host}/${t.repo}`]),
+    // #639: the other ways to a failed job's error when that log comes back empty (engine/check-logs.js readFailedJob):
+    // the job's whole log through the REST API (plain text), its check run's annotations (an Actions job id is its
+    // check run's id), the run's artifacts ({ artifacts: [{ name, size_in_bytes, expired }] }) and one of them
+    // downloaded into `dir` (gh unzips it). Each reads the PR's own run and job only (ids: checkRunOf's).
+    jobLogApiCommand: (t, ids) => cmd(['api', `repos/${t.repo}/actions/jobs/${Number(ids.job)}/logs`, ...github.apiHostArgs({ host: t.host })]),
+    jobAnnotationsCommand: (t, ids) => cmd(['api', `repos/${t.repo}/check-runs/${Number(ids.job)}/annotations?per_page=100`, ...github.apiHostArgs({ host: t.host })]),
+    runArtifactsCommand: (t, ids) => cmd(['api', `repos/${t.repo}/actions/runs/${Number(ids.run)}/artifacts?per_page=100`, ...github.apiHostArgs({ host: t.host })]),
+    artifactDownloadCommand: (t, ids, name, dir) => cmd(['run', 'download', String(Number(ids.run)), '--name', String(name), '--dir', dir, '--repo', `${t.host}/${t.repo}`]),
     runRerunCommand: (t, runId) => cmd(['run', 'rerun', String(runId), '--failed', '--repo', `${t.host}/${t.repo}`]),
     // #812: the open PRs of a repository (the PRs screen), each with what its card shows
     // #225: state open (the default) | merged | closed (without the merged ones: is:unmerged) | all; search: gh's
@@ -349,12 +407,13 @@
     searchCommand: ({ target, query, state, limit }) => cmd(['issue', 'list', '--repo', target, ...(query ? ['--search', query] : []), '--state', state, '--limit', String(limit), '--json', 'number,title,state,labels,url,updatedAt']),
     viewCommand: (target, n) => cmd(['issue', 'view', n, '--repo', target, '--json', 'number,title,state,body,labels,url,comments']),
     labelsCommand: (target, limit) => cmd(['label', 'list', '--repo', target, '--limit', String(limit), '--json', 'name,description']),
-    // the CI's recent runs, read by an analysis seed that declares the need (#360)
-    ciRunsCommand: ({ target, limit }) => cmd(['run', 'list', '--repo', target, '--limit', String(limit || 20), '--json', 'databaseId,name,status,conclusion,createdAt,updatedAt,url']),
+    // the CI's recent runs, read by an analysis seed that declares the need (#360); #613 `ref`: only a tag's or branch's
+    ciRunsCommand: ({ target, limit, ref = '' }) => cmd(['run', 'list', '--repo', target, ...(ref ? ['--branch', ref] : []), '--limit', String(limit || 20), '--json', 'databaseId,name,status,conclusion,createdAt,updatedAt,url,headSha']),
+    // #1103: `sha` the commit the run tested (the gate's evidence pack ties CI to it), null when not given
     parseCiRuns: (text) => {
       let list;
       try { list = JSON.parse(String(text || '')); } catch { return []; }
-      return Array.isArray(list) ? list.map((r) => ({ id: r.databaseId, name: r.name, status: r.status, conclusion: r.conclusion || null, createdAt: r.createdAt, updatedAt: r.updatedAt, url: r.url })) : [];
+      return Array.isArray(list) ? list.map((r) => ({ id: r.databaseId, name: r.name, status: r.status, conclusion: r.conclusion || null, createdAt: r.createdAt, updatedAt: r.updatedAt, url: r.url, sha: r.headSha || null })) : [];
     },
 
     // ---- the signed-in account's repositories (#669, the wizard's list under the repository field)
@@ -372,7 +431,7 @@
     // ---- the push permission and the owner's fork (#738, the onboarding's Fork + PR)
     // a repository is named owner/repo (no subgroups)
     subgroups: false,
-    repoInfoCommand: (path) => cmd(['api', `repos/${path}`]),
+    repoInfoCommand: (path, host = OWN_HOST) => cmd(['api', `repos/${path}`, ...github.apiHostArgs({ host })]),
     // `gh api repos/<path>` → permissions.push (true / false), undefined when the answer has none
     parsePush: (info) => info?.permissions?.push,
     // #158: `gh api repos/<path>` → its visibility as GitHub writes it (index.js knownVisibility keeps the known ones),
@@ -385,13 +444,14 @@
     parseMergeRights: (info) => ({ canMerge: info?.permissions?.push !== false, canBypass: info?.permissions?.admin === true }),
     // #422: the repository has GitHub's own auto-merge turned on (Settings › Allow auto-merge)
     parseAutoMergeAllowed: (info) => info?.allow_auto_merge === true,
-    userCommand: () => cmd(['api', 'user']),
+    userCommand: (host = OWN_HOST) => cmd(['api', 'user', ...github.apiHostArgs({ host })]),
     parseUser: (info) => info?.login,
+    forkParentPath: (info) => info?.fork ? info.parent?.full_name : null,
     // the repository info is a fork of the repository `name` (owner/repo)
-    isForkOf: (info, name) => !!info?.fork && info.parent?.full_name === name,
-    repoWebUrl: (info) => info?.html_url || (info?.full_name ? `https://${OWN_HOST}/${info.full_name}` : null),
+    isForkOf: (info, name) => github.forkParentPath(info) === name,
+    repoWebUrl: (info, host = OWN_HOST) => info?.html_url || (info?.full_name ? `https://${host}/${info.full_name}` : null),
     // `gh repo fork` never sets remotes here (--clone=false); its output ends with the fork's URL
-    forkCommand: (name) => cmd(['repo', 'fork', name, '--clone=false']),
+    forkCommand: (name, host = OWN_HOST) => cmd(['repo', 'fork', github.cliTarget({ host, path: name }), '--clone=false']),
     parseForkUrl: (out) => (String(out || '').match(/https:\/\/\S+/g) || []).slice(-1)[0] || null,
 
     // ---- git's push access (#79, workspace.js pushableUrl / checkPushAccess): the command that makes git push

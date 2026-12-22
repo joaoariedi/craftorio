@@ -195,6 +195,8 @@
     // whole-suite selection); #324: failed = whole first, then the files that failed in the previous round
     // and the whole suite; #175: module = the changed modules' tests and their direct consumers'; full = every test
     entry('steps[].scope', ['suite'], 'one of', 'scope must be affected, changed, failed, module or full.', { values: ['affected', 'changed', 'failed', 'module', 'full'], template: true, elsewhere: 'skip' }),
+    // #787: `full_fallback: false` never widens an affected round to the whole suite (the hotfix lane's module tests)
+    entry('steps[].full_fallback', ['suite'], 'boolean', 'full_fallback must be true or false.', { elsewhere: 'skip' }),
     // #197: the moved local base is merged into the branch before the round instead of rebasing it (sync-fork.yaml)
     entry('steps[].keep_merges', ['suite'], 'boolean', 'keep_merges must be true or false.', { elsewhere: 'skip' }),
     // #220: given test files only, and `expect: red` for tests written before the code (the red check);
@@ -227,6 +229,8 @@
     text('branch', ['record_docs', 'record_release', 'release_notes', 'release_version']),
     // #224: the merged issues' real titles, "#n Title" lines (release.yaml's issue_titles input)
     text('titles', ['release_notes']),
+    // #685: the notes the owner saved on the Releases screen (release.yaml's release_notes input), written instead of the draft
+    text('owner_notes', ['release_notes']),
     // `type: record_docs` (#702): the work item whose docs record the Code & Build run (default inputs.item)
     text('item', ['record_docs', 'record_release']),
     // sdlc-test's own record: the Test stage's status (in review | passed | failed) and its summary
@@ -241,6 +245,9 @@
     entry('steps[].scanners', ['security_rerun'], 'non-empty list', 'scanners must be a non-empty list of security tool ids (e.g. npm-audit, osv-scanner).', { elsewhere: 'skip' }),
     // `type: pr_monitor` (#809): the PR/MR the run waits to see merged (a template; empty: the ci or pr_open step's pr_url)
     text('target', ['pr_monitor']),
+    // #613: false = the run never merges that PR/MR itself, whatever the project's auto-merge (a version's pull request
+    // waits for the team's approval)
+    entry('steps[].auto_merge', ['pr_monitor'], 'boolean', 'auto_merge must be true or false, on a pr_monitor step.', { elsewhere: 'skip' }),
     // #611 `type: pr_monitor`: the PR/MR's base branch its conflict note names (a template; empty: "its base branch")
     text('base', ['pr_monitor']),
     // `type: measure` (#281): the gain the issue asks for, in percent (a template; empty: any significant gain)
@@ -275,7 +282,13 @@
     // #588: the Ship gate says to which branch the version goes and what goes up (both templates, shown on the card)
     entry('steps[].ship_target', GATE, 'text', 'ship_target must be a string (the branch the version goes to, a template), on a human_approval step.', { template: true }),
     entry('steps[].goes_up', GATE, 'text', 'goes_up must be a string (what goes up since the last version, a template), on a human_approval step.', { template: true }),
+    // #613: what origin's work branch got while the suites ran (a template; empty: not shown)
+    entry('steps[].remote_moved', GATE, 'text', 'remote_moved must be a string (what origin got while the suites ran, a template), on a human_approval step.', { template: true }),
+    // #613: the ref (a tag) whose CI run the gate shows, read from the platform when it opens (`release.ci_run`)
+    entry('steps[].ci_run', GATE, 'non-blank text', 'ci_run must be a ref (e.g. the release\'s tag), on a human_approval step.', { template: true }),
     entry('steps[].save_to_issue', GATE, 'any', 'save_to_issue must be the id of one of the step\'s choices (e.g. accept), on a human_approval step.'),
+    // #729: the answer that goes on with a red suite (the Oracle names it only when the red is on the base)
+    entry('steps[].lands_red', GATE, 'any', 'lands_red must be the id of one of the step\'s choices, or approve on an Approve / Reject gate (the answer that goes on with a red suite), on a human_approval step.'),
     // #30: the check step whose environment failure ({ reason, dir }) the gate passes to the screens
     entry('steps[].environment', GATE, 'text', 'environment must be the id of a check step (e.g. rule_check), on a human_approval step.'),
     // #166: the dependency_check step whose packages and reason the gate passes to the screens
@@ -299,6 +312,8 @@
     entry('steps[].skip.message', 'all', 'text', 'skip.message must be a string (a template).', { template: true }),
     entry('steps[].transitions[].set', 'all', 'map', 'transition set must be a map of run variables.'),
     entry('steps[].transitions[].status', 'all', 'one of', `transition status must be one of ${END_STATUSES.join(', ')}.`, { values: END_STATUSES }),
+    // #646: the step whose counted visits (max_visits) start over, e.g. ci's corrections after the person's own instruction
+    entry('steps[].transitions[].reset_visits', 'all', 'non-blank text', 'transition reset_visits must be the id of a step.'),
     // #208: why the run goes on or ends (a log line; the end message of a failed end)
     entry('steps[].transitions[].message', 'all', 'non-blank value', 'transition message must be a non-blank text.', { template: true }),
     // #548: the tasks a partial end leaves undone (a template, one task per line), kept on the run's end

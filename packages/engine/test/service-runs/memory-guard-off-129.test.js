@@ -17,7 +17,7 @@ const { EventEmitter } = require('events');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { makeService } = require('../service/helpers');
+const { makeService, recordGuardEvents } = require('../service/helpers');
 
 const loadGuard = () => require('../../engine/memory-guard');
 const loadRunSettings = () => require('../../engine/run-settings');
@@ -122,12 +122,8 @@ test('#129 with the guard off (the default) no stray-process check starts, so no
 test('#129 Concurrent runs gets no suggestion from the guard\'s history while the guard is off', (t) => {
   const { service, api } = makeService(t);
   api['settings:set']({ concurrentRuns: { enabled: true, max: 4 } });
-  const runs = service.workspace().runs;
   const ago = (days) => new Date(Date.now() - days * 864e5).toISOString();
-  for (const [id, days] of [['run-a', 1], ['run-b', 3]]) {
-    fs.mkdirSync(path.join(runs, id), { recursive: true });
-    fs.writeFileSync(path.join(runs, id, 'events.jsonl'), `${JSON.stringify({ type: 'memory.hold', ts: ago(days), run_id: id })}\n`);
-  }
+  for (const [id, days] of [['run-a', 1], ['run-b', 3]]) recordGuardEvents(service, id, [{ type: 'memory.hold', ts: ago(days) }]);
   api['settings:set']({ memoryGuard: { enabled: false, limitPercent: 25, floorPercent: 10 } });
   const whenOff = api['settings:machineProfile']().suggestion;
   api['settings:set']({ memoryGuard: { enabled: true, limitPercent: 25, floorPercent: 10 } });

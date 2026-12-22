@@ -9,11 +9,11 @@ const { labBadged, navButtons, page, shownCount } = require('../sidebar-nav-help
 
 const STILL_LAB = ['inbox', 'discovery', 'errors'];
 
-test('#351 Documents registers a regular Plan & Design nav entry (no lab flag)', () => {
+test('#351 Documents registers a regular Plan nav entry (no lab flag)', () => {
   const docs = navEntries(loadApp().defs).filter((e) => e.id === 'docs');
   assert.ok(docs.length > 0, 'Documents has a nav entry');
   for (const e of docs) {
-    assert.equal(e.group, 'plan', 'under Plan & Design');
+    assert.equal(e.area, 'plan', 'under Plan (#622)');
     assert.notEqual(e.lab, true, 'Documents is not a lab screen');
   }
 });

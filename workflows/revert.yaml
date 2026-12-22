@@ -22,7 +22,8 @@
 #   - reopen_issue (the issue keeper, gh/glab): only after the suite and the regression check, the reverted issue is
 #     reopened with a comment linking the revert (its commits, the branch or pull request) and the proof.
 #   - Nothing lands (push_main, ci, pr_open) without the suite and the regression check. Local mode:
-#     fragments/local-merge-pipeline.yaml; Remote and Fork + PR: fragments/pr-pipeline.yaml, as fix.yaml, its body
+#     fragments/local-merge-pipeline.yaml (#671: a resolved merge conflict runs the suite and the regression check
+#     again, then lands with no second reopen comment); Remote and Fork + PR: fragments/pr-pipeline.yaml, as fix.yaml, its body
 #     with `Refs #<n>`, never `Closes` (vars.issue_stays_open): merging the revert never closes the reopened issue.
 #   - Known limit: a local issue (the app's own backlog) the run was started for is closed again when the run merges
 #     locally (#73, closeMergedLocalIssues); start the revert from its own issue, not from the reverted one's card.
@@ -169,7 +170,7 @@ providers:
     skill_args: ["--add-dir", "{{ skill_dir }}"]
 
 x-tools:
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:go, bash:mvn, bash:gradle, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   vcs: &vcs [bash:git, bash:gh, bash:glab]
 
 defaults:
@@ -227,7 +228,8 @@ agents:
       behaviour is gone. Never rewrite history: never reset, rebase, amend or force-push the revert commits.
       Never push. Never weaken or skip a test. You run unattended: record your assumption and go on.
       A revert commit is `revert: <original subject>` with `This reverts commit <sha>.` in its body; any other
-      commit of yours is a Conventional Commit starting with `{{ commit_prefix('fix') }}`.
+      commit of yours {% if (worktree_dir | commit_style) == 'free' %}follows the style of the project's recent
+      commits{% else %}is a Conventional Commit starting with `{{ commit_prefix('fix') }}`{% endif %}.
   # runs the regression on the reverted branch: reads and runs, never edits
   tester:
     color: "#2E86AB"
@@ -497,6 +499,12 @@ steps:
     # #467 `issue_stays_open` from here on (the issue gets reopened): nothing that lands closes it, a local merge retried
     # after resolve_merge included (the engine adds no `Closes` line, the push closes nothing, the PR gets none)
     transitions:
+      # #671: after a merge conflict resolved in Local mode, the suite and this check ran again on the result; the
+      # issue was already reopened, so the revert lands without a second comment
+      - when: "output.regression_gone and inputs.mode == 'local' and steps.reopen_issue.output"
+        merge: local
+        goto: push_main
+        on_error: resolve_merge
       - when: "output.regression_gone"
         goto: reopen_issue
         set: { issue_stays_open: "yes" }

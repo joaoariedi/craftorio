@@ -1,5 +1,5 @@
 // #416 acceptance tests (written before the code): the Oracle's screen.
-// - The question box has a visible "Your question" label tied to its text box, and the keyboard hint (Enter
+// - The question box has an accessible "Your question" label tied to its text box, and the keyboard hint (Enter
 //   sends, Shift+Enter a new line, paste a screenshot) is text below the box, not its placeholder.
 // - A finished run reads as one sentence naming its issue (key and title, a link), not its run id; runs that
 //   finish together are grouped ("2 runs finished"); money goes through I18n.formatCost.
@@ -48,7 +48,7 @@ async function drawer(messages, { lang = 'en', service = null } = {}) {
 
 // ---- the question box: its label and the keyboard hint ----------------------------------------------
 
-test('#416 the question box has a visible <label> "Your question" bound to its text box', { timeout: 60000 }, async () => {
+test('#416 the question box has an accessible <label> "Your question" bound to its text box', { timeout: 60000 }, async () => {
   const { page } = await drawer([]);
   const label = page.$('#oracle-drawer label[for="oracle-q-drawer"]');
   assert.equal(label === null, false, 'a <label for="oracle-q-drawer"> is in the drawer');
@@ -77,26 +77,26 @@ test('#416 the keyboard hint (Shift+Enter, paste a screenshot) is text below the
 
 test('#416 a finished run names its issue key and title as a link', { timeout: 60000 }, async () => {
   const { el } = await drawer(ONE);
-  const links = Array.from(el.querySelectorAll('.oracle-log a')).map(textOf);
+  const links = Array.from(el.querySelectorAll('#oracle-events-drawer a')).map(textOf);
   assert.equal(links.some((s) => s.includes('L-1') && s.includes('Fix the login button')), true, links.join(' | '));
 });
 
 test('#416 a finished run\'s sentence does not show the raw run id', { timeout: 60000 }, async () => {
   const { el } = await drawer(ONE);
-  const log = textOf(el.querySelector('.oracle-log'));
+  const log = textOf(el.querySelector('#oracle-events-drawer'));
   assert.equal(log.includes('L-1'), true, log);
   assert.equal(log.includes(RUN_A), false, log);
 });
 
 test('#416 a finished run\'s cost is formatted by I18n.formatCost ("$1,234.50" in English)', { timeout: 60000 }, async () => {
   const { el } = await drawer(ONE);
-  const log = textOf(el.querySelector('.oracle-log'));
+  const log = textOf(el.querySelector('#oracle-events-drawer'));
   assert.equal(log.includes('$1,234.50'), true, log);
 });
 
 test('#416 two runs that finish together read as one group, "2 runs finished"', { timeout: 60000 }, async () => {
   const { el } = await drawer(TWO);
-  const log = textOf(el.querySelector('.oracle-log'));
+  const log = textOf(el.querySelector('#oracle-events-drawer'));
   assert.equal(/\b2 runs finished\b/.test(log), true, log);
   assert.equal(log.includes('L-1'), true, `the group names the first issue: ${log}`);
   assert.equal(log.includes('#12'), true, `the group names the second issue: ${log}`);
@@ -126,13 +126,13 @@ test('#416 a question asked ends the start of the conversation: no suggested que
 test('#416 pt-BR: the label reads "Sua pergunta" and two runs that finish together read "2 execuções terminaram"', { timeout: 60000 }, async () => {
   const { page, el } = await drawer(TWO, { lang: 'pt-BR' });
   assert.equal(textOf(page.$('#oracle-drawer label[for="oracle-q-drawer"]')), 'Sua pergunta');
-  const log = textOf(el.querySelector('.oracle-log'));
+  const log = textOf(el.querySelector('#oracle-events-drawer'));
   assert.equal(log.includes('2 execuções terminaram'), true, log);
 });
 
 test('#416 pt-BR: a finished run reads "<issue> terminou" with no run id', { timeout: 60000 }, async () => {
   const { el } = await drawer(ONE, { lang: 'pt-BR' });
-  const log = textOf(el.querySelector('.oracle-log'));
+  const log = textOf(el.querySelector('#oracle-events-drawer'));
   assert.equal(/L-1 Fix the login button terminou/.test(log), true, log);
   assert.equal(log.includes(RUN_A), false, log);
 });
@@ -145,7 +145,7 @@ test('#416 a failed run of an issue still shows why it failed', { timeout: 60000
     text: `Run ${RUN_A} of L-1 Fix the login button finished Failed, cost $0.40 (npm test exited with code 1).`,
   };
   const { el } = await drawer([failed]);
-  const log = textOf(el.querySelector('.oracle-log'));
+  const log = textOf(el.querySelector('#oracle-events-drawer'));
   assert.equal(log.includes('L-1'), true, log);
   assert.equal(log.includes('npm test exited with code 1'), true, `the failure's reason is in the feed: ${log}`);
 });
@@ -156,4 +156,73 @@ test('#416 unavailable (another app process owns the Oracle): no question label 
   assert.equal(hiddenOrGone('#oracle-q-drawer'), true, 'the question box is hidden');
   assert.equal(hiddenOrGone('#oracle-drawer label[for="oracle-q-drawer"]'), true, 'the label is hidden with the box');
   assert.equal(hiddenOrGone('#oracle-drawer [data-testid="oracle-question-hint"]'), true, 'the hint is hidden with the box');
+});
+
+
+test('Oracle triggers open Updates and count unread updates separately from conversation replies', async () => {
+  let readAt = TS;
+  const updateTime = '2026-12-08T10:06:00.000Z';
+  const answerTime = '2026-12-08T10:07:00.000Z';
+  let history = [];
+  const page = await loadPage({ api: {
+    oracleHistory: () => history,
+    oracleState: () => ({ readAt }),
+    markOracleRead: async ({ at }) => { readAt = at; },
+  } });
+  page.sandbox.NodeFilter = { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 };
+  page.document.createTreeWalker = () => ({ nextNode: () => false, currentNode: null });
+  page.run("state.view = 'workflows'");
+  history = [
+    { ...ONE[0], ts: updateTime },
+    { id: 'answer', ts: answerTime, role: 'oracle', text: 'An unread answer' },
+  ];
+  await page.sandbox.OracleChat.reload();
+  const sidebar = page.$('[data-testid="sidebar-oracle"]');
+  const rail = page.$('[data-testid="rail-oracle"]');
+  const drawer = page.$('#oracle-drawer');
+  const updates = page.$('#oracle-updates-drawer');
+  const events = page.$('#oracle-events-drawer');
+  const conversation = page.$('#oracle-chat-drawer');
+  const badge = () => textOf(page.$('#nav-oracle-count'));
+  assert.equal(badge(), '2');
+  assert.equal(textOf(rail.querySelector('strong')), '2');
+
+  rail.click();
+  await settle();
+  assert.equal(sidebar.getAttribute('aria-expanded'), 'true');
+  assert.equal(drawer.getAttribute('aria-hidden'), 'false');
+  assert.equal(updates.classList.contains('hidden'), false);
+  assert.match(textOf(events), /Fix the login button/);
+  assert.doesNotMatch(textOf(events), /An unread answer/);
+  assert.equal(conversation.classList.contains('hidden'), true);
+  assert.equal(page.callsTo('markOracleRead').length, 0);
+
+  events.querySelector('[data-read]').click();
+  assert.equal(badge(), '1');
+  await page.sandbox.OracleChat.reload();
+  assert.equal(badge(), '1');
+  assert.equal(page.callsTo('markOracleRead').length, 0);
+
+  drawer.querySelector('[data-testid="oracle-conversation"]').click();
+  assert.equal(updates.classList.contains('hidden'), true);
+  assert.equal(conversation.classList.contains('hidden'), false);
+  assert.match(textOf(conversation), /An unread answer/);
+  assert.doesNotMatch(textOf(conversation), /Fix the login button/);
+  assert.equal(readAt, answerTime);
+  assert.equal(badge(), '');
+  assert.equal(page.callsTo('askOracle').length, 0);
+
+  page.$('#btn-oracle-close').click();
+  assert.equal(rail.getAttribute('aria-expanded'), 'false');
+  await page.sandbox.OracleChat.reload();
+  assert.equal(badge(), '');
+
+  page.run("state.view = 'dashboard'");
+  sidebar.click();
+  assert.equal(page.$('#oracle-dock').classList.contains('closed'), false);
+  assert.equal(page.$('#oracle-dock [data-testid="oracle-activity"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(drawer.getAttribute('aria-hidden'), 'true');
+  sidebar.click();
+  assert.equal(page.$('#oracle-dock').classList.contains('closed'), true);
+  assert.equal(page.sandbox.localStorage.getItem('craftorio.oracleDock'), 'closed');
 });

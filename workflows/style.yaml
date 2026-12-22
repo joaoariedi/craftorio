@@ -3,6 +3,7 @@
 # Formatting only, with no agent when the project's formatter does all of it: no developer, no review, no
 # acceptance tests (#276, #148). The supervisor is called only when a step fails.
 #   format ─► format_proof ─┬─ formatting only: suite ─► merge: local ─► push_main ─► end
+#                           ├─ nothing changed: end (nothing to merge)
 #                           └─ logic changed: end (failed: it is a refactor)
 #   - format (no agent, `type: check`): the project's formatter or linter fix (`format_command`, e.g.
 #     `npx prettier --write .` or `npx eslint --fix .`) in the run's checkout. A command that fails stops
@@ -13,7 +14,8 @@
 #     packages/engine/engine/format-only.js). It passes: the formatter's change is committed
 #     (`style: format with the project formatter (#n)`). It fails: the run stops as failed and names the files
 #     (a change of logic is a refactor: the refactor or chore workflow).
-#   - suite: the affected tests, a quick check that nothing broke.
+#   - suite: the affected tests, a quick check that nothing broke. When no test ran (a project with no tests or no test
+#     command) nothing merges by itself (#578): not_tested asks you.
 #   - merged into the local base (merge_blocked on a conflict, you decide), then push_main pushes it when the
 #     project's push_after_merge is on (#573: off by default; no agent, #861; fragments/local-merge-pipeline.yaml).
 # =============================================================================
@@ -96,6 +98,7 @@ defaults:
 orchestrator:
   provider: claude
   model: claude-sonnet-5-5
+  # #706: no agent here to create the run's branch: the engine puts the worktree on run/<run id> when it makes it
   worktree:
     repo: "{{ inputs.repo_path }}"
     base: "{{ inputs.base_branch }}"
@@ -131,6 +134,10 @@ steps:
       - when: "output.status == 'fail'"
         goto: end
         status: failed
+      # #578: no diff: nothing to test, to ask about or to merge
+      - when: "output.status == 'pass' and output.files and output.files | length == 0"
+        goto: end
+        message: "The formatter changed nothing: nothing to merge."
       - when: "true"
         goto: suite
   - id: suite
@@ -140,11 +147,31 @@ steps:
     scope: module
     command: "{{ inputs.test_command }}"
     transitions:
-      - when: "output.status in ['pass', 'not_run']"
+      - when: "output.status == 'pass'"
         merge: local
         goto: push_main
         on_error: merge_blocked
+      - when: "output.status == 'not_run'"
+        goto: not_tested
       - when: "true"
+        goto: end
+        status: failed
+  # #578: the suite ran no test, so only you say whether the formatting lands
+  - id: not_tested
+    type: human_approval
+    display: Not tested
+    recommend: "{% filter translated('engine.style_not_tested_recommend') %}only the owner answers. The diff is formatting only, but no test ran on it.{% endfilter %}"
+    summary: "{% filter translated('engine.style_not_tested_what') %}The formatting is ready to merge, but no test ran on it.{% endfilter %}"
+    message: |
+      {{ steps.suite.output.message }}
+      {% filter translated('engine.style_not_tested_answers') %}Approve: merge the formatting without tests. Reject: stop the run as failed (its branch keeps the work).{% endfilter %}
+    transitions:
+      - when: "approved"
+        merge: local
+        goto: push_main
+        on_error: merge_blocked
+        set: { tested: "{{ 'no test command' if steps.suite.output.no_command else 'no tests' }}" }
+      - when: "rejected"
         goto: end
         status: failed
   - id: merge_blocked
@@ -175,7 +202,7 @@ groups:
   - name: Check
     steps: [format, format_proof]
   - name: Validate
-    steps: [suite]
+    steps: [suite, not_tested]
   - name: Merge
     steps: [merge_blocked, push_main]
 

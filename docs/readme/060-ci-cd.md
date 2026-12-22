@@ -29,7 +29,7 @@ night (owner decisions of 2026-10-31 and 2026-12-07).
   (`all_lanes` adds `@slow` and `@webgl`). A failure uploads the results and traces and opens, or
   comments on, the issue "Nightly E2E failed on main" with the failing scenarios
   (`scripts/e2e-failures.js`) and the run link.
-- `.github/workflows/unit-nightly.yml` (#521): the whole unit suite on `main` every night (05:47 UTC)
+- `.github/workflows/unit-nightly.yml` (#521): the whole unit suite on `main`, on Linux and Windows (#696), every night (05:47 UTC)
   and by hand. A run's gate is its selected tests, so this is the net for a failure the selection
   missed: a red suite opens, or comments on, the issue "Nightly unit suite failed on main" with the
   run link.

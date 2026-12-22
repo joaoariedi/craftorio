@@ -21,16 +21,25 @@ const html = fs.readFileSync(page('index.html'), 'utf8');
 const appSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'app.js'), 'utf8');
 const runSrc = fs.readFileSync(page('views/run/run.js'), 'utf8');
 
-test('the Run screen has an Artifacts tab next to Session and Events, with a count badge', () => {
-  // #410: Artifacts is the first tab and a run opens on it
-  assert.match(runSrc, /<button class="tab active"[^>]*data-tab="artifacts"[^>]*>\$\{t\('run\.artifacts'\)\} <span id="tab-artifacts-count"/);
-  assert.match(runSrc, /id="tab-artifacts" class="tab-body"/);
+test('the Run screen starts on Overview and shows the Deliveries tab and its count badge', () => {
+  assert.match(runSrc, /<button[^>]*aria-selected="true"[^>]*data-tab="summary"[^>]*aria-controls="run-panel-summary"/);
+  assert.match(runSrc, /<button[^>]*aria-selected="false"[^>]*data-tab="artifacts"[^>]*aria-controls="tab-artifacts"[^>]*>\$\{t\('run\.deliveries_tab'\)\} <span id="tab-artifacts-count"/);
+  assert.match(runSrc, /id="tab-artifacts" class="tab-body hidden"/);
   assert.match(html, /<script src="[^"]*artifacts-panel\.js"><\/script>/);
 });
 
-test('switchTab toggles #tab-artifacts like the other two tabs', () => {
-  const switchTab = /function switchTab\(tab\) \{[\s\S]*?\n\}/.exec(runSrc)[0];
-  assert.match(switchTab, /\$\('#tab-artifacts'\)\.classList\.toggle\('hidden', tab !== 'artifacts'\)/);
+test('switchTab toggles Artifacts alongside Activity and Events', () => {
+  const fn = /function switchTab\(tab\) \{[\s\S]*?\n\}/.exec(runSrc)[0];
+  const hidden = {};
+  const sandbox = { window: {}, state: {}, closeRunActivity() {}, scheduleRender() {},
+    $: id => ({ querySelectorAll: () => [], classList: { toggle(name, value) { if (name === 'hidden') hidden[id] = value; } } }) };
+  vm.runInNewContext(fn, sandbox);
+  for (const tab of ['artifacts', 'events', 'activity', 'summary']) {
+    sandbox.switchTab(tab);
+    assert.equal(hidden['#tab-artifacts'], tab !== 'artifacts');
+    assert.equal(hidden['#tab-events'], tab !== 'events');
+    assert.equal(hidden['#run-activity'], tab !== 'activity');
+  }
 });
 
 test('ARTIFACT_EVENTS covers what adds a file to a run (handoffs, decisions, saved files, step/workflow finish)', () => {
@@ -406,4 +415,30 @@ test('onContextMenu: right-click outside any file or image opens nothing', async
 
   listeners.contextmenu({ target: { closest: () => null } });
   assert.deepEqual(calls.artifactMenuOpen, []);
+});
+
+test('Deliveries keeps final pairs and previous versions in a separate gallery across file filters', async () => {
+  const ev = developerRoundsFixture();
+  const files = ev.images.map(x => fileEntry(x.file));
+  const { ArtifactsPanel, calls } = loadPanel({ listArtifacts: async () => [{ artifacts: files }], runEvidence: async () => ev });
+  const { root } = fakeRoot();
+  const gallery = fakeRoot();
+  const p = ArtifactsPanel.mount(root, { galleryRoot: gallery.root, runId: 'r1' });
+  await waitTick();
+  assert.doesNotMatch(root.innerHTML, /data-ap-shot|artifact-shot|data-ap-hist/);
+  assert.match(gallery.root.innerHTML, />Before<[^]*>After</);
+  assert.match(gallery.root.innerHTML, /<details class="ap-history"><summary>Previous versions/);
+  assert.equal((gallery.root.innerHTML.match(/data-ap-hist=/g) || []).length, 1);
+  p.filter.kind = 'log';
+  p.render();
+  assert.equal((gallery.root.innerHTML.match(/<figure>/g) || []).length, 2);
+  const hist = { dataset: { apHist: ev.images[0].file } };
+  gallery.listeners.click({ target: { closest: s => s === '[data-ap-hist]' ? hist : null } });
+  const pair = calls.imageViewerOpen[0].items[0].images;
+  assert.equal(pair.length, 2);
+  assert.equal(pair[0].file, ev.images[1].file);
+  assert.equal(pair[1].file, ev.images[0].file);
+  p.setRun(null);
+  assert.equal(gallery.root.innerHTML, '');
+  assert.equal(gallery.root.hidden, true);
 });

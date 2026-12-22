@@ -226,7 +226,7 @@
   registerView({
     id: 'errors',
     // lab (#215): in the menu only in Developer mode
-    nav: { label: 'Errors', group: 'monitor', order: 100, lab: true, title: 'Errors: production errors, grouped; a new group becomes an intent in the Inbox', icon: window.Icons.icon('alert') },
+    nav: { label: 'Errors', area: 'automation', lab: true, title: 'Errors: production errors, grouped; a new group becomes an intent in the Inbox', icon: window.Icons.icon('alert') },
     markup: () => `
       <section id="view-errors" class="view hidden">
         <div class="page-head">

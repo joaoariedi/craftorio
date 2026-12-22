@@ -3,7 +3,8 @@
 // conversation, answering, error, paused, unavailable), the unread count, whether Send is
 // enabled, the pasted images, the memory form, a message's meta line and where a link goes; and
 // (#123) an action card's badge and buttons, a delegation's meta line and the Night watch; (#416) the run
-// notices that finished together and whether the conversation is at its start (the suggestions).
+// notices that finished together and whether the conversation is at its start (the suggestions);
+// (#660) whether Home's dock is open.
 // No DOM here: views/oracle/oracle.js renders it, a test feeds it plain objects.
 // Browser: window.OracleChatModel; Node: module.exports.
 (function (root) {
@@ -259,6 +260,11 @@
   /** #416: a conversation still at its start: no question asked and no answer yet (only run notices or wake-ups, or nothing). */
   const conversationStart = (messages = []) => !messages.some((m) => m.role === 'user' || m.role === 'oracle');
 
+  // #660: whether Home's dock is open, from what this computer remembers (DOCK_KEY in localStorage):
+  // closed unless the person opened it (a closed dock draws none of the history)
+  const DOCK_KEY = 'craftorio.oracleDock';
+  const dockOpen = (stored) => stored === 'open';
+
   const api = {
     actionView,
     addImages,
@@ -267,6 +273,8 @@
     conversationStart,
     defaultNightEnd,
     delegationParts,
+    DOCK_KEY,
+    dockOpen,
     editMemory,
     issueProject,
     LIMITS,

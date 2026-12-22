@@ -90,8 +90,15 @@ test('#30 a choice without label_key keeps its workflow label', (t) => {
   assert.deepEqual(labels(s.gateAnswers(gate)), ['Continue to the review anyway']);
 });
 
+// renderRunGates and the top-level helpers it calls for a card's content and heading (#1128 split them out)
+function runGatesSrc() {
+  const fns = ['renderRunGates', 'runGateContent', 'runGateHeadHtml']
+    .map((name) => new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`).exec(runSrc)?.[0]);
+  return fns.every(Boolean) ? fns.join('\n') : null;
+}
+
 function drawRunGates(t, lang) {
-  const fn = /function renderRunGates\(\) \{[\s\S]*?\n\}/.exec(runSrc)?.[0];
+  const fn = runGatesSrc();
   assert.ok(fn, 'renderRunGates not found in views/run/run.js: the source moved');
   const box = { classList: { toggle() {} }, dataset: {}, innerHTML: '', querySelectorAll: () => [] };
   const s = sandboxOf(t, lang, {

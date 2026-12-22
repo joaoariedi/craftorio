@@ -13,17 +13,22 @@
 // or, for a new issue the PO registers or the issue tracker files (`filedToEpic`), when the project's
 // `autoEpic` option is on. A preview never
 // calls the CLI: it returns the commands it would run.
+// #746 `createIssue` files one issue under an epic (backlog:create-issue with a remote, the owner's "Create issues").
 
 const fs = require('fs');
 const path = require('path');
 const {
   adapterOf,
   cliTarget,
+  ensureLabel,
   execCli,
+  fetchIssue,
+  filedIssue,
   issueCreateCommand,
   parseRepoUrl,
   repoLabels,
   runCommand,
+  triageLabel,
 } = require('./issues');
 const { namesOf } = require('@craftorio/shared/default-workflow');
 const Language = require('@craftorio/shared/language');
@@ -203,9 +208,8 @@ async function applyEpic({ platform, repo, epic, issues = [], epics = [], dir, p
       const file = path.join(dir || '.', `${new Date().toISOString().replace(/[:.]/g, '-')}-epic-${slug}.md`);
       if (!preview && dir) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, body); }
       const out = await run(issueCreateCommand({ platform, repo, title, labels, file, text: body }), body);
-      const url = out.match(/https?:\/\/\S+/)?.[0] || null;
-      const n = Number(url?.match(/\/(\d+)\/?$/)?.[1]) || null;
-      made = { id: n ? `#${n}` : '#?', number: n, kind: subIssueStyle ? 'issue' : 'label', slug, title, url };
+      const { url, number: n } = filedIssue(out);
+      made ={ id: n ? `#${n}` : '#?', number: n, kind: subIssueStyle ? 'issue' : 'label', slug, title, url };
     }
   }
   const linked = [];
@@ -234,6 +238,79 @@ async function applyEpic({ platform, repo, epic, issues = [], epics = [], dir, p
 }
 
 /**
+ * #746 One new issue on the platform, under the epic `parent` when given (backlog:create-issue for a project with a
+ * remote: the Documents screen's "Create issues"). GitHub: the issue, then linked as the epic's sub-issue
+ * (linkToEpic); GitLab (epics by labels): the epic's scoped label `epic::<slug>` (what labelEpics reads as the
+ * membership; the slug from `parentTitle`, else the epic read from the platform) and a "Part of #<parent>" line
+ * ending its body. The `epic` label is created when the repository lacks it; another missing label the platform
+ * refuses to create is left out (#833: a triage label, complexity:n / impact:n / area:*, created with its color,
+ * issues.js triageLabel). `dir`: where gh reads the body from.
+ * A link failing after the issue exists throws an error carrying `created` (the issue made): the caller keeps it,
+ * and a retry links it again (linkToEpic) instead of filing a second issue.
+ * Returns { number, title, url }.
+ * @param {{ platform: string, repo: string, title: string, body?: string, labels?: string[], parent?: number | null,
+ *   parentTitle?: string | null, dir: string, exec?: Function, footer?: string, requireLabels?: boolean }} args
+ */
+async function createIssue({ platform, repo, title, body = '', labels = [], parent = null, parentTitle = null, dir, exec = execCli, footer = '', requireLabels = false }) {
+  const p = platformOf(platform);
+  const subIssueStyle = p.epics === 'sub-issues';
+  const epicN = epicNumber(parent);
+  const text = `${String(body || '').trimEnd()}${epicN && !subIssueStyle ? `\n\nPart of #${epicN}` : ''}${footer ? `\n\n${footer}` : ''}\n`; // i18n-ignore
+  const scoped = epicN && !subIssueStyle ? await epicScope({ platform, repo, number: epicN, title: parentTitle, exec }) : null;
+  const wanted = scoped ? [...labels, scoped] : labels;
+  let known = await repoLabels({ platform, repo, exec });
+  for (const name of wanted) {
+    const epic = name.toLowerCase() === EPIC_LABEL;
+    // #833 a plan's sizes (complexity:n, impact:n, area:*) created with their look; only `epic` must exist
+    const label = epic ? { name, color: EPIC_COLOR, description: 'An epic: its sub-issues are its members' } : triageLabel(name);
+    known = await ensureLabel({ platform, repo, label, exec, known, optional: !epic && !requireLabels });
+  }
+  const kept = known ? wanted.filter((l) => known.some((n) => n.toLowerCase() === l.toLowerCase())) : wanted;
+  const file = path.join(dir || '.', `${new Date().toISOString().replace(/[:.]/g, '-')}-issue-${slugify(title)}.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  let out;
+  try { out = await runCommand(exec, issueCreateCommand({ platform, repo, title, labels: kept, file, text })); } finally { fs.rmSync(file, { force: true }); }
+  const { url, number } = filedIssue(out);
+  if (!number) throw new Error(`The platform answered no issue for "${title}".`);
+  const created = { number, title, url };
+  try {
+    await linkToEpic({ platform, repo, number, parent: epicN, exec });
+  } catch (e) {
+    // the issue exists: the error carries it (a retry links it again, never files a second one)
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { created });
+  }
+  return created;
+}
+
+const epicNumber = (parent) => Number(String(parent ?? '').replace(/^#/, '')) || null;
+
+// GitLab: the epic's scoped label `epic::<slug>` (its own, else its title's, as labelEpics reads it); null when the
+// epic cannot be read (the "Part of #n" line still links it)
+async function epicScope({ platform, repo, number, title, exec }) {
+  if (title) return `${SCOPE}${slugify(title)}`;
+  try {
+    const epic = await fetchIssue({ platform, repo, number, exec });
+    return epic?.title ? `${SCOPE}${scopedSlug(epic) || slugify(epic.title)}` : null;
+  } catch { return null; }
+}
+
+/**
+ * #746 Links issue `number` to the epic `parent` as its sub-issue (GitHub); nothing on a platform whose epics are
+ * labels (createIssue gave the issue the epic's label) or with no parent. backlog:create-issue calls it again on a
+ * retry whose first link failed.
+ * @param {{ platform: string, repo: string, number: number, parent?: number | string | null, exec?: Function }} args
+ */
+async function linkToEpic({ platform, repo, number, parent = null, exec = execCli }) {
+  const p = platformOf(platform);
+  const epicN = epicNumber(parent);
+  if (!epicN || p.epics !== 'sub-issues' || epicN === Number(number)) return;
+  const t = apiTarget(platform, repo);
+  const id = String(await runCommand(exec, p.issueIdCommand(t, Number(number))) || '').trim();
+  await runCommand(exec, p.addSubIssueCommand(t, epicN, id));
+}
+
+/**
  * The epic an issue-tracker run (#81) places its created issues in when it ends: the analyzer's
  * `epic` with a `clear` match, after the owner chose create or create_assign at the review gate, or
  * without the gate (`mode: auto`, #133: the review never ran, the drafts were created as they were).
@@ -255,9 +332,11 @@ function filedToEpic({ workflow, status, steps } = {}) {
 
 module.exports = {
   applyEpic,
+  createIssue,
   EPIC_LABEL,
   filedToEpic,
   isEpicIssue,
+  linkToEpic,
   readEpics,
   slugify,
   subIssues,

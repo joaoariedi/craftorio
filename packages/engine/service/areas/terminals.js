@@ -1,12 +1,15 @@
 // Service area: embedded terminals (xterm.js in the UI + node-pty here, packages/engine/domains/machine/terminals.js). Opens a
 // session's live log or CLI, a Sessions screen CLI, a shell in a workspace or project folder, a
-// suggested command (an install command, #147), a gate's diff and the supervisor's chat; 'term:data' / 'term:exit' go out on `events`, and a CLI
-// that stops to wait for the user becomes a notification.
+// suggested command (an install command, #147), an account's sign-in on its own profile (#910), a gate's diff and the
+// supervisor's chat; 'term:data' / 'term:exit' go out on `events`, and a CLI that stops to wait for the user becomes a notification.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { resolveCommand } = require('../../engine/providers');
+const {
+  accountEnv,
+  resolveCommand,
+} = require('../../engine/providers');
 const simulation = require('../../engine/simulation');
 const projects = require('../../domains/project/projects');
 const Language = require('@craftorio/shared/language');
@@ -14,6 +17,7 @@ const registry = require('@craftorio/shared/providers');
 const skills = require('../../domains/agents/skills');
 const supervisor = require('../../domains/supervisor/supervisor');
 const notifier = require('../../domains/workspace/notifications');
+const { accountLoginCommand } = require('../../domains/cli/provider-accounts');
 const { Terminals } = require('../../domains/machine/terminals');
 const workspace = require('../../domains/workspace/workspace');
 const { SCOPE_HINT } = require('../../domains/usage/actions-usage');
@@ -29,6 +33,7 @@ const {
 } = require('../../domains/machine/install-commands');
 const {
   BUNDLED_SKILLS_DIR,
+  clientError,
   cliEnv,
   folderMatcher,
   q,
@@ -107,16 +112,55 @@ module.exports = (ctx) => {
     return { title: command, cwd, file: shell, args: ['-c', `${command}; exec '${shell}'`], env };
   }
 
-  function openTerminal({ kind, runId, sessionId, cols, rows, ...opts }) {
+  // #783: in simulation a virtual terminal shows the command, as cli-setup's machineSpawn does: no real process
+  // ever starts. onClose: called when the terminal is closed
+  function openSimulated(spec, shown, onClose) {
+    const start = (write) => {
+      write(`$ ${shown}\n(simulated: no command runs in simulation)\n`);
+      return onClose;
+    };
+    return { ...terminals.openVirtual({ title: spec.title, start }), cwd: spec.cwd };
+  }
+
+  // #910: the provider's own sign-in on one account's profile. The window names the account and nothing else. A
+  // command is never accepted: it would run anything on this machine. Nor is a folder or a provider: a wrong one signs
+  // the owner out of another account. Both come from the saved account (areas/accounts.js accountToSignIn, which also
+  // refuses). The folder goes in this terminal's environment only: in the command's text each shell would need its own
+  // quoting, and in process.env it would move the other accounts' CLIs.
+  function openAccountSignIn({ kind: _kind, accountId, cols, rows, ...others }) {
+    // neither the name nor the value of the field: a credential may have been sent by mistake
+    if (Object.keys(others).length) throw clientError('An account sign-in takes only accountId, cols and rows.');
+    const { provider, type, dir, onClose } = ctx.accountToSignIn(accountId);
+    const consoleLogin = !!registry.byId(provider)?.consoleApi && type === 'api';
+    const keyLogin = consoleLogin && dir && process.platform === 'linux';
+    const command = keyLogin ? 'Claude API key' : consoleLogin ? 'claude auth login --console' : signInCommands()[provider];
+    const spec = keyLogin ? {
+      title: command, cwd: os.homedir(), file: process.execPath,
+      args: [path.join(__dirname, '../claude-key-login.js')],
+      env: { ...cliEnv(), ELECTRON_RUN_AS_NODE: '1' },
+    } : consoleLogin ? {
+      title: command, cwd: os.homedir(), file: process.platform === 'win32' ? 'cmd.exe' : 'claude',
+      args: process.platform === 'win32' ? '/d /s /c "claude auth login --console"' : ['auth', 'login', '--console'],
+      env: { ...cliEnv() },
+    } : commandSpec(command);
+    if (consoleLogin) {
+      for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL']) delete spec.env[key];
+    }
+    if (simulation.simulationOnly()) return openSimulated(spec, consoleLogin ? command : accountLoginCommand(provider, dir) ?? command, onClose);
+    const folder = accountEnv(registry.byId(provider).type, { dir });
+    // adding an account never creates its folder
+    for (const profile of Object.values(folder)) fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    return { ...openProgram({ ...spec, env: { ...spec.env, ...folder }, onExit: onClose }, cols, rows), cwd: spec.cwd };
+  }
+
+  function openTerminal(request) {
+    const { kind, runId, sessionId, cols, rows, ...opts } = request;
+    if (kind === 'account-sign-in') return openAccountSignIn(request);
     if (kind === 'supervisor') return openProgram(supervisorChatSpec(runId || ctx.liveRun(null)?.runId), cols, rows);
     if (kind === 'shell') return { ...openProgram(shellSpec(opts.folder), cols, rows), cwd: path.resolve(String(opts.folder)) };
     if (kind === 'command') {
       const spec = commandSpec(opts.command);
-      // #783: in simulation a virtual terminal shows the command instead of refusing it (the allow list
-      // above still applies), as cli-setup's machineSpawn does: no real process ever starts
-      if (simulation.simulationOnly()) {
-        return { ...terminals.openVirtual({ title: spec.title, start: (write) => { write(`$ ${opts.command}\n(simulated: no command runs in simulation)\n`); } }), cwd: spec.cwd };
-      }
+      if (simulation.simulationOnly()) return openSimulated(spec, opts.command); // the allow list above still applies
       simulation.refuseReal(`the command "${opts.command}"`);
       return { ...openProgram(spec, cols, rows), cwd: spec.cwd };
     }

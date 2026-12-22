@@ -1369,7 +1369,7 @@
     id: 'discovery',
     nav: {
       // lab (#215): in the menu only in Developer mode
-      label: 'Discovery', order: 115, group: 'plan', lab: true, title: 'Shape accepted ideas until they are ready: Triage, Shape, Define, Ready',
+      label: 'Discovery', area: 'plan', lab: true, title: 'Shape accepted ideas until they are ready: Triage, Shape, Define, Ready',
       icon: window.Icons.icon('kanban'),
     },
     markup: () => `

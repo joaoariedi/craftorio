@@ -416,12 +416,12 @@
             <h1>${t('analytics.analytics')}</h1>
             <p class="muted small" id="an-sub">${t('analytics.tokens_and_session_metrics')}</p>
           </div>
+          <div class="seg an-usage-only" role="group" aria-label="${t('analytics.analytics_scope')}"><button type="button" data-an-scope="orchestrator">${t('analytics.orchestrator')}</button><button type="button" data-an-scope="machine">${t('analytics.this_machine')}</button></div>
+          <button class="btn primary an-usage-only" id="an-analyze" type="button" title="${t('analytics.the_supervisor_writes_a_report_on')}">${t('analytics.ask_the_supervisor')}</button>
           <div class="row an-controls">
-            <div class="seg an-usage-only" role="group" aria-label="${t('analytics.analytics_scope')}"><button type="button" data-an-scope="orchestrator">${t('analytics.orchestrator')}</button><button type="button" data-an-scope="machine">${t('analytics.this_machine')}</button></div>
             <div class="an-range">${window.DateRange.fields({ testid: 'analytics-date-range', fromAttrs: 'id="an-from"', toAttrs: 'id="an-to"', presets: true })}</div>
             <label class="an-date small muted an-perf-only hidden" title="${t('analytics.a_date_yyyy_mm_dd_or')}">${t('analytics.before_after')} <input type="text" id="an-marker" class="an-marker" placeholder="${t('analytics.date_or_commit')}" /></label>
             <button class="btn" id="an-refresh" type="button">${t('analytics.refresh')}</button>
-            <button class="btn primary an-usage-only" id="an-analyze" type="button" title="${t('analytics.the_supervisor_writes_a_report_on')}">${t('analytics.ask_the_supervisor')}</button>
           </div>
         </div>
         <div class="tabs page-tabs" role="tablist" aria-label="${t('analytics.analytics')}"><button type="button" class="tab" role="tab" data-an-tab="usage">${t('analytics.usage')}</button><button type="button" class="tab" role="tab" data-an-tab="performance" title="${t('analytics.repository_performance_how_well_the_repository')}">${t('analytics.performance')}</button>${extraTabs().map((x) => `<button type="button" class="tab" role="tab" data-an-tab="${x.id}" data-testid="an-tab-${x.id}">${t(`analytics.tab_${x.id}`)}</button>`).join('')}</div>

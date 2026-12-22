@@ -16,19 +16,41 @@ const {
 } = require('../../domains/project/project-manifest');
 const { editedWorkspaceCopy, repositoryEntry } = require('../../domains/workflow/workflows');
 const { loadWorkflow } = require('../../engine/workflow');
+const { headOf } = require('../../engine/git-head');
 const { gitOut } = require('../common');
+
+// a commit's hash, short or full: 40 characters for SHA-1, 64 for a SHA-256 repository
+const SHA = /^[0-9a-f]{7,64}$/i;
+const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+// #657: what git says of a commit never changes, and the roadmap, the Workflows screen and the triggers ask it on
+// every read: an answer about a full hash is asked once (the last COMMIT_READS kept). A git that failed is asked again.
+const COMMIT_READS = 500;
+const commitReads = new Map(); // folder, commit and arguments → git's output
+function gitAtCommit(folder, commit, args) {
+  if (!FULL_SHA.test(commit)) return gitOut(folder, args);
+  const key = JSON.stringify([path.resolve(folder), commit, args]);
+  if (commitReads.has(key)) return commitReads.get(key);
+  const out = gitOut(folder, args);
+  if (out == null) return null;
+  commitReads.set(key, out);
+  if (commitReads.size > COMMIT_READS) commitReads.delete(commitReads.keys().next().value);
+  return out;
+}
 
 // the manifest at a commit and the folder it sits in: .craftorio/, else .multiagent/ (a repository set
 // up before the rename to Craftorio, T2c); null when the commit has neither
 function manifestAt(folder, rev) {
+  // which of the two the commit has (an empty answer is an answer: most repositories have none)
+  const present = gitAtCommit(folder, rev, ['ls-tree', '--full-tree', '--name-only', rev, '--', MANIFEST_FILE, LEGACY_MANIFEST_FILE]);
+  if (present == null) return null;
   for (const file of [MANIFEST_FILE, LEGACY_MANIFEST_FILE]) {
-    const text = gitOut(folder, ['show', `${rev}:${file}`]);
+    if (!present.split('\n').includes(file)) continue;
+    const text = gitAtCommit(folder, rev, ['show', `${rev}:${file}`]);
     if (text != null) return { text, dir: path.posix.dirname(file) };
   }
   return null;
 }
-// a commit's hash, short or full: 40 characters for SHA-1, 64 for a SHA-256 repository
-const SHA = /^[0-9a-f]{7,64}$/i;
 // the diff since the last accepted commit the screen shows, cut past this
 const MAX_DIFF = 20000;
 
@@ -40,7 +62,7 @@ module.exports = (ctx) => {
   // the manifest at HEAD of a project's folder: { head, manifest } or null (no folder, not git, no manifest)
   function headManifest(project) {
     if (!project?.folder || !project.exists) return null;
-    const head = gitOut(project.folder, ['rev-parse', 'HEAD']);
+    const head = headOf(project.folder)?.commit;
     if (!head) return null;
     const at = manifestAt(project.folder, head);
     if (!at) return null;
@@ -53,7 +75,7 @@ module.exports = (ctx) => {
 
   // the committed text of a repository workflow, as a file of the workspace the engine can load
   function materialize(project, commit, rel) {
-    const text = gitOut(project.folder, ['show', `${commit}:${rel}`]);
+    const text = gitAtCommit(project.folder, commit, ['show', `${commit}:${rel}`]);
     if (text == null) return null;
     const dest = path.join(copiesDir(), path.basename(project.id), commit, path.posix.basename(rel));
     if (!fs.existsSync(dest)) {
@@ -81,14 +103,14 @@ module.exports = (ctx) => {
     const items = [];
     for (const entry of manifest.workflows.filter((e) => e.file)) {
       const rel = `${dir}/${entry.file}`;
-      const blob = gitOut(project.folder, ['rev-parse', `${head}:${rel}`]);
+      const blob = gitAtCommit(project.folder, head, ['rev-parse', `${head}:${rel}`]);
       if (!blob) continue; // declared but never committed: nothing to accept yet
       const file = path.posix.basename(entry.file);
       const prev = accepted[file] || null;
       const ok = !!prev && prev.blob === blob;
       // what changed since the commit the owner accepted last
-      const diff = prev && !ok ? (gitOut(project.folder, ['diff', prev.commit, head, '--', rel]) || '').slice(0, MAX_DIFF) : '';
-      const changedCommit = ok ? null : gitOut(project.folder, ['log', '-1', '--format=%H', head, '--', rel]) || head;
+      const diff = prev && !ok ? (gitAtCommit(project.folder, head, ['diff', prev.commit, head, '--', rel]) || '').slice(0, MAX_DIFF) : '';
+      const changedCommit = ok ? null : gitAtCommit(project.folder, head, ['log', '-1', '--format=%H', head, '--', rel]) || head;
       items.push({ file, entry, commit: head, changedCommit, accepted: ok, acceptedCommit: prev?.commit || null, path: materialize(project, head, rel), diff });
     }
     return { errors: [], items, categories };

@@ -17,12 +17,12 @@ const ENGLISH = [
   'Today $0.00 of $20.00',
   'Each message is one call to the model.',
   // the harness runs simulated (developer mode): the line's other ending, English today too
-  'Simulated (developer mode)',
+  'Simulated (Simulation mode)',
 ];
 const SERVICE = { model: 'claude-opus-5-5', today: { spentUsd: 0, limitUsd: 20 } };
 
-async function openOracleIn(lang) {
-  const page = await loadPage({ api: { oracleHistory: async () => [], oracleState: async () => ({ ...SERVICE }) } });
+async function openOracleIn(lang, { simulated = true } = {}) {
+  const page = await loadPage({ api: { appInfo: () => ({ simulationOnly: simulated }), oracleHistory: async () => [], oracleState: async () => ({ ...SERVICE }) } });
   page.sandbox.InterfaceLanguage.apply({ language: { interface: lang } });
   await settle();
   page.run("state.view = 'workflows'");
@@ -35,8 +35,9 @@ async function openOracleIn(lang) {
     page,
     drawer: text(drawer),
     chips: Array.from(drawer.querySelectorAll('[data-oracle-q]')).map(text),
-    night: text(drawer.querySelector('[data-oracle-night]')),
+    night: drawer.querySelector('[data-oracle-night]').getAttribute('aria-label'),
     foot: text(page.$('#oracle-foot-drawer')),
+    footTitle: page.$('#oracle-foot-drawer').title,
   };
 }
 
@@ -50,7 +51,7 @@ test('#23 Oracle panel in pt-BR: none of today\'s English strings shows', { time
 test('#23 Oracle panel in pt-BR: the header\'s Night watch button is in Portuguese', { timeout: 30000 }, async () => {
   const o = await openOracleIn('pt-BR');
   assert.ok(o.night, 'the button has a label');
-  assert.notEqual(o.night, 'Night watch');
+  assert.equal(o.night, 'Vigília noturna');
 });
 
 test('#23 Oracle panel in pt-BR: the Night watch form opened from the header reads in Portuguese', { timeout: 30000 }, async () => {
@@ -72,12 +73,14 @@ test('#23 Oracle panel in pt-BR: four starter questions, none in English', { tim
 
 test('#23 Oracle panel in pt-BR: the budget line is in Portuguese', { timeout: 30000 }, async () => {
   const o = await openOracleIn('pt-BR');
-  assert.ok(o.foot, 'the budget line is shown');
-  for (const s of ['Today', 'daily budget', 'Each message is one call to the model', 'Simulated (developer mode)', 'no model is called']) assert.equal(o.foot.includes(s), false, `"${s}" in "${o.foot}"`);
+  assert.equal(o.foot, 'Simulação · sem custo');
+  assert.ok(o.footTitle, 'the simulation detail is available in the tooltip');
+  for (const s of ['Today', 'daily budget', 'Each message is one call to the model', 'Simulated (Simulation mode)', 'no model is called']) assert.equal(o.footTitle.includes(s), false, `"${s}" in "${o.footTitle}"`);
 });
 
 test('#23 guard: Oracle panel in English keeps its starter questions and budget line', { timeout: 30000 }, async () => {
-  const o = await openOracleIn('en');
+  const o = await openOracleIn('en', { simulated: false });
   assert.deepEqual(o.chips, ['What happened overnight?', 'Which runs failed this week, and why?', 'Where do my tokens go?', 'What should I work on next?']);
-  assert.match(o.foot, /^Today \$0\.00 of \$20\.00 daily budget\. /);
+  assert.equal(o.foot, 'Today · $0.00 of $20.00');
+  assert.equal(o.footTitle, 'Today $0.00 of $20.00 daily budget.');
 });

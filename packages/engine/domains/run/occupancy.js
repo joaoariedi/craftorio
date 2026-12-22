@@ -22,6 +22,15 @@ const {
 const TimeZone = require('../analytics/time-zone');
 
 const HOUR = 36e5;
+
+// Rolling hours end at the sample time, independently of local day boundaries.
+function headerHours(segments, w0, span) {
+  if (span !== 24 * HOUR) return undefined;
+  return Array.from({ length: 24 }, (_, i) => {
+    const start = w0 + i * HOUR;
+    return measure(segments, [[start, start + HOUR]]).active / HOUR;
+  });
+}
 const GAP_MIN = 15;
 const CAUSES = ['noWork', 'blocked', 'gate', 'appClosed', 'other'];
 // a cause holding more than this share of the idle time gets a hint
@@ -96,6 +105,7 @@ function occupancyOf({ runs = [], from, to, now = Date.now(), appSessions = null
     const last = segments.at(-1);
     if (last && last.cause === cause && last.b === a) last.b = b; else segments.push({ a, b, cause });
   }
+  const rollingHours = headerHours(segments, w0, span);
   const whole = hoursOf(measure(segments, span ? [[w0, w1]] : []));
   const activeMs = total(active);
 
@@ -162,6 +172,7 @@ function occupancyOf({ runs = [], from, to, now = Date.now(), appSessions = null
 
   return {
     window: { from: new Date(w0).toISOString(), to: new Date(w1).toISOString(), hours: span / HOUR },
+    rollingHours,
     empty: !facts.length,
     activeHours: activeMs / HOUR,
     occupancy: span ? activeMs / span : null,

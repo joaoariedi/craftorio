@@ -106,7 +106,7 @@ test('#36 English unchanged: feature\'s form keeps "Base branch", "Unit tests" a
 // Retrospective after, Parent branch, E2E command, Check command, the effort levels and Git platform.
 const PT = JSON.parse(fs.readFileSync(path.join(ROOT, 'packages', 'shared', 'i18n', 'pt-BR.json'), 'utf8'));
 const snake = (s) => String(s ?? '').replace(/\.ya?ml$/, '').replace(/[^a-z0-9]+/gi, '_').toLowerCase();
-const PROPER = /^(JavaScript|TypeScript|Python|Go|Java|C#|Rust|GitHub|GitLab|Claude|Codex|Grok|(Opus|Sonnet|Haiku|Fable|GPT)\b.*)$/;
+const PROPER = /^(JavaScript|TypeScript|Python|Go|Java|C#|Rust|PHP|Ruby|GitHub|GitLab|Claude|Codex|Grok|(Opus|Sonnet|Haiku|Fable|GPT)\b.*)$/;
 const EVERY = [
   ...fs.readdirSync(path.join(ROOT, 'workflows')).filter((f) => /\.ya?ml$/.test(f)).sort().map((f) => ['workflows', f, 'default']),
 ];

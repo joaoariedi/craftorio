@@ -18,7 +18,8 @@
 // #143 (costs in tokens): tokenFigure(tokens) / sessionTokens(s) → { input, output, cache, total },
 // total = input + output, cache (read + write) apart; runCost adds `tokens` (every session, Codex
 // included) and `byModel` [{ model, input, output, cache, total, usd }] (usd null when unknown);
-// turnCost adds `tokens` from ev.usage.
+// turnCost adds `tokens` from ev.usage. tokenTotal(tokens): that total as every screen shows it (#820),
+// the recorded `total` only when the record has no kinds.
 // Browser: window.SessionCost; Node: module.exports.
 (function (root) {
   const node = typeof module === 'object' && module.exports;
@@ -56,6 +57,8 @@
 
   function sessionCost(s, prices = {}) {
     const recorded = recordedCost(s);
+    // a simulated session costs what it recorded (simulated_cost), never its tokens at a priced model's rates
+    if (s.provider === 'mock') return recorded || 0;
     if (recorded != null || !prices) return recorded;
     const price = priceOf(s.model, prices);
     return price ? tokensCost(s.tokens || {}, price, s.cache_lifetime_ms ?? s.cacheLifetimeMs) : null;
@@ -82,6 +85,8 @@
     return { input, output, cache: ((t && t.cache_read) || 0) + ((t && t.cache_write) || 0), total: input + output };
   }
   const sessionTokens = (s) => tokenFigure(s?.tokens);
+  // #820: a run's one token total, on every screen; a record with only a `total` (no kinds) shows it
+  const tokenTotal = (t) => (t && t.input == null && t.output == null ? Number(t.total) || 0 : tokenFigure(t).total);
   const addFigure = (a, b) => ({ input: a.input + b.input, output: a.output + b.output, cache: a.cache + b.cache, total: a.total + b.total });
   const ZERO = { input: 0, output: 0, cache: 0, total: 0 };
 
@@ -137,6 +142,7 @@
     tokenFigure,
     tokenPricedUsd,
     tokensCost,
+    tokenTotal,
     totalMarks,
     totalTokens,
     turnCost,

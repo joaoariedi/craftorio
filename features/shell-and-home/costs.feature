@@ -23,7 +23,7 @@ Feature: Costs in tokens or dollars
   # Steps: fronts/build/features/steps/turn-costs.steps.js (#143 section).
 
   @issue-143
-  Scenario: By default a finished run's cost reads in tokens, not dollars, in the run list, on the Run screen and in Usage
+  Scenario: By default a finished run's cost reads in tokens with the known price separate in the run list, on the Run screen and in Usage
     Given the app is open
     And the demo project has a finished real run "tok00143"
     And its "developer" turn ran on the known model "claude-opus-5-5" at 0.93
@@ -31,13 +31,13 @@ Feature: Costs in tokens or dollars
     When I open "Runs" in the sidebar
     And I search the runs for "tok00143"
     Then the run's total cost in "the run list" reads "9.2k tokens"
-    And the run's total cost in "the run list" shows no dollar amount
+    And the run's total cost in "the run list" shows the price 1.34 separately
     When I view the run "tok00143" from the list
     Then the run's total cost in "the Run screen" reads "9.2k tokens"
-    And the run's total cost in "the Run screen" shows no dollar amount
+    And the run's total cost in "the Run screen" shows the price 1.34 separately
     When I open "Usage" in the sidebar
     Then the run's total cost in "Usage" reads "9.2k tokens"
-    And the run's total cost in "Usage" shows no dollar amount
+    And the run's total cost in "Usage" shows the price 1.34 separately
 
   @issue-143
   Scenario: Choosing Dollars in Settings › Show costs in makes the run list and Usage show the run's cost in dollars at once

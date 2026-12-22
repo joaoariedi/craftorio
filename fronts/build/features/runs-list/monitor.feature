@@ -10,16 +10,17 @@ Feature: Production errors become intents
   # as the demo project's log-file source and polls it through the app's page API (window.api's
   # monitorSaveSource and monitorPoll, the channels monitor:save-source and monitor:poll), as the
   # "Sources…" dialog and the source's timer would. The three lines of the same 500 make one group.
-  @issue-634 @smoke
-  Scenario: The Monitor group holds Errors and Night watch, and Errors lists a simulated 500 grouped, with its sources and automation
+  # #622: the Monitor group gave way to Automation (Night watch among its screens, Errors in its
+  # Developer-mode group; the demo workspace has Developer mode on)
+  @issue-634 @issue-622 @smoke
+  Scenario: Automation holds Night watch and Errors, and Errors lists a simulated 500 grouped, with its sources and automation
     Given the app is open
     And the demo project's production log records a 500 on "POST /api/checkout" 3 times, from "checkout.js:412"
     And the app watches that log as an error source
     Then the sidebar reads, top to bottom:
-      | entry    | items                 |
-      | AI       | Agents, Skills, Usage |
-      | Monitor  | Errors, Night watch   |
-      | Settings |                       |
+      | entry      | items                                    |
+      | Automation | Agents, Skills, Night watch, Usage, Errors |
+      | Settings   |                                          |
     When I open "Errors" in the sidebar
     Then the Errors screen describes the production errors of "demo-app"
     And the Errors screen lists 1 error group

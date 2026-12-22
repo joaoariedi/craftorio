@@ -19,6 +19,7 @@ const yaml = require('js-yaml');
 const { runDefaultsWith, resolveRunInputs } = require('../../domains/project/project-run-defaults');
 const { evalExpr } = require('../../engine/run/templates');
 const { renderResultSummary } = require('../../domains/evidence/result-summary');
+const { afterCapture } = require('../helpers/after-capture');
 
 const REPO = path.join(__dirname, '..', '..', '..', '..');
 const WORKFLOWS = path.join(REPO, 'workflows');
@@ -47,6 +48,11 @@ function developScope(inputs, filesChanged, extra = {}) {
     inputs, output: out, vars: {}, previous_step: 'develop',
     steps: { develop: { output: out }, acceptance_tests: { output: { e2e_scope: 'none' } } }, ...extra,
   };
+}
+// whether code_review calls the UI reviewer once that change went through the capture step (#1078)
+function uiReviewed(inputs, filesChanged) {
+  const wf = workflow('feature.yaml');
+  return evalExpr(stepOf(wf, 'code_review').agent_when.ui_reviewer, afterCapture(wf, developScope(inputs, filesChanged)));
 }
 const RUN = { task: 'Change the menu page', validation: 'auto', validate_every_round: false, screenshots: 'changed', e2e_tests: 'off', e2e_command: '', issues: [] };
 
@@ -83,8 +89,7 @@ test('#80 a site with its pages at the root: develop goes to the screenshots whe
 test('#80 a site with its pages at the root: the code review starts the UI reviewer for a page change', (t) => {
   const d = defaultsOf(project(t, ROOT_SITE));
   const inputs = { ...RUN, ui_folders: d.ui_folders, steps_folders: d.steps_folders };
-  const when = stepOf(workflow('feature.yaml'), 'code_review').agent_when.ui_reviewer;
-  assert.equal(evalExpr(when, developScope(inputs, ['index.html'], { previous_step: 'developer_screenshots' })), true);
+  assert.deepEqual([uiReviewed(inputs, ['index.html']), uiReviewed(inputs, ['server/app.py'])], [true, false]);
 });
 
 test('#80 a site with its pages at the root gets no step definition folder (it has none)', (t) => {
@@ -150,8 +155,7 @@ test('#80 an empty project: the first run that adds pages is a UI change (screen
 test('#80 an empty project: the first run that adds pages gets the UI review', (t) => {
   const d = defaultsOf(project(t));
   const inputs = { ...RUN, ui_folders: d.ui_folders, steps_folders: d.steps_folders };
-  const when = stepOf(workflow('feature.yaml'), 'code_review').agent_when.ui_reviewer;
-  assert.equal(evalExpr(when, developScope(inputs, ['index.html'], { previous_step: 'developer_screenshots' })), true);
+  assert.deepEqual([uiReviewed(inputs, ['index.html']), uiReviewed(inputs, ['server/app.py'])], [true, false]);
 });
 
 // ---- said in the run ----------------------------------------------------------------------------

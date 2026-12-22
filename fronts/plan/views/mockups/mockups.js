@@ -671,7 +671,7 @@
 
   registerView({
     id: 'mockups',
-    nav: { label: 'Mockups', order: 117, group: 'plan', title: 'Draw high-fidelity screens of the project and edit them with the designer', icon: ICON },
+    nav: { label: 'Mockups', area: 'plan', title: 'Draw high-fidelity screens of the project and edit them with the designer', icon: ICON },
     markup: () => `
       <section id="view-mockups" class="view hidden" data-testid="mockups-view">
         <div class="page-head">

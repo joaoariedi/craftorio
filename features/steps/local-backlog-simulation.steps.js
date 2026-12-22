@@ -20,7 +20,7 @@
 // - the roadmap bar data-testid="roadmap-bar", its ⋮ menu button "roadmap-menu-button" and menu "roadmap-menu" with the
 //   menuitemcheckbox "Simulated" (exist, #750); the stage's ⋮ button "Stage actions" and its menuitem "Run this stage"
 //   (exist, #282);
-// - the gate card data-testid="run-gate" / "run-chat-gate" and its choices "run-gate-choice" (exist): the issue
+// - the gate card data-testid="run-gate" / "run-chat-gate" and its radio choices: the issue
 //   workflow's review offers "Create the issue" and "Create and plan <workflow> (Roadmap)".
 
 const { expect } = require('@playwright/test');
@@ -34,7 +34,7 @@ const poDrawer = (page) => page.getByRole('complementary', { name: 'Product Owne
 const rows = (page) => page.getByTestId('backlog-issue').filter({ visible: true });
 const simulatedRows = (page) => rows(page).filter({ has: page.getByTestId('backlog-simulated-badge') });
 const visibleGates = (page) => page.getByTestId('run-gate').or(page.getByTestId('run-chat-gate')).filter({ visible: true });
-const gateChoice = (page, re) => visibleGates(page).first().getByTestId('run-gate-choice').filter({ hasText: re }).first();
+const gateChoice = (page, re) => visibleGates(page).first().getByRole('radio', { name: re });
 const confirmModal = (page) => page.getByTestId('confirm-modal');
 
 // a confirm dialog that may follow an action: accepted (its button other than Cancel) when it shows
@@ -136,6 +136,7 @@ When('I choose to create the issue at the review', async ({ e2e }) => {
   const choice = gateChoice(e2e.window, /^\s*Create the issue\b/);
   await expect(choice).toBeEnabled({ timeout: LOAD_TIMEOUT });
   await choice.click();
+  await visibleGates(e2e.window).first().getByTestId('gate-confirm').click();
 });
 
 // "Create and plan <workflow> (Roadmap)": the workflow is the run's assign_workflow. The review recommends
@@ -145,5 +146,10 @@ When('I choose to create and plan the issue at the review', async ({ e2e }) => {
   const choice = gateChoice(e2e.window, /^\s*Create and plan\b/);
   await expect(choice).toBeEnabled({ timeout: LOAD_TIMEOUT });
   await choice.click();
-  await acceptConfirmIfAsked(e2e.window);
+  await visibleGates(e2e.window).first().getByTestId('gate-confirm').click();
+  // A late run title must not reset the radio to the recommended plain Create.
+  const dialog = confirmModal(e2e.window);
+  await expect(dialog).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await dialog.getByRole('button', { name: /^Create and plan\b/ }).click();
+  await expect(dialog).toBeHidden({ timeout: LOAD_TIMEOUT });
 });

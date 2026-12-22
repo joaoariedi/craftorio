@@ -41,9 +41,9 @@ next-steps), `build/roadmap` (board, items, stage-actions, releases, states, fin
 (start, gates, chat, 3d), `shell/settings` (general, execution, agents, connection) and
 `analyser/city-and-quality` (city, quality, ways-of-working). #223 split three more to stay at 25:
 `ai/agents-and-oracle` (agents, oracle), `build/backlog` (board, local), `build/workflows`
-(repository, project).
+(repository, project). #606 added `build/project-wizard-import`, the full-screen import.
 
-The 46 suites (24 screen suites, 29 sub-suites of eight of them, and `shell/exploratory`):
+The 42 suites (24 screen suites, 25 sub-suites of eight of them, and `shell/exploratory`):
 
 - `ai/agents-and-oracle-agents`
 - `ai/agents-and-oracle-oracle`
@@ -57,12 +57,8 @@ The 46 suites (24 screen suites, 29 sub-suites of eight of them, and `shell/expl
 - `build/backlog-board`
 - `build/backlog-local`
 - `build/product-owner`
-- `build/project-wizard-analysis`
-- `build/project-wizard-new-project`
+- `build/project-wizard-import`
 - `build/project-wizard-next-steps`
-- `build/project-wizard-review`
-- `build/project-wizard-sources`
-- `build/project-wizard-workflows`
 - `build/projects`
 - `build/releases`
 - `build/roadmap-board`
@@ -170,10 +166,9 @@ PR's `e2e` job in `ci.yml` maps its files the same way (`scripts/e2e-affected.js
 A suite a run executes stays at 25 scenarios or fewer (the sub-suites of #221).
 
 The visual baselines stay in `features/__screenshots__/` (the snapshot path is the screenshot's name,
-not the feature file's). Cross-cutting files went to
-the suite of the screen they open first: the `ptbr` ones to `shell/language`, costs, the image
-viewer and live updates to `shell/shell-and-home`, the Codex model fallback and the terminal paste
-to `shell/setup-and-clis`.
+not the feature file's). Cross-cutting files went to the suite of the screen they open first: the
+`ptbr` ones to `shell/language`, costs, the image viewer and live updates to `shell/shell-and-home`,
+the Codex model fallback and the terminal paste to `shell/setup-and-clis`.
 
 `shell/exploratory` (#222) is not a screen suite: it holds the `@exploratory` scenarios of
 `features/exploratory/` (the onboarding battery of [exploratory.md](exploratory.md)), run only by

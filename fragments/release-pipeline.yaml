@@ -113,13 +113,12 @@ steps:
       Tag `{{ steps.tag.output.tag }}` (commit {{ steps.tag.output.commit }}) starts the project's release
       CI. Find that run (`gh run list --commit {{ steps.tag.output.commit }}` or `glab ci list`) and read
       its status: queued or running → pending; every job passed → success; a job failed → failed with
-      run_url and failure_log (job, step, error). Change nothing, re-run nothing.
+      failure_log (job, step, error). Change nothing, re-run nothing.
     output_schema:
       type: object
       required: [ci_status]
       properties:
         ci_status:   { type: string, enum: [pending, failed, success] }
-        run_url:     { type: string }
         failure_log: { type: string }
     transitions:
       - when: "output.ci_status == 'success'"
@@ -134,9 +133,11 @@ steps:
     recommend: "reject: {% filter translated('engine.release_pipeline_release_ci_failed_recommend') %}the release CI is red.{% endfilter %}"
     kind: escalation   # the supervisor on call tries first
     display: Release CI failed
+    # #613: the tag's CI run read from the platform when the gate opens (release.ci_run), never the agent's answer
+    ci_run: "{{ steps.tag.output.tag }}"
     summary: "{% filter translated('engine.gate_release_ci_failed_summary', { tag: steps.tag.output.tag }) %}The release CI of {{ steps.tag.output.tag }} did not pass.{% endfilter %}"
     message: |
-      The release CI of {{ steps.tag.output.tag }} did not pass{% if steps.release_ci.output %} ({{ steps.release_ci.output.run_url }}){% endif %}.
+      The release CI of {{ steps.tag.output.tag }} did not pass{% if release.ci_run and release.ci_run.url %} ({{ release.ci_run.url }}){% endif %}.
       {% if steps.release_ci.output %}Last error: {{ steps.release_ci.output.failure_log or '(none reported)' }}{% endif %}
       Approve to check it again (after a re-run); reject to stop the run as failed (the tag stays).
     transitions:

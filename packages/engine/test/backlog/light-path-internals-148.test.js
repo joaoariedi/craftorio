@@ -30,8 +30,9 @@ test('#148 lightPath: route wins over vars and complexity', () => {
 });
 
 test('#148 lightPath: a code-first run does not say warm_up is skipped', () => {
-  assert.match(lightPath({ complexity: 1 }).reason, /warm_up/);
-  assert.doesNotMatch(lightPath({ complexity: 1, test_order: 'code_first' }).reason, /warm_up/);
+  // #576: with no UI folder known, auto takes the full path, so the light one needs them
+  assert.match(lightPath({ complexity: 1, ui_folders: UI }).reason, /warm_up/);
+  assert.doesNotMatch(lightPath({ complexity: 1, ui_folders: UI, test_order: 'code_first' }).reason, /warm_up/);
 });
 
 const WF = { inputs: { task: { type: 'string' }, complexity: { type: 'number', default: 0 } } };

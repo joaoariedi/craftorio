@@ -33,10 +33,10 @@ test('#278 a project\'s map keeps every kind, and drops a key that is no kind', 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('#790 a default naming an entry whose file has another name is a manifest error', () => {
+test('#790 a default naming an entry whose file has another name is a preference error', () => {
   const m = parseManifest(`${LIST}default: hero\n`);
-  assert.equal(m.errors.length, 1);
-  assert.match(m.errors[0], /default names "hero", whose file is workflows\/solo\.yaml/);
+  assert.equal(m.preferenceErrors.length, 1);
+  assert.match(m.preferenceErrors[0], /default names "hero", whose file is workflows\/solo\.yaml/);
   assert.equal(m.default, null);
 });
 

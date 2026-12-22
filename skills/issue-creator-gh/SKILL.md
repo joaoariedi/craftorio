@@ -35,11 +35,12 @@ tool, no full paths, no `;`/`&&`/pipes, no files: long bodies go inline with `--
    your task lists labels a person confirmed creating (the issue-tracker's review gate): create
    exactly those that are still missing, once, `gh label create <name> --repo <r> --color <hex>`.
    The issue's type label `type:<t>` (#277, one per issue, the task's type or the one you propose)
-   is the other exception: when missing, create it without asking,
-   `gh label create type:<t> --repo <r> --color ededed --description "<the type's meaning>"`.
-4. **Create**: `gh issue create --repo <r> --title "<title>" --label <label> --label type:<t> --body "<body>"`.
-   It prints the issue URL. A body with a product-wide "Decision (owner)" line has the Docs task
-   "record the decision in `docs/agents/decisions.md`" (see `issue-writing`).
+   goes on only when the repository already uses `type:` labels (the list has some); one of them it
+   lacks is then created like those the person confirmed. Without `type:` labels, leave it out.
+4. **Create**: `gh issue create --repo <r> --title "<title>" --label <label> --body "<body>"` (one
+   `--label` per label, `type:<t>` among them when step 3 keeps it). It prints the issue URL. A body
+   with a product-wide "Decision (owner)" line has the Docs task "record the decision" in the
+   repository's decisions log (see `issue-writing`).
 5. **Link**: reference related issues in the body (`#<n>`); when a new issue splits or follows
    up another, comment on the other one with the new link.
 6. **Dependencies** (#381): when the issue must wait for another one (ask or infer it from the

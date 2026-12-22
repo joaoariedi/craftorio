@@ -43,10 +43,17 @@ shows the port and the file's path.
   - `projects:create` `{ name, folder?, repo? }` imports a folder (the repository is its checkout's
     `origin`) or clones `repo`. It takes the project dialog's fields, the Run App command included.
   - `backlog:sync` `{ projectId }` reads the issues from the platform (`gh` / `glab`) and fetches the base.
-  - `backlog:create-issue` `{ projectId, title, body?, labels? }` files an issue in the local backlog of a
-    project with no remote (#35). With a remote it is refused: file the issue on the platform with your own
-    `gh` / `glab`, when the user asks, then call `backlog:sync`. Under `CRAFTORIO_SIMULATION_ONLY` no
-    call writes to GitHub or GitLab.
+  - `backlog:create-issue` `{ projectId, title, body?, labels?, parent?, stage?, key? }` files an issue
+    in the local backlog of a project with no remote (#35). With a remote it is refused here; the
+    Documents screen's "Create issues" files it on the platform (`gh` / `glab`, #746). #746: `parent` an
+    epic's number (the epic itself is created by the same channel, with the `epic` label and no
+    `parent`): a GitHub sub-issue, the epic's `epic::<slug>` label and a "Part of #n" line on GitLab, the
+    link kept in a local issue; `stage` a Roadmap stage id, the new issue placed there as a planned item;
+    `key` a stable key (e.g. `<item>/<plan step>`), a second call with the same key answers the issue
+    already created instead of creating another. The answer adds `created` (`{ number, title, url,
+    local? }`), the issue made or found by its key. Without them it behaves as before.
+    Under `CRAFTORIO_SIMULATION_ONLY` no call writes to GitHub or GitLab: a project with a remote gets a
+    local issue instead.
 - **A run's agents can read the token**: they run as your user, so they can call the same channels, these
   three included. The allowlist is what limits them (SECURITY.md).
 - **Human gates stay closed**: no gate channel is reachable (`approval:resolve`, `gate:*`,

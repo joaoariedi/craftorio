@@ -61,6 +61,29 @@ the default mock answers, `CRAFTORIO_MOCK_DELAY_SCALE=0.05`, alone on the machin
   critical path shows in every `npm test`, and in the human log in agent mode. An integration file
   over about 30 s there is split by theme (#737).
 
+### The accounts journey (#930)
+
+Three files chain the accounts modules in simulated runs, with no real model call and no real
+credential (fake clock, mock provider playing `usage_limits` / `credits_out` per
+`<provider>@<account>`, accounts written by `test/fixtures/accounts-writer.js`):
+
+```
+node --test packages/engine/test/accounts/journey.test.js packages/engine/test/accounts/no-credentials.test.js packages/engine/test/accounts/flags-off.test.js
+```
+
+Expected result: every test passes (`ℹ fail 0`); they also run in `npm test`.
+- `journey.test.js`: with `accountsV2` on, a run switches account at `usage_limits`, waits on the
+  fake clock, continues, goes through exclusive use and returns to the strategy saved in
+  `accounts/config.json`; exclusive use ends while nothing runs and the next start chooses with
+  the saved rules; two runs in separate processes (`test/fixtures/accounts-journey-run.js`), two
+  simultaneous calls each, record every call once in the ledger and ignore no limit.
+- `no-credentials.test.js`: the fake test key is absent from the workspace, the run folders and
+  the logs after the journey.
+- `flags-off.test.js`: with `accountsV2`, `accountsAlternating` and `accountsSmart` off, no
+  `accounts/` folder is created and the run events carry today's fields only.
+
+A failure here is a product defect between two parts: it gets its own issue.
+
 ### Inventory of the whole runs (2026-10-12)
 
 Wall time: the 44 engine/run files together, 19 workers (the suite's shape), this machine. A

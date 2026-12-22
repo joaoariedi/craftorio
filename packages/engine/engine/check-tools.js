@@ -16,9 +16,18 @@
 
 const fs = require('fs');
 const path = require('path');
-const { programOnPath } = require('./command-missing');
+const { installHint } = require('@craftorio/shared/project-toolchains.cjs');
+const { programInFolder, programOnPath } = require('./command-missing');
 const { packageScript } = require('./server-commands');
-const { GRADLE_BUILD_FILES, PYTHON_PROJECT_FILES } = require('./suite-step');
+const { packageScript: scriptBody } = require('./package-script');
+const {
+  cdPrefix,
+  GRADLE_BUILD_FILES,
+  packageManagerOf,
+  PYTHON_PROJECT_FILES,
+  shellSegments,
+  splitTestCommands,
+} = require('./test-commands');
 
 const read = (dir, rel) => { try { return fs.readFileSync(path.join(dir, rel), 'utf8'); } catch { return ''; } };
 const listDir = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
@@ -64,9 +73,9 @@ function rewritesFiles(name, scripts, seen = new Set()) {
 const ESLINT_CONFIG = /^(?:eslint\.config\.[cm]?[jt]s|\.eslintrc(?:\.(?:c?js|json|ya?ml))?)$/;
 
 // the project's script `name`, else its local tool when configured
-function scriptOr(name, scripts, local) {
+function scriptOr(name, scripts, manager, local) {
   if (!String(scripts[name] || '').trim()) return local();
-  const command = `npm run ${name}`;
+  const command = `${manager} run ${name}`;
   const why = rewritesFiles(name, scripts);
   return why ? { rewrites: { name: command, why } } : { command, tool: name };
 }
@@ -76,6 +85,7 @@ function javascript({ dir, platform }) {
   try { pkg = JSON.parse(read(dir, 'package.json')); } catch { /* no package.json */ }
   if (!pkg) return [];
   const scripts = pkg.scripts || {};
+  const manager = packageManagerOf(dir, pkg) || 'npm';
   const bin = (name) => {
     const rel = path.join('node_modules', '.bin', platform === 'win32' ? `${name}.cmd` : name);
     return fs.existsSync(path.join(dir, rel)) ? rel : null;
@@ -83,8 +93,8 @@ function javascript({ dir, platform }) {
   const eslint = bin('eslint');
   const tsc = bin('tsc');
   return [
-    scriptOr('lint', scripts, () => (eslint && (pkg.eslintConfig || listDir(dir).some((f) => ESLINT_CONFIG.test(f))) ? { command: `${eslint} .`, tool: 'eslint' } : null)),
-    scriptOr('typecheck', scripts, () => (tsc && firstOf(dir, ['tsconfig.json']) ? { command: `${tsc} --noEmit --pretty false`, tool: 'tsc' } : null)),
+    scriptOr('lint', scripts, manager, () => (eslint && (pkg.eslintConfig || listDir(dir).some((f) => ESLINT_CONFIG.test(f))) ? { command: `${eslint} .`, tool: 'eslint' } : null)),
+    scriptOr('typecheck', scripts, manager, () => (tsc && firstOf(dir, ['tsconfig.json']) ? { command: `${tsc} --noEmit --pretty false`, tool: 'tsc' } : null)),
   ];
 }
 
@@ -170,6 +180,46 @@ function foundChecks(dir, { env = process.env, platform = process.platform } = {
   };
 }
 
+const BUILTIN = /^(?:call|cd|echo|exit|export|printf|rem|set|test|true|false)$/i;
+const EXECUTABLE = /^(?:\w+=(?:"[^"]*"|'[^']*'|[^\s]+)\s+)*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([\w./\\:-]+))(?=[\s<>]|$)/;
+
+/**
+ * The missing executables of detected commands: [{ tool, install, folder (where the command runs), manager? (a
+ * package script's tool: the package manager running it) }]. Inspect the command and its package script without
+ * running either.
+ */
+function missingCommandTools(dir, command, { env = process.env, platform = process.platform, installed = (tool) => programOnPath(tool, { env, platform }) } = {}) {
+  if (!dir || !command) return [];
+  const missing = [];
+  const seen = new Set();
+  const inspect = (/** @type {string} */ cwd, /** @type {string} */ line, /** @type {string | null} */ manager = null) => {
+    const key = `${cwd}\n${manager}\n${line}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const cd = cdPrefix(line);
+    if (cd) return inspect(path.resolve(cwd, cd.dir), cd.rest, manager);
+    for (const part of shellSegments(line, platform)) {
+      if (part.startsWith('(') && part.endsWith(')')) { inspect(cwd, part.slice(1, -1).trim(), manager); continue; }
+      const match = EXECUTABLE.exec(part);
+      const tool = match && (match[1] || match[2] || match[3]);
+      if (!tool || BUILTIN.test(tool)) continue;
+      const local = programInFolder(tool, cwd, { env, platform, script: !!manager });
+      if (!local && !installed(tool)) {
+        const name = path.posix.basename(tool.replace(/\\/g, '/')).replace(/\.(exe|cmd|bat)$/i, '').toLowerCase();
+        const install = installHint(name) || (manager ? `${manager} install` : null);
+        // #773: the folder the command runs in, and the package manager of a package script's tool
+        missing.push({ tool, install, folder: cwd, ...(manager ? { manager } : {}) });
+        continue;
+      }
+      const script = tool === 'bun' && /^bun\s+test\b/.test(part) ? null : scriptBody(part, cwd);
+      if (typeof script === 'string' && !(tool === 'yarn' && fs.existsSync(path.join(cwd, '.pnp.cjs')))) inspect(cwd, script, tool);
+    }
+  };
+  for (const entry of splitTestCommands(command) || [{ folder: '.', command }]) inspect(path.resolve(dir, entry.folder), entry.command);
+  return missing;
+}
+
 module.exports = {
   foundChecks,
+  missingCommandTools,
 };

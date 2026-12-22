@@ -841,7 +841,7 @@
     id: 'inbox',
     nav: {
       // lab (#215): in the menu only in Developer mode
-      label: 'Inbox', order: 110, group: 'plan', lab: true, title: 'Capture raw ideas privately and triage them',
+      label: 'Inbox', area: 'plan', lab: true, title: 'Capture raw ideas privately and triage them',
       icon: window.Icons.icon('inbox'),
     },
     markup: () => `

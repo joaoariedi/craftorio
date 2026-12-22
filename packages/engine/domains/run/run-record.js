@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { summaryNeedsEvents, upgradeRunRecord } = require('@craftorio/shared/run-record');
+const { lightEvents } = require('../../engine/run-log');
 
 function readEvents(file) {
   let text;
@@ -42,7 +43,9 @@ function readRunSummary(runDir) {
   // a copy for each caller: the cached one stays as read
   const hit = summaries.get(runDir);
   if (hit?.key === key) return structuredClone(hit.summary);
-  const out = upgradeRunRecord({ summary, events: readEvents(path.join(runDir, 'events.jsonl')) }).summary;
+  let events = [];
+  try { events = lightEvents(runDir); } catch { /* a summary without its log */ }
+  const out = upgradeRunRecord({ summary, events }).summary;
   summaries.set(runDir, { key, summary: out });
   return structuredClone(out);
 }

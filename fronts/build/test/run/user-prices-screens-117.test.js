@@ -1,6 +1,6 @@
 // #117: a Codex turn with no recorded cost (cost_usd null) whose model has a price only in the user's
 // prices (Usage › Prices, state.usage.prices) is priced on the screens, never "unknown": the run chat's
-// turn foot, header (#rc-cost) and final note, and the Run screen's turn head. Whole page, as
+// turn foot, header ([data-testid="runchat-cost"]) and final note, and the Run screen's turn head. Whole page, as
 // run-chat-unknown-cost-72.test.js and renderer-unknown-cost-117.test.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -42,8 +42,9 @@ test('#117 run chat: a Codex turn priced only by the user\'s prices shows the am
   page.sandbox.openRunChat({ runId: RUN, workflow: 'w', running: false });
   await settle(20);
   const all = (sel) => [...page.document.querySelectorAll(sel)].map((x) => textOf(x).trim());
-  const header = textOf(page.$('#rc-cost')).trim();
-  const feet = all('.duo-foot');
+  const header = textOf(page.$('[data-testid="runchat-cost"]')).trim();
+  page.$('[data-testid="run-activity-turn"]').click();
+  const feet = all('[data-testid="run-activity-cost"]');
   const end = all('[data-testid="run-chat-finished"]')[0] || '';
   assert.equal(feet.length, 1);
   for (const text of [header, feet[0], end]) {

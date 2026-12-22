@@ -3,6 +3,9 @@
 The run's worktree option, what templates can read, and transition actions.
 
 - `orchestrator.worktree: { repo, base }` + `defaults.working_dir: "{{ worktree_dir }}"`: see [worktrees.md](../worktrees.md).
+- The run's branch (#706): an agent creates it, or a machine step with its own `branch:`; a workflow with
+  neither (`style.yaml`) is put on `run/<run id>` by `setupWorktree`. A `merge: local` refused on a detached
+  HEAD (code `detached_head`) fails the run when its `on_error` is a gate: a person cannot repair it, an agent can.
 - Starting a run executes the repository's own scripts (#472, SEC-7): `prepareDeps` installs through
   the deps cache (`npm ci` runs `postinstall`), then the check step (`npm run check`) and the suite
   (the detected test command) run through a shell. `logRepoCommands` (packages/engine/engine/run/checkout.js),

@@ -10,6 +10,9 @@
 //       again only when a line is missing (idempotent); #612 with `body` (the engine's own text) saves that one. The
 //       save goes through the platform's REST API from the file (`gh api` / `glab api`: the CLI's own PR edit command fails on older gh).
 //       exec(cli, args) → stdout, rejects on a failure (backlog's execCli).
+//       #616 with `evidence` (and no body): edits the description read, body → { body, change } or null when it
+//       stays (the run's evidence section replaced, run/pr-evidence.js through machine-actions.js); saved only when it
+//       changed, `evidence: change` ('updated' | 'removed') in the answer.
 
 'use strict';
 
@@ -34,28 +37,38 @@ function withPrClosingLines(body, issues) {
 }
 
 /**
- * @param {{ url: string, issues: number[], dir: string, exec: (cli: string, args: string[]) => Promise<any>, body?: string }} o
+ * @param {{ url: string, issues: number[], dir: string, exec: (cli: string, args: string[]) => Promise<any>, body?: string,
+ *   evidence?: (body: string) => ({ body: string, change: string } | null) }} o
  *   body: #612 the body the engine wrote (run/pr-footer.js buildPrBody): saved as it is, without reading the PR's
- * @returns {Promise<{ added: number[], skipped?: string, written?: boolean }>}
+ *   evidence: #616 (without body) the edit of the body read that replaces the run's evidence section
+ * @returns {Promise<{ added: number[], skipped?: string, written?: boolean, evidence?: string }>}
  */
-async function ensurePrCloses({ url, issues, dir, exec, body }) {
+async function ensurePrCloses({ url, issues, dir, exec, body, evidence }) {
   const t = parseTarget(url);
   if (!t || t.kind !== 'pr') return { added: [], skipped: `${url || '(none)'} is not a pull/merge request URL` };
   const p = resolvePlatform(t.platform);
   const given = typeof body === 'string' && body.trim() ? body : null;
   let next;
+  /** @type {string|undefined} */
+  let section;
   if (given) next = withPrClosingLines(given, issues);
   else {
     const read = p.requestBodyCommand(t);
     next = withPrClosingLines(p.parseRequestBody(String(await exec(read.cli, read.args) || '')), issues);
-    if (!next.added.length) return { added: [] };
+    // #616: a new round of the run's evidence replaces its section, only when it changed
+    const edited = typeof evidence === 'function' ? evidence(next.body) : null;
+    if (edited) {
+      next = { ...next, body: edited.body };
+      section = edited.change;
+    }
+    if (!next.added.length && !section) return { added: [] };
   }
   const file = path.join(dir, `pr-${t.id}-body.md`);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, next.body);
   const save = p.requestBodySaveCommand(t, { file });
   await exec(save.cli, save.args);
-  return { added: next.added, ...(given ? { written: true } : {}) };
+  return { added: next.added, ...(given ? { written: true } : {}), ...(section ? { evidence: section } : {}) };
 }
 
 module.exports = {

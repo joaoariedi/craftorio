@@ -77,3 +77,11 @@ test('#143 formatTokens (pt-BR): the decimal comma, 1,2M', () => {
   const I18n = loadI18n();
   assert.deepEqual([950, 950000, 1200000].map((n) => I18n.formatTokens(n, 'pt-BR')), ['950', '950k', '1,2M']);
 });
+
+test('#820 tokenTotal: the one total of every screen (input + output); a record with only a total shows it (#778)', () => {
+  const { tokenTotal } = load();
+  assert.equal(tokenTotal({ input: 113037, output: 21674, cache_read: 58945, cache_write: 17913, reasoning: 12711, total: 211569 }), 134711);
+  assert.equal(tokenTotal({ input: 0, output: 0, cache_read: 500, total: 500 }), 0);
+  assert.equal(tokenTotal({ total: 900 }), 900);
+  assert.equal(tokenTotal(null), 0);
+});

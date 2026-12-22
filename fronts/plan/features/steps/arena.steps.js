@@ -1,7 +1,7 @@
 // Steps of fronts/plan/features/arena.feature (#311): an AI Arena run's chat screen and its right column
 // (fronts/plan/views/arena/arena.js): Documents (its tabs), Peer scores, Supervisor. A cancelled
 // simulated ai-arena run of the demo project is written into the scratch workspace like
-// scripts/screenshot.js demoRoadmapRuns; Workflows › Runs › "Open chat" opens it in the Arena screen.
+// scripts/screenshot.js demoRoadmapRuns; Workflows › Runs › "Open run" opens it in the Arena screen.
 // Locators are roles and data-testid only (skills/ui-conventions). NEW data-testids (#311):
 // arena-side (the <aside> column), arena-doc-section / arena-scores-section / arena-supervisor-section
 // (its three <section>s), arena-doc-tabs (#arena-doc-tabs), arena-score-row (one per peer score row),

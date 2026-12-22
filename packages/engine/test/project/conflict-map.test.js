@@ -362,3 +362,15 @@ test('hotSpots: a custom window and threshold are honoured', () => {
   const spots = hotSpots(mapOf(all, [['src/a.js', all.slice(0, 2)], ['src/b.js', all.slice(0, 1)]]), { window: 5, threshold: 0.3 });
   assert.deepEqual(spots.map((s) => [s.file, s.runs, s.of]), [['src/a.js', 2, 5]]);
 });
+
+test('PO history ignores conflict in file names but retains actual conflicts in those files', (t) => {
+  const { conflictsOf } = require('../../domains/project/repo-performance');
+  const files = 'test/docs-conflict-652.test.js test/merge-conflict-tests-380.test.js test/resolve-conflicts.js';
+  const check = { type: 'log', message: 'red_check: npm test -- ' + files };
+  const failed = { type: 'workflow.finished', error: 'develop: request budget reached' };
+  const result = conflictsOf(writeEvents(t, [check, failed]));
+  assert.deepEqual(result, { count: 0, files: [], messages: [] });
+  const actual = conflictsOf(writeEvents(t, [check, { type: 'log', message: 'CONFLICT (content): Merge conflict in test/docs-conflict-652.test.js' }]));
+  assert.equal(actual.count, 1);
+  assert.deepEqual(actual.files, ['test/docs-conflict-652.test.js']);
+});

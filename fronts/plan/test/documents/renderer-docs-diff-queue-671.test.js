@@ -61,6 +61,7 @@ async function editorApp(api = {}) {
       ...api,
     },
   });
+  app.sandbox.DocsPrimary.MANUAL_REVIEW = true; // Exercise the dormant review controls.
   await app.boot();
   app.run("showView('docs')");
   await app.settle(10);
@@ -219,9 +220,10 @@ test('#671 Apply at the approval gate queues the note, goes back to editing and 
   const app = await editorApp({ requestEdit: async () => WRITER_TURN });
   await openSpec(app, [REVIEW, APPROVAL_GATE]);
   await clickIn(app, 'data-docs-note-apply', '0');
-  // #329 a queued note is no longer open: it leaves the list and the verdict's count until the writer answers it
+  // #329 a queued note is no longer open; #567 the list says it is on its way, and it is still left to answer
   assert.equal(fragments(allMarkup(app), 'docs-review-note').length, 0);
-  assert.equal(text(fragment(allMarkup(app), 'docs-review-open')), 'No open note');
+  assert.equal(fragments(allMarkup(app), 'docs-answer-pending').length, 1);
+  assert.equal(text(fragment(allMarkup(app), 'docs-answers-left')), '1 of 1 left');
   assert.deepEqual(app.callsTo('resolveApproval').map((a) => [a[0], a[1]]), [['a7', 'revise']]);
   assert.equal(app.callsTo('requestEdit').length, 0);
   await app.run(`DocsActions.follow('r1', ${JSON.stringify([EDIT_GATE])})`);
@@ -239,14 +241,15 @@ test('#671 Apply is off when no run is followed', async () => {
   assert.equal(openTag(fragment(note, 'docs-note-apply')).includes('disabled'), true, openTag(fragment(note, 'docs-note-apply')));
 });
 
-// #329 the open notes' count is the verdict's (docs-review-open), the sign-off panel is gone
-test('#671 Dismiss takes the note out of the list and out of the verdict\'s open notes', async () => {
+// #567 "Leave as it is" answers the note: it stays listed as answered, nothing is sent
+test('#671 "Leave as it is" takes the note out of the open ones and out of the number left', async () => {
   const app = await editorApp();
   await openSpec(app, [REVIEW, APPROVAL_GATE]);
-  assert.match(text(fragment(allMarkup(app), 'docs-review-open')), /\b1 open note\b/);
+  assert.equal(text(fragment(allMarkup(app), 'docs-answers-left')), '1 of 1 left');
   await clickIn(app, 'data-docs-note-dismiss', '0');
   assert.equal(fragments(allMarkup(app), 'docs-review-note').length, 0);
-  assert.doesNotMatch(text(fragment(allMarkup(app), 'docs-review-open')), /\b1 open note\b/);
+  assert.equal(fragments(allMarkup(app), 'docs-answer-done').length, 1);
+  assert.equal(text(fragment(allMarkup(app), 'docs-answers-left')), '1 of 1 answered');
   assert.equal(app.callsTo('resolveApproval').length, 0);
 });
 
@@ -260,7 +263,7 @@ test('#671 Edit puts the note in the text box and takes it out of the list', asy
 });
 
 // ---- the writer's queue (mock-2) -------------------------------------------------------------------
-test('#671 a queued request that fails stays queued with its error; applied again, it leaves the queue', async () => {
+test('#671 a waiting request that fails stays with its error; tried again, it leaves the queue', async () => {
   let fail = true;
   const app = await editorApp({ requestEdit: async () => { if (fail) throw new Error('The writer is busy'); return WRITER_TURN; } });
   // #566: no Queue mode toggle; a request asked while the writer is busy (a writer turn of the edit gate) waits by itself
@@ -270,11 +273,9 @@ test('#671 a queued request that fails stays queued with its error; applied agai
   await sendFromChat(app, 'Name the offline case.', () => text(boxHtml(app, '#docs-queue')).includes('Name the offline case.'));
   assert.equal(app.callsTo('requestEdit').length, 0, 'the busy writer was sent the request'); // #566: waiting, not the Queue mode
   assert.equal(text(boxHtml(app, '#docs-queue')).includes('Name the offline case.'), true, text(boxHtml(app, '#docs-queue')));
-  // #566: the writer answered its turn: it waits again and the requests can be applied
+  // #567: the writer answered its turn: the request goes by itself
   await app.run(`DocsActions.follow('r1', ${JSON.stringify([{ ts: new Date().toISOString(), type: 'session.message_received', ...turn }])})`);
   await app.settle(10);
-
-  await clickIn(app, 'data-docs-queue-apply');
   assert.equal(app.callsTo('requestEdit').length, 1);
   const queue = boxHtml(app, '#docs-queue');
   assert.equal(queue.includes('docs-queue-error'), true, 'no error on the queued request');
@@ -282,7 +283,7 @@ test('#671 a queued request that fails stays queued with its error; applied agai
   assert.equal(text(queue).includes('Name the offline case.'), true, 'the failed request left the queue');
 
   fail = false;
-  await clickIn(app, 'data-docs-queue-apply');
+  await clickIn(app, 'data-docs-queue-retry', 'q1');
   assert.equal(app.callsTo('requestEdit').length, 2);
   assert.equal(app.callsTo('applyDocRequest').length, 1);
   assert.equal(text(boxHtml(app, '#docs-queue')).includes('Name the offline case.'), false);

@@ -208,6 +208,12 @@
       </div>`;
   }
 
+  // #687: the mode the release will run in (the project's runs' mode: Local merges and pushes the base, Remote and Fork
+  // go through a pull request), said before Run checks
+  const modeHtml = (n) => (n.mode?.mode
+    ? `<div class="muted small" data-testid="rl-release-mode" data-mode="${esc(n.mode.mode)}" title="${esc(t('releases_screen.release_mode_hint'))}">${esc(t('releases_screen.release_mode', { mode: t(`releases_screen.release_mode_${n.mode.mode}`) }))}</div>`
+    : '');
+
   function readinessHtml(n) {
     const max = Math.max(...n.runs.map((r) => r.cost), 0.01);
     return `
@@ -224,6 +230,7 @@
         ${actBtn(t('releases_screen.open_run'), 'open-run', 'primary rl-block', lab.data.run.runId)}`
         : `<label class="rl-row small" for="rel-from" title="${esc(t('releases_screen.release_from_hint'))}"><span class="muted">${t('releases_screen.release_from')}</span>
           <input id="rel-from" class="mono rl-from" data-testid="rl-release-from" value="${esc(fromField(n))}" placeholder="${esc(t('releases_screen.release_from_default'))}" autocomplete="off" /></label>
+        ${modeHtml(n)}
         <label class="check small sim-only"><input type="checkbox" id="rel-simulate"${state.simulationOnly ? ' checked' : ''} title="${t('releases.developer_mode_the_run_is_simulated')}" /><span>${t('releases_screen.simulated')}</span></label>
         ${actBtn(t('releases_screen.run_checks'), 'run-checks', 'primary rl-block', '', startReason(n))}`}
         <div class="muted small rl-center">${t('releases_screen.run_checks_hint')}</div>
@@ -757,7 +764,7 @@
 
   registerView({
     id: 'releases',
-    nav: { label: 'Releases', order: 47, group: 'build', title: 'What shipped and what the next release holds: checked by the release workflow, pushed only on your Ship', icon: window.Icons.icon('tag') },
+    nav: { label: 'Releases', area: 'build', title: 'What shipped and what the next release holds: checked by the release workflow, pushed only on your Ship', icon: window.Icons.icon('tag') },
     markup: () => `
       <section id="view-releases" class="view hidden">
         <div id="rel-body" class="rl-body"></div>

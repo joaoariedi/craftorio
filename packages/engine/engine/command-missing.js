@@ -130,6 +130,18 @@ function programOnPath(name, { env = process.env, platform = process.platform } 
   });
 }
 
+/** Resolve an explicit path, a Windows wrapper beside the project, or a package script's local executable. */
+function programInFolder(name, cwd, { env = process.env, platform = process.platform, script = false } = {}) {
+  const explicit = /[\\/]/.test(name);
+  const dirs = script ? binDirs(cwd) : [];
+  if (platform === 'win32') return programThere(name, { cwd, dirs, exts: listOf(envValue(env, 'PATHEXT')) });
+  const files = explicit ? [path.resolve(cwd, name)] : dirs.map((dir) => path.join(dir, name));
+  return files.some((file) => {
+    try { fs.accessSync(file, fs.constants.X_OK); } catch { return false; }
+    return fileThere(file);
+  });
+}
+
 // The node_modules/.bin folders npm puts before PATH for a script of cwd's package.json
 function binDirs(cwd) {
   const dirs = [];
@@ -181,7 +193,9 @@ function programMissing(command, { code, timedOut = false, cwd, env = process.en
 }
 
 module.exports = {
+  binDirs,
   isMissingCode,
+  programInFolder,
   programMissing,
   programOnPath,
 };

@@ -101,11 +101,12 @@ async function simulatedProfile(project, onGit = null) {
   // default branch
   const branches = await importReadings.branchRolesOf(folder);
   // #581: how changes land is read where work enters (the base branch: develop after a fast-forward release), else HEAD
-  const { authors, merges, commits, tags, head, mergers, firstParent, files, upstream } = await historyAnswersOf(folder, branches.base);
+  const history = await historyAnswersOf(folder, branches.base, { fromFiles: project.fromFiles === true });
+  const { authors, commits, tags, head, files } = history;
   // #581: robots left out before people are counted
-  const { authorList, team, merges: nMerges, squashes, landing } = teamLandingOf({ authors, merges, mergers, firstParent, upstream, repo: commits != null });
+  const { authorList, team, merges: nMerges, squashes, landing } = teamLandingOf({ ...history, repo: Number(commits) > 0 });
   const nAuthors = team.count;
-  const shas = head ? [head] : [];
+  const shas = head && Number(commits) ? [head] : [];
   onGit?.({ commits: Number(commits) || 0, merges: nMerges, tags: count(tags), authors: nAuthors });
   // #581: a folder git cannot list is listed from its files; no python -m pytest guessed without a test file; #844: no
   // test command and no test file: no tests, never an invented unit style
@@ -125,7 +126,8 @@ async function simulatedProfile(project, onGit = null) {
       ci: await ciOf(project, branches.base),
       tests,
       e2eCommand,
-      languages: (detectLanguage(folder) || '').split(',').filter(Boolean),
+      // #577: `other` (no marker file names a language) leaves the languages open, for the owner to answer
+      languages: (detectLanguage(folder) || '').split(',').filter((l) => l && l !== 'other'),
       // #735: backend / frontend / full-stack, from the UI folders, web frameworks and servers found
       kind: projectFacts(folder).kind,
       // #291: only when one is found (step 3 adjusts style)

@@ -1,6 +1,6 @@
 ---
 name: spec-writing
-description: Writes and scores the spec of a work item (docs/work/<item>/spec.md and its pt-BR translation) - numbered testable requirements, the design, the areas of concern and the open questions with a recommended answer, plus the rubric the reviewer scores it with. Use in the write-doc workflow for the spec stage, once the intent is accepted.
+description: Writes and scores the spec of a work item (docs/work/<item>/spec.md, and its translation when the project keeps one) - numbered testable requirements, the design, the areas of concern and the open questions with a recommended answer, plus the rubric the reviewer scores it with. Use in the write-doc workflow for the spec stage, once the intent is accepted.
 summary: "Spec structure (requirements R1…, design, areas of concern, open questions) and scoring rubric"
 used_by: "write-doc (`document: spec`)"
 uses: [human-writing]
@@ -16,10 +16,16 @@ created.
 
 - Start from the accepted intent of the item; every requirement serves its outcome.
 - Read the code and the docs the design touches; name modules and contracts, not line numbers.
-- **Never invent facts**: what you do not know is an assumption or an open question.
+- Read the tests for behavior the intent protects and behavior the design changes. Check fixed
+  lists, counts and other assertions that may encode a protected contract. If a requirement and
+  an existing contract conflict, identify both and present the smallest exception for sign-off.
+  Carry the current restriction forward until the owner explicitly decides the exception.
+- Verify example values, inputs and boundary cases against the code or fixtures. Check that the
+  design's contract has the inputs each acceptance criterion needs and that invalid inputs are
+  handled before comparisons. Label illustrative values and state assumptions explicitly.
 - You run unattended: every open decision gets a `**Recommended:**` line with your answer.
-- Keep the headings and the **R1.** / **D1.** labels in the same order in the English source and
-  in the pt-BR translation (the editor aligns them).
+- A document with a translation: keep the headings and the **R1.** / **D1.** labels in the same
+  order in the source and in the translation (the editor aligns them).
 
 ## Required structure
 
@@ -41,8 +47,15 @@ Risks, migrations, security and privacy, what a reviewer must look at, each with
 
 ## Open questions
 **D1. <question>**
+
 **Recommended:** <answer and why>.
+
+- Alternatives: <option>; <option>
 ```
+
+A decision is three paragraphs (a blank line between the question, the recommendation and the
+alternatives), so the reader shows them apart. Its labels are in the document's language (each
+file's own: the source's and the translation's), as your prompt names them.
 
 ## Scoring rubric (0–10 each)
 
@@ -53,7 +66,7 @@ Risks, migrations, security and privacy, what a reviewer must look at, each with
 | **Design** | it meets every requirement, names the contracts, records the hard-to-reverse choices |
 | **Concerns** | the real risks found, each with a concrete mitigation |
 | **Questions** | every open decision labelled, each with a recommended answer |
-| **Translation** | the pt-BR file has the same sections and labels in the same order |
+| **Translation** | (a document with a translation) the same sections and labels in the same order |
 
 Final score = simple average of the criteria, one decimal place.
 

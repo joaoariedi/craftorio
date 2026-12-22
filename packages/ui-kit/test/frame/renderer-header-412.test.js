@@ -9,8 +9,8 @@
 //   (test/renderer-run-tabs-410.test.js).
 // - The 24/7 chip (#occupancy-chip) and the usage widget (#usage-widget) come right after the
 //   Project select, before the top right corner (.header-right).
-// - The account (#account-wrap) is the last thing at the right end, after the Oracle button and the
-//   notifications bell (the Oracle's button is put before .notif-wrap by views/oracle/oracle.js).
+// - The account (#account-wrap) is the last thing at the right end, after the
+//   notifications bell.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -58,7 +58,7 @@ test('#412 header: the 24/7 chip and the usage widget come right after the Proje
   assert.deepEqual(between.map((e) => e.attrs.id || e.name), []);
 });
 
-test('#412 header: the account is the last thing at the right end, after the notifications bell (and the Oracle button put before it)', () => {
+test('#412 header: the account is the last thing at the right end, after the notifications bell', () => {
   const h = header();
   const account = byId(h, 'account-wrap');
   const bell = H.findEl(h, (e) => cls(e).includes('notif-wrap'));
@@ -85,4 +85,49 @@ test('#412 the page\'s scripts no longer reach for the removed header elements (
     return used && !defined;
   });
   assert.deepEqual(stale, []);
+});
+
+test('the usage report requests today and the last 30 days in the active scope', async () => {
+  const { loadPage, settle } = require('../agent-chat-page-harness');
+  const usage = (scope) => ({
+    scope,
+    month: '2026-12',
+    totals: { today: { tokens: { input: 4000, output: 1000 }, runs: 2, costUsd: 0.42 } },
+    providers: [],
+  });
+  const page = await loadPage({ modules: [], api: {
+    getUsage: async (options) => usage(options?.scope || 'orchestrator'),
+    getAnalytics: async ({ from, to }) => from === to
+      ? { byModel: [{ model: 'Example model', provider: 'test', tokens: 5000 }, { model: 'No activity', provider: 'test', tokens: 0 }] }
+      : { byDay: [{ day: from, tokens: 0 }, { day: to, tokens: 9000 }] },
+  } });
+  const reads = () => page.callsTo('getAnalytics').map(([options]) => ({ ...options }));
+  const beforeOpen = reads().length;
+  page.$('#usage-widget').click();
+  await settle();
+  const report = page.$('#usage-pop-body');
+  const [{ from: today, to }, month] = reads().slice(beforeOpen);
+  assert.equal(today, to);
+  assert.deepEqual(month, { scope: 'orchestrator', from: page.sandbox.TimeZone.shiftDay(today, -29), to: today });
+  assert.match(report.querySelector('.up-totals').textContent, /\$0\.42/);
+  assert.match(report.textContent, /Example model[\s\S]*100%/);
+  assert.doesNotMatch(report.textContent, /No activity/);
+  assert.match(report.querySelector('.up-period').textContent, /Last 30 days[\s\S]*9k/);
+  assert.equal(report.querySelectorAll('.up-bars i').length, 2);
+  assert.equal(report.querySelector('details').hasAttribute('open'), false);
+
+  page.$('#usage-pop [data-scope="machine"]').click();
+  await settle();
+  assert.equal(reads().at(-1).scope, 'machine');
+  assert.doesNotMatch(report.querySelector('.up-totals').textContent, /Runs today/);
+});
+
+test('the header retains the notification bell and ends with a decorative profile placeholder', async () => {
+  const { loadPage } = require('../agent-chat-page-harness');
+  const page = await loadPage({ modules: [] });
+  const corner = page.$('.header-right');
+  assert.ok(corner.querySelector('.notif-wrap button'));
+  const profile = corner.lastElementChild;
+  assert.equal(profile.classList.contains('profile-placeholder'), true);
+  assert.equal(profile.getAttribute('aria-hidden'), 'true');
 });

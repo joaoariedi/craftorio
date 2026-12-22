@@ -1,0 +1,18 @@
+/* #627 What the probe's offer (fronts/build/views/projects/project-probe-offer.js) and the Probe screen
+   (fronts/analyser/views/project/project-probe.js) share (probe-start.js): the words about it and the pull request
+   choice. Measures: the approved design (craftorio-docs assets/issues/new-menu/mockup.html), as tokens of style.css. */
+.probe-what { margin: var(--space-2) 0 0; color: var(--text-soft); font-size: var(--font-m); line-height: var(--line-m); }
+.probe-strong { margin: var(--space-3) 0 0; font-size: var(--font-l); line-height: var(--line-l); font-weight: 600; }
+.probe-choice {
+  display: grid; grid-template-columns: var(--check-size) minmax(0, 1fr); column-gap: var(--space-3); margin-top: var(--space-4); padding: var(--space-4);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); cursor: pointer;
+}
+.probe-choice:hover { border-color: var(--check-border); }
+.probe-choice input { margin: 3px 0 0; }
+.probe-choice-label, .probe-choice-note { display: block; }
+.probe-choice-label { font-size: var(--font-l); line-height: var(--line-l); }
+.probe-choice-note { color: var(--muted); font-size: var(--font-m); line-height: var(--line-m); }
+.probe-choice.compact { margin: 0; padding: 0; border: none; background: none; }
+.probe-choice.compact input { margin-top: 1px; }
+.probe-choice.compact .probe-choice-label, .probe-choice.compact .probe-choice-note { display: inline; font-size: var(--font-m); line-height: var(--line-m); }
+.probe-choice.compact .probe-choice-note { margin-left: var(--space-2); }

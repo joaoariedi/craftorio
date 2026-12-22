@@ -106,54 +106,8 @@ function fixture(files = {}) {
 
 // The repository
 
-test('#217 e2e-suites.json gives each suite its folder, which holds its feature files', () => {
-  const suites = readSuites();
-  // the 24 screen suites of #217, five of them split by #221 into 23 sub-suites and three more by #223
-  // into 6 (so 16 + 29), and shell/exploratory (#222, run only at release); the ids are checked in
-  // test/e2e-inventory.test.js
-  assert.equal(suites.length, 46);
-  assert.equal(suites.filter((s) => s.parent).length, 29);
-  for (const s of suites) {
-    const id = `${s.front}/${s.suite}`;
-    assert.equal(s.folder, expectedFolder(s), `${id}: folder`);
-    const files = loadInventory().featureFiles(ROOT).filter((f) => f.startsWith(`${s.folder}/`));
-    assert.ok(files.length > 0, `${id}: ${s.folder}/ holds at least one feature file`);
-  }
-});
-
-test('#217 every feature file of the repository is in one suite folder', () => {
-  const folders = readSuites().map((s) => s.folder).filter(Boolean);
-  const outside = loadInventory().featureFiles(ROOT)
-    .filter((f) => folders.filter((d) => f.startsWith(`${d}/`)).length !== 1);
-  assert.deepEqual(outside, [], 'feature files outside a suite folder (or in two)');
-});
-
-test('#217 every scenario has exactly one @screen- tag, its folder\'s suite', () => {
-  const suiteByFolder = readSuites().map((s) => [s.folder, s]);
-  const inv = loadInventory().inventory({ root: ROOT });
-  const wrong = [];
-  for (const sc of inv.scenarios) {
-    const own = suiteByFolder.find(([d]) => d && sc.feature.startsWith(`${d}/`));
-    const want = own ? `@screen-${own[1].suite}` : '(no suite folder)';
-    const tags = screenTags(sc.tags);
-    if (tags.length !== 1 || tags[0] !== want) wrong.push(`${sc.feature}: ${sc.name}: ${tags.join(' ') || 'no @screen- tag'} (want ${want})`);
-  }
-  assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} scenarios with a wrong @screen- tag`);
-  assert.ok(inv.scenarios.length > 0);
-});
-
-test('#217 the inventory assigns every feature file to its folder\'s suite and reports no unused step definition', () => {
-  const inv = loadInventory().inventory({ root: ROOT });
-  assert.deepEqual(inv.unassigned, []);
-  assert.deepEqual(inv.loadErrors.map((e) => `${e.file}: ${e.message}`), [], 'every step file loads');
-  for (const s of readSuites()) {
-    const mine = inv.scenarios.filter((sc) => sc.feature.startsWith(`${s.folder}/`));
-    const elsewhere = mine.filter((sc) => sc.suite !== `${s.front}/${s.suite}`).map((sc) => `${sc.feature}: ${sc.suite}`);
-    assert.deepEqual(elsewhere, [], `${s.front}/${s.suite}: scenarios of its folder assigned to another suite`);
-  }
-  assert.deepEqual(inv.unusedDefinitions.map((d) => `${d.file}: ${d.pattern}`), [], 'step definitions no scenario uses');
-  assert.equal(inv.totals.unused, 0);
-});
+// #661: the repository's own suite folders, @screen- tags and unassigned feature files are the `e2e-suite-rule` rule's
+// (scripts/e2e-suite-rule.js, run by npm run check); the cases below prove the rule catches each, on a fixture.
 
 test('#217 the @visual scenarios (out of quarantine) find their committed baselines on Linux and Windows', () => {
   const { missingBaselines, parseFeature } = require('@craftorio/engine/engine/visual-baselines');

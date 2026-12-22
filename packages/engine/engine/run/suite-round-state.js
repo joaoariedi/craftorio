@@ -8,8 +8,8 @@
 
 'use strict';
 
-const { execFileSync } = require('child_process');
-const { engineGitEnv, withSafeGit } = require('../engine-git');
+const { suiteDidNotRun } = require('@craftorio/shared/suite-result');
+const { git } = require('../git-exec');
 
 // The name of a suite step's round log (logs/<name>.log): suite-<visit> for the `suite` step, else
 // <step>-<visit> (an e2e step, #223); an environment rerun adds -env, -env-2… (#276)
@@ -25,10 +25,12 @@ function roundLogName(stepId, visit, reruns) {
 // #364: the commit a suite round tests and whether the worktree was clean when it started (no
 // uncommitted or untracked change), or { commit: null, clean: false } without a git checkout.
 // #737: both from one `git status` (HEAD's commit is its `# branch.oid` line, "(initial)" without one).
-function testedTree(dir) {
+// #657: awaited, a `git status` reads the whole worktree (seconds in a large one, with the disk busy).
+/** @param {string | null | undefined} dir @returns {Promise<{ commit: string | null, clean: boolean }>} */
+async function testedTree(dir) {
   if (!dir) return { commit: null, clean: false };
   try {
-    const out = execFileSync('git', withSafeGit(['status', '--porcelain=v2', '--branch']), { env: engineGitEnv(), cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const out = await git(['status', '--porcelain=v2', '--branch'], dir, { timeout: 30000 });
     const lines = out.split('\n').map((l) => l.replace(/\r$/, '')).filter(Boolean);
     const commit = lines.map((l) => /^# branch\.oid ([0-9a-f]{40,64})$/.exec(l)?.[1]).find(Boolean) || null;
     return { commit, clean: !!commit && lines.every((l) => l.startsWith('#')) };
@@ -76,7 +78,7 @@ async function stabilityRuns(once, { files, selection, logName, runs, seq, execu
 // The last failed run's output carries the failures (else the last run's).
 /** @param {any[]} results @param {string[]} files @param {number} runs */
 function stabilityOutput(results, files, runs) {
-  const stopped = (r) => ['blocked', 'not_run'].includes(r.status);
+  const stopped = (r) => suiteDidNotRun(r.status);
   const failedIn = results.map((r) => {
     if (stopped(r)) return new Set();
     const alone = (r.flaky || []).map((f) => f.file).filter((f) => files.includes(f));

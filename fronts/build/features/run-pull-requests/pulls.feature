@@ -40,15 +40,21 @@ Feature: A PRs screen lists every open pull request of the project by what it ne
   # Budget (run-pull-requests): stepDefinitions raised 117 -> 119 for #422, the suite was at its limit: +2 phrases no
   # existing one says (the demo project with auto-merge on: no step seeds a project's auto-merge; a pull request's
   # auto-merge state: no step reads a text of one pull request). Scenarios unchanged (18).
+  # #621: every pull request of a run is born a draft and is ready for review only once its whole pipeline passed.
+  # #105, a run's draft whose checks still run (gh's isDraft), reads "draft, testing" and waits under "Waiting": it
+  # asks nobody for a review, so the menu's count stays 2; #101, ready, reads "ready" (data-testid pull-review-state,
+  # features/steps/pulls.steps.js). Budget unchanged: #422's "shows the auto-merge state" step now reads a pull
+  # request's states by name ("auto-merge", "review"), one definition; scenarios unchanged.
 
-  @issue-812 @issue-231 @issue-422
-  Scenario: The PRs screen groups the simulated pull requests by what they need, says the auto-merge state of one waiting for its checks, and merges a ready one
+  @issue-812 @issue-231 @issue-422 @issue-621
+  Scenario: The PRs screen groups the simulated pull requests by what they need, says the auto-merge state of one waiting for its checks, shows a run's draft as testing, and merges a ready one
     Given the app is open with these pull requests open on the platform:
       | number | title                              | author          | state             | run |
       | 101    | Add a /health endpoint             | e2e-owner       | ready to merge    | yes |
       | 102    | Rate limit the login               | e2e-owner       | changes requested | yes |
       | 103    | Paginate the orders list           | e2e-owner       | CI running        | yes |
       | 104    | Bump express from 4.18.2 to 4.19.2 | dependabot[bot] | ready to merge    | no  |
+      | 105    | Export the orders as CSV           | e2e-owner       | draft, testing    | yes |
     And the demo project has auto-merge on
     Then the "PRs" menu entry counts 2 pull requests that need me
     When I open "PRs" in the sidebar
@@ -57,6 +63,9 @@ Feature: A PRs screen lists every open pull request of the project by what it ne
     And the pull request #103 shows the auto-merge state "Auto-merge on · waiting for checks"
     And the pull request #101 shows the auto-merge state "Auto-merge on · no run is merging it"
     And the PRs screen lists the pull request #104 under "Others"
+    And the PRs screen lists the pull request #105 under "Waiting"
+    And the pull request #105 shows the review state "draft, testing"
+    And the pull request #101 shows the review state "ready"
     And the pull request #101 offers Merge and Close
     And the pull request #104 offers no "Ask for a fix"
     When I merge the pull request #101 from the PRs screen

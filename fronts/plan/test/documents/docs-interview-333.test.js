@@ -34,7 +34,7 @@
 // proceed(state) ("Responder e seguir"): with the current question answered → index + 1, or phase 'writing' (every
 //   unanswered question skipped, as finish) on the last question; without an answer it changes nothing.
 // skip(state) → the current question's answer dropped, its q.id into skipped (once), index + 1; on the last question
-//   phase 'writing' (as finish). back(state) → index - 1 (min 0), answers kept.
+//   phase 'writing' (as finish). back(state) → previous question or the initial understanding, answers kept.
 // finish(state) ("Pronto, pode escrever", from phase 'questions', also on the first question) → phase 'writing';
 //   every question without an answer counts as skipped. ready(state) (the draft written, frame C7c) → phase 'ready',
 //   answers and skipped kept. resume(state) ("Parar e voltar à entrevista" while writing, "Responder mais perguntas"
@@ -290,8 +290,11 @@ test('#333 interview: "← Voltar" goes to the previous question and keeps its a
   assert.equal(s.answers.pain, 'pain-a');
 });
 
-test('#333 interview: "← Voltar" on the first question stays on it', () => {
-  assert.equal(load().back(asking()).index, 0);
+test('#333 interview: "← Voltar" on the first question returns to the understanding and keeps the answer', () => {
+  const m = load();
+  const previous = m.back(m.answer(asking(), 'pain-a'));
+  assert.equal(previous.phase, 'understanding');
+  assert.equal(m.confirm(previous).answers.pain, 'pain-a');
 });
 
 test('#333 interview: the progress counts the question shown, the total and the answers', () => {

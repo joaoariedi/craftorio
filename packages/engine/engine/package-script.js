@@ -20,7 +20,7 @@ function compilesFirst(script) {
 // written in cwd's package.json, or null (not a package script, no package.json, no such script).
 function packageScript(command, cwd) {
   if (!cwd) return null;
-  const m = /^(?:npm|pnpm|yarn)(?: run(?:-script)?)? ([\w:.-]+)$/.exec(command);
+  const m = /^(?:npm|pnpm|yarn|bun)(?: run(?:-script)?)? ([\w:.-]+)$/.exec(command);
   if (!m) return null;
   const name = m[1] === 't' ? 'test' : m[1];
   try { return JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).scripts?.[name] ?? null; } catch { return null; }

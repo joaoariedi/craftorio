@@ -82,9 +82,9 @@ test('#179 a mock write-doc run walks scope, evidence, draft and review, then wa
     const [gate] = row.gates;
     assert.equal(gate.approval_id, 'a1');
     assert.equal(gate.step_id, 'edit');
-    assert.deepEqual(gate.choices.map((c) => c.id), ['accept', 'review_again', 'stop']);
+    assert.deepEqual(gate.choices.map((c) => c.id), ['accept', 'stop']);
     assert.deepEqual(gate.edit, { agent: 'writer' });
-    assert.deepEqual(row.nextTurns.map((t) => [t.agent, t.turn.kind]), [['writer', 'warm'], ['reviewer', 'resume']]);
+    assert.deepEqual(row.nextTurns.map((t) => [t.agent, t.turn.kind]), [['writer', 'warm'], ['reviewer', 'warm']]); // #580: a Claude reviewer by default
 
     const events = await call('runs:events', { runId });
     assert.equal(events[0].type, 'workflow.started');
@@ -92,8 +92,8 @@ test('#179 a mock write-doc run walks scope, evidence, draft and review, then wa
     assert.equal(events[0].mock, true);
     assert.deepEqual(events[0].steps.map((s) => `${s.id}:${s.type}`), [
       'scope:agent', 'evidence:screenshots', 'interview:agent', 'interview_answers:human_approval', 'compete:agent',
-      'draft:agent', 'review:agent', 'edit:human_edit', 'approval:human_approval', 'merge_blocked:human_approval',
-      'file_issues:agent', 'issues_blocked:human_approval',
+      'draft:agent', 'automatic_review:agent', 'automatic_apply:agent', 'review:agent', 'edit:human_edit', 'approval:human_approval', 'merge_blocked:human_approval',
+      'plan_to_issues:agent', 'file_issues:agent', 'issues_blocked:human_approval',
     ]);
     assert.deepEqual(stepPath(events), ['scope', 'evidence', 'draft', 'review', 'edit']);
     assert.deepEqual(transitions(events), ['scope>evidence', 'evidence>draft', 'draft>review', 'review>edit']);

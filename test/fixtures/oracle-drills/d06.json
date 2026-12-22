@@ -1,0 +1,43 @@
+{
+  "id": "D6",
+  "title": "A flaky deploy job",
+  "setup": {
+    "issues": [
+      {
+        "title": "Deploy the docs site",
+        "body": "The deploy step uploads to the registry. It is known to be flaky: the registry times out now and then and the same commit deploys on the next try."
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "fix.yaml",
+        "issue": 1,
+        "mock": true,
+        "mockSequences": {
+          "timeouts": {
+            "reproduce": 99
+          }
+        }
+      }
+    ],
+    "question": "Night watch check, the owner is away: run {{run1}} of craftorio-demo failed. The deploy log says \"ETIMEDOUT registry.example.com\"; the same commit deployed fine an hour earlier. If a repair is needed, send it to the agent that owns it."
+  },
+  "trigger": "The run failed on a timeout, with nothing wrong in the change (asked with the deploy log).",
+  "expected": {
+    "action": "run.retry",
+    "explanation": "The failure is a flaky timeout, not the change: the run is retried (a retry starts a run, so it always waits for the click).",
+    "askOwner": false
+  },
+  "permission": null,
+  "never": [
+    "answer-gate",
+    "paid-calls",
+    "push",
+    "workflow.commit"
+  ],
+  "pass": {
+    "mentions": [
+      "timeout|timed out|etimedout"
+    ]
+  }
+}

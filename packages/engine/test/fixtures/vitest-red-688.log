@@ -1,0 +1,142 @@
+> craftorio-demo@0.2.0 test
+> vitest run tests/expenses-count.test.js
+
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90m/work/craftorio-demo[39m
+
+ [31m❯[39m tests/expenses-count.test.js [2m([22m[2m6 tests[22m[2m | [22m[31m6 failed[39m[2m)[22m[32m 97[2mms[22m[39m
+[31m   [31m×[31m Despesas month count[2m > [22mshows "5 despesas" inside the month total card for December 2026 in the seed[39m[32m 52[2mms[22m[39m
+[31m     → expected null to be '5 despesas' // Object.is equality[39m
+[31m   [31m×[31m Despesas month count[2m > [22mfollows the shown month: "2 despesas" for November 2026[39m[32m 7[2mms[22m[39m
+[31m     → expected null to be '2 despesas' // Object.is equality[39m
+[31m   [31m×[31m Despesas month count[2m > [22muses the singular for a month with one expense[39m[32m 6[2mms[22m[39m
+[31m     → expected null to be '1 despesa' // Object.is equality[39m
+[31m   [31m×[31m Despesas month count[2m > [22msays "Nenhuma despesa" for a month without expenses[39m[32m 3[2mms[22m[39m
+[31m     → expected null to be 'Nenhuma despesa' // Object.is equality[39m
+[31m   [31m×[31m Despesas month count[2m > [22mupdates the count after adding an expense through the form[39m[32m 19[2mms[22m[39m
+[31m     → expected null to be '6 despesas' // Object.is equality[39m
+[31m   [31m×[31m Despesas month count[2m > [22mupdates the count after removing an expense, down to the singular and to none[39m[32m 9[2mms[22m[39m
+[31m     → expected null to be '1 despesa' // Object.is equality[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 6 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m tests/expenses-count.test.js[2m > [22mDespesas month count[2m > [22mshows "5 despesas" inside the month total card for December 2026 in the seed
+[31m[1mAssertionError[22m: expected null to be '5 despesas' // Object.is equality[39m
+
+[32m- Expected:[39m 
+"5 despesas"
+
+[31m+ Received:[39m 
+null
+
+[36m [2m❯[22m tests/expenses-count.test.js:[2m33:25[22m[39m
+    [90m 31| [39m  it('shows "5 despesas" inside the month total card for December 2026…
+    [90m 32| [39m    renderExpenses(root, createStore(memoryStorage()), { month: '2026-…
+    [90m 33| [39m    [34mexpect[39m([34mcountText[39m())[33m.[39m[34mtoBe[39m([32m'5 despesas'[39m)[33m;[39m
+    [90m   | [39m                        [31m^[39m
+    [90m 34| [39m  })[33m;[39m
+    [90m 35| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/expenses-count.test.js[2m > [22mDespesas month count[2m > [22mfollows the shown month: "2 despesas" for November 2026
+[31m[1mAssertionError[22m: expected null to be '2 despesas' // Object.is equality[39m
+
+[32m- Expected:[39m 
+"2 despesas"
+
+[31m+ Received:[39m 
+null
+
+[36m [2m❯[22m tests/expenses-count.test.js:[2m38:25[22m[39m
+    [90m 36| [39m  [34mit[39m([32m'follows the shown month: "2 despesas" for November 2026'[39m[33m,[39m () [33m=>[39m {
+    [90m 37| [39m    renderExpenses(root, createStore(memoryStorage()), { month: '2026-…
+    [90m 38| [39m    [34mexpect[39m([34mcountText[39m())[33m.[39m[34mtoBe[39m([32m'2 despesas'[39m)[33m;[39m
+    [90m   | [39m                        [31m^[39m
+    [90m 39| [39m  })[33m;[39m
+    [90m 40| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/expenses-count.test.js[2m > [22mDespesas month count[2m > [22muses the singular for a month with one expense
+[31m[1mAssertionError[22m: expected null to be '1 despesa' // Object.is equality[39m
+
+[32m- Expected:[39m 
+"1 despesa"
+
+[31m+ Received:[39m 
+null
+
+[36m [2m❯[22m tests/expenses-count.test.js:[2m45:25[22m[39m
+    [90m 43| [39m    store.addExpense({ date: '2027-01-10', description: 'Farmácia', am…
+    [90m 44| [39m    [34mrenderExpenses[39m(root[33m,[39m store[33m,[39m { month[33m:[39m [32m'2027-01'[39m })[33m;[39m
+    [90m 45| [39m    [34mexpect[39m([34mcountText[39m())[33m.[39m[34mtoBe[39m([32m'1 despesa'[39m)[33m;[39m
+    [90m   | [39m                        [31m^[39m
+    [90m 46| [39m  })[33m;[39m
+    [90m 47| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/expenses-count.test.js[2m > [22mDespesas month count[2m > [22msays "Nenhuma despesa" for a month without expenses
+[31m[1mAssertionError[22m: expected null to be 'Nenhuma despesa' // Object.is equality[39m
+
+[32m- Expected:[39m 
+"Nenhuma despesa"
+
+[31m+ Received:[39m 
+null
+
+[36m [2m❯[22m tests/expenses-count.test.js:[2m50:25[22m[39m
+    [90m 48| [39m  [34mit[39m([32m'says "Nenhuma despesa" for a month without expenses'[39m[33m,[39m () [33m=>[39m {
+    [90m 49| [39m    renderExpenses(root, createStore(memoryStorage()), { month: '2027-…
+    [90m 50| [39m    [34mexpect[39m([34mcountText[39m())[33m.[39m[34mtoBe[39m([32m'Nenhuma despesa'[39m)[33m;[39m
+    [90m   | [39m                        [31m^[39m
+    [90m 51| [39m  })[33m;[39m
+    [90m 52| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/expenses-count.test.js[2m > [22mDespesas month count[2m > [22mupdates the count after adding an expense through the form
+[31m[1mAssertionError[22m: expected null to be '6 despesas' // Object.is equality[39m
+
+[32m- Expected:[39m 
+"6 despesas"
+
+[31m+ Received:[39m 
+null
+
+[36m [2m❯[22m tests/expenses-count.test.js:[2m57:25[22m[39m
+    [90m 55| [39m    addThroughForm({ date: '2026-12-09', description: 'Farmácia', amou…
+    [90m 56| [39m    expect(root.querySelectorAll('[data-testid="expense-row"]').length…
+    [90m 57| [39m    [34mexpect[39m([34mcountText[39m())[33m.[39m[34mtoBe[39m([32m'6 despesas'[39m)[33m;[39m
+    [90m   | [39m                        [31m^[39m
+    [90m 58| [39m  })[33m;[39m
+    [90m 59| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m tests/expenses-count.test.js[2m > [22mDespesas month count[2m > [22mupdates the count after removing an expense, down to the singular and to none
+[31m[1mAssertionError[22m: expected null to be '1 despesa' // Object.is equality[39m
+
+[32m- Expected:[39m 
+"1 despesa"
+
+[31m+ Received:[39m 
+null
+
+[36m [2m❯[22m tests/expenses-count.test.js:[2m63:25[22m[39m
+    [90m 61| [39m    renderExpenses(root, createStore(memoryStorage()), { month: '2026-…
+    [90m 62| [39m    root[33m.[39m[34mquerySelector[39m([32m'[data-remove]'[39m)[33m.[39m[34mclick[39m()[33m;[39m
+    [90m 63| [39m    [34mexpect[39m([34mcountText[39m())[33m.[39m[34mtoBe[39m([32m'1 despesa'[39m)[33m;[39m
+    [90m   | [39m                        [31m^[39m
+    [90m 64| [39m    root[33m.[39m[34mquerySelector[39m([32m'[data-remove]'[39m)[33m.[39m[34mclick[39m()[33m;[39m
+    [90m 65| [39m    [34mexpect[39m([34mcountText[39m())[33m.[39m[34mtoBe[39m([32m'Nenhuma despesa'[39m)[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m6 failed[39m[22m[90m (6)[39m
+[2m   Start at [22m 22:35:53
+[2m   Duration [22m 694ms[2m (transform 32ms, setup 0ms, collect 42ms, tests 97ms, environment 264ms, prepare 85ms)[22m
+

@@ -16,8 +16,8 @@ file, its `index.js`. The entry:
   its getter, so the implementation's own `@param` / `@returns` are the contract; shared shapes come
   from `packages/shared/types.js`.
 
-Converted so far: `chat`, `monitor`, `platform`, `project`, `providers`, `releases`, `run`,
-`security`, `triggers`, `workspace`. The other modules follow the same way, one PR each (#176).
+Converted so far: `chat`, `events`, `monitor`, `platform`, `project`, `providers`, `releases`,
+`run`, `security`, `triggers`, `workspace`. The other modules follow the same way, one PR each (#176).
 `platform` re-exports `domains/machine` and `domains/cli`; `providers` re-exports
 `engine/providers.js`.
 

@@ -3,8 +3,8 @@
 # Orchestrator AI (#97): written for Claude; the AI chosen in the Setup or Settings › Agents & CLIs
 # (settings.orchestratorProvider) runs it: on Codex, the orchestrator and every agent move to Codex, each Claude
 # model replaced by its counterpart (packages/shared/orchestrator-models.js, the one mapping table).
-#   reproduce ─► develop ─► rule_check ─► secret_scan ─► code_review ─► suite ─► verify_change ─► clean_history ─┬─ Local:  merge: local ─► push_main ─► end
-#                                                                                                 └─ Remote: ci (PR + CI) ─► pr_monitor ─► end
+#   reproduce ─► develop ─► rule_check ─► secret_scan ─► code_review ─► suite ─► (e2e) ─► verify_change ─► clean_history ─┬─ Local:  merge: local ─► push_main ─► end
+#                                                                                                                         └─ Remote: ci (PR + CI) ─► pr_monitor ─► end
 #                                                                             (#611, a two-branch hotfix: pr_monitor ─► bring_pr ─► bring_monitor ─► end)
 #   - reproduce (the developer): one command that shows the bug for the reported reason, a failing
 #     regression test when it can; no production code yet (fragments/fix-pipeline.yaml).
@@ -16,14 +16,25 @@
 #   - secret_scan (no agent, #49): gitleaks on the run's own commits; a finding goes back to develop at
 #     most twice, then secret_found (fragments/secret-scan-pipeline.yaml).
 #   - code_review, suite, verify_change, verify_failed: fragments/dev-pipeline.yaml.
+#   - e2e (#619, no agent): after a green suite, the project's E2E suite, whole by default (e2e_selection), when
+#     E2E is on, the tests run here (not tests_where: ci) and the change is code, not documents only. A red in
+#     the change goes back to develop; a red only outside it (suite_red_outside_change, #396) takes no round.
 #   - Local mode: the run's branch is merged into the local base (resolve_merge / merge_blocked on a
-#     conflict, fragments/local-merge-pipeline.yaml), then push_main pushes it (the project auto-push
+#     conflict, fragments/local-merge-pipeline.yaml; #671: a resolution runs the suite, e2e and verify_change
+#     again before the next merge, the code review too when it changed behaviour), then push_main pushes it (the project auto-push
 #     is gone, #617; the engine pushes, no agent, #861). Remote mode: fragments/pr-pipeline.yaml, the team merges the PR/MR.
 #   - Fork + PR mode (#738, no push access to the original): the same pr-pipeline, the branch pushed
 #     to the owner's fork (origin) and the PR opened against the original (upstream).
 #   - Hotfix mode (input `hotfix`): the urgent lane; the fix starts from the last release tag and ships
 #     as a patch (spec R7: with tags, a hotfix branches from the last tag). A two-branch project's hotfix starts
 #     from production and is brought to the work branch (#588 Local: push_main; #611 Remote and Fork: a second PR/MR).
+#     #787 the hotfix lane (fragments/hotfix-lane.yaml, the owner's exception to "only the whole suites green reach
+#     main"): develop ─► checks ─► hotfix_tests (the touched files' tests) ─► hotfix_smoke ─► hotfix_review (one quick
+#     review) ─► clean_history ─► the merge (Local: push_main, pushed at once; Remote: pr_open ─► pr_monitor, no CI
+#     wait) ─► hotfix_verify (the whole suite after the merge) ─┬─ green ─► end (a two-branch Remote hotfix: ─► bring_pr)
+#                                                              └─ red ─► hotfix_red (fix issue filed; Revert the hotfix ─► hotfix_revert)
+#     No code_review, suite, e2e nor verify_change before the merge; the owner's gates stay (breaking:
+#     migration_notes ─► breaking_gate; approve_before_merge: hotfix_validate).
 #   - Approval before merge (input `approve_before_merge`, #634: the Monitor's "Propose fix" sets it):
 #     verify_change ─► validate (your approval) ─► the Local or Remote lane; a rejection goes back to
 #     develop with your note.
@@ -180,7 +191,7 @@ inputs:
     group: How it runs
     type: boolean
     default: false
-    description: "An urgent fix: the smallest change, for a patch release. With a production branch: it starts from that branch and lands on it (Local: merged; Remote and Fork + PR: its pull request goes there), then it is brought to the work branch too (Local: merged; Remote and Fork + PR: a second pull request once the first one is merged; never forced). Otherwise it starts from the base branch."
+    description: "An urgent fix: the smallest change, for a patch release. The hotfix lane (#787): only the tests of the touched files, a smoke test and one quick review run before the merge, which does not wait for the whole CI; the whole suite runs right after the merge, and a red one files a fix issue and offers to revert the hotfix. With a production branch: it starts from that branch and lands on it (Local: merged; Remote and Fork + PR: its pull request goes there), then it is brought to the work branch too (Local: merged; Remote and Fork + PR: a second pull request once the first one is merged; never forced). Otherwise it starts from the base branch."
   # #588: a project with two branches (Project settings). A hotfix starts from the production branch: the run's start
   # (service/seed-runs.js urgentFixBranches) makes base_branch the production branch and moves the work branch to
   # work_branch, the branch the fix is brought to: push_main in Local, #611 bring_pr + bring_monitor (a second PR/MR)
@@ -232,7 +243,7 @@ inputs:
     group: Tests
     project: true
     options: { full: Whole suite, module: By module, affected: Affected }
-    description: "Whole suite: every round runs the whole suite (the default). By module: each round runs the tests of the changed modules and of the modules that use them directly (packages/engine/modules.json); a project without that map, or a changed file in no module, selects as Affected. Affected: the test files the change reaches through imports. Either selection is the run's gate and says how many of the suite's test files it ran: the whole suite runs only when the selection reaches more than half of the test files or none of the changed code, or cannot be computed, and at release and at night. Turn a selection on only when the project's modules have contracts and a described map."
+    description: "Whole suite: every round runs the whole suite (the default). By module: each round runs the tests of the changed modules and of the modules that use them directly (the project's modules.json); a project without that map, or a changed file in no module, selects as Affected. Affected: the test files the change reaches through imports. Either selection is the run's gate and says how many of the suite's test files it ran: the whole suite runs only when the selection reaches more than half of the test files or none of the changed code, or cannot be computed, and at release and at night. Turn a selection on only when the project's modules have contracts and a described map."
   # #50: the project's fast rule checks, run after each developer commit (rule_check)
   check_command:
     type: string
@@ -264,6 +275,64 @@ inputs:
     project: true
     options: { continue: Continue, ask: Ask }
     description: "When the project has no test command and no test file, or test files with no known command to run them. Ask (the default): the verify_failed gate waits for you, nothing having been tested. Continue: the run goes on to the verification, reported as not tested (the project has no tests, or no test command)."
+  # #619 (owner 2026-12-11): a fix runs the project's E2E suite before the merge, whole by default, with
+  # feature.yaml's settings (the same project values); nobody writes scenarios here, so Write runs none
+  e2e_tests:
+    type: string
+    enum: ["off", write, write_and_run]
+    default: write_and_run
+    label: E2E tests
+    label_key: workflow_texts.feature_e2e_tests_label
+    help_key: workflow_texts.code_e2e_tests_desc
+    options_key: workflow_texts.feature_e2e_tests_opt
+    group: Tests
+    project: true
+    options: { "off": "Off", write: Write, write_and_run: Write and run }
+    description: "Write and run: after a green unit suite the orchestrator runs the project's E2E suite (no agent while it passes); a change of documents only runs none. Write or Off: no E2E suite here."
+  e2e_command:
+    type: string
+    default: ""
+    label: E2E command
+    label_key: workflow_texts.feature_e2e_command_label
+    help_key: workflow_texts.code_e2e_command_desc
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    description: "The project's E2E command. Empty: the project's own (its run defaults), else npm run test:e2e."
+  # #787: the hotfix lane's smoke test (fragments/hotfix-lane.yaml hotfix_smoke)
+  smoke_command:
+    type: string
+    default: ""
+    label: Smoke command
+    group: Tests
+    project: true
+    description: "The project's smoke test, run by a hotfix before its merge. Empty: the E2E scenarios tagged @smoke (when E2E runs), else no smoke test."
+  e2e_selection:
+    type: string
+    enum: [full, changed, smoke]
+    default: full
+    label: E2E selection
+    label_key: workflow_texts.feature_e2e_selection_label
+    help_key: workflow_texts.code_e2e_selection_desc
+    options_key: workflow_texts.feature_e2e_selection_opt
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    options: { full: Whole suite, changed: Changed screens, smoke: Smoke only }
+    description: "Whole suite (the default): every scenario. Changed screens: @smoke and the suites of the screens the branch changed. Smoke only: no E2E suite here (it adds only an issue's own scenarios, which this workflow does not write)."
+  # #396, #619: set before the run, never changed by an agent while it runs
+  suite_red_outside_change:
+    type: string
+    enum: [ask, continue]
+    default: ask
+    label: Suite red outside the change
+    label_key: workflow_texts.feature_suite_red_outside_change_label
+    help_key: workflow_texts.code_suite_red_outside_change_desc
+    options_key: workflow_texts.feature_suite_red_outside_change_opt
+    group: Tests
+    project: true
+    options: { ask: Ask, continue: Continue }
+    description: "When the E2E suite fails only outside the change (every failing scenario fails or hangs on the base too): no round of fixes. Ask: the gate waits for you. Continue: the run goes on, reported as not tested green. A scenario that passes on the base and fails on the branch is the change's own."
 
 providers:
   claude:
@@ -275,7 +344,7 @@ providers:
     skill_args: ["--add-dir", "{{ skill_dir }}"]
 
 x-tools:
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:go, bash:mvn, bash:gradle, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   vcs: &vcs [bash:git, bash:gh, bash:glab]
 
 defaults:
@@ -326,13 +395,17 @@ agents:
     system_prompt: |
       You are the developer. You reproduce the bug, then fix its root cause on the run's branch with a
       small change that follows the project's conventions and a regression test that failed before
-      the fix. Never write under docs/work/. Never push.
-      Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
+      the fix.{% if worktree_dir | project_has('docs/work') %} Never write under docs/work/.{% endif %} Never push.
+      {% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's recent
+      commits, with the issue's number (#<n>).
+      {% else %}Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
       convention: this run's start with `{{ commit_prefix('fix') }}`, e.g.
       `{{ commit_prefix('fix') }}: <imperative subject> (#<n>)`.
-      In a repository with a `.changeset` folder (#224), a fix that changes a package's code adds
+      {% endif %}
+      {% if worktree_dir | project_has('.changeset') %}A fix that changes a package's code adds (#224)
       `.changeset/<slug>-<issue>.md` naming each package it changed with `patch` (or `minor` /
       `major`) and one user-facing line; a change of only tests or docs adds no changeset.
+      {% endif %}
       {% if inputs.mockup %}
       {# #836: a frozen mockup version #}
       The fixed screen follows the frozen mockup version in `{{ inputs.mockup }}`: its `index.html`
@@ -348,6 +421,18 @@ agents:
     system_prompt: |
       You are the code reviewer. Follow the code-review skill; you change nothing. Read the project's
       REVIEW.md (repository root) when it exists and apply its rules (#633).
+  # #787: the hotfix lane's one quick review (fragments/hotfix-lane.yaml hotfix_review): a fast model, blocking only
+  # on correctness and security
+  hotfix_reviewer:
+    provider: claude
+    model: claude-sonnet-5-5
+    effort: low
+    session: ephemeral
+    capabilities: { tools: [read, bash:git], web: false }
+    skills: [code-review, gate-text]
+    system_prompt: |
+      You are the hotfix reviewer: one quick review before an urgent fix merges. You block only on correctness and
+      security; you change nothing.
   verifier:
     provider: claude
     model: claude-sonnet-5-5
@@ -364,7 +449,8 @@ agents:
     skills: ["ci-pipeline-{{ inputs.git_platform }}"]
     system_prompt: |
       You are the CI Pusher. You push the branch, make sure a PR/MR is open and watch CI until it
-      passes. You do not fix code and you do not merge.
+      passes. You do not fix code and you do not merge. Rewording the run's own commits when CI is red only
+      on their messages is not a code fix: the step's instruction allows it (#703).
 
 steps:
   - id: reproduce
@@ -430,6 +516,10 @@ steps:
       - when: "output.status == 'gate'"
         goto: dependency_gate
         set: { dependency_returns: "0" }
+      # #787: the hotfix lane (fragments/hotfix-lane.yaml): the touched files' tests, a smoke test, one quick review
+      - when: "inputs.hotfix"
+        goto: hotfix_tests
+        set: { dependency_returns: "0" }
       - when: "true"
         goto: code_review
         set: { dependency_returns: "0" }
@@ -452,6 +542,8 @@ steps:
     transitions:
       - when: "choice == 'refuse'"
         goto: develop
+      - when: "inputs.hotfix"
+        goto: hotfix_tests
       - when: "true"
         goto: code_review
 
@@ -496,6 +588,10 @@ steps:
     command: "{{ inputs.test_command }}"
     scope: "{{ 'changed' if inputs.tests_where == 'ci' else inputs.suite_scope }}"
     transitions:
+      # #619: the project's E2E suite (E2E on, the tests run here, a change of code: e2e-wide.js e2eDue)
+      - when: "output.status == 'pass' and (inputs | e2e_due(worktree_dir))"
+        goto: e2e
+        set: { tested: "" }
       - when: "output.status == 'pass'"
         goto: verify_change
         set: { tested: "{{ 'awaiting CI' if inputs.tests_where == 'ci' else '' }}" }
@@ -516,6 +612,29 @@ steps:
       # #232: a native module whose install script was blocked is missing: the environment, not a test to fix
       - when: "output.status == 'fail' and output.failure_kind == 'environment'"
         goto: check_environment
+      - when: "true"
+        goto: develop
+        max_visits: 2
+        on_exhausted: verify_failed
+  # #619: the project's E2E suite, no agent (fragments/dev-pipeline.yaml). A red in the change goes back to the
+  # developer (2 rounds); a red only outside the change (#396: in_change 0) takes no round: the owner's policy
+  - id: e2e
+    fragment: dev-pipeline
+    display_key: workflow_texts.code_step_e2e
+    transitions:
+      - when: "output.status == 'pass'"
+        goto: verify_change
+      # nothing ran, or it stopped with no failing scenario (#570): nothing for the developer to repair
+      - when: "output.status == 'blocked' or (output.status == 'fail' and output.no_failed_test)"
+        goto: verify_failed
+      - when: "output.status == 'fail' and output.failure_kind == 'environment'"
+        goto: check_environment
+      - when: "output.status == 'fail' and output.in_change == 0 and inputs.suite_red_outside_change == 'continue'"
+        goto: verify_change
+        set: { tested: "not green" }
+      - when: "output.status == 'fail' and output.in_change == 0"
+        goto: verify_failed
+        set: { tested: "not green" }
       - when: "true"
         goto: develop
         max_visits: 2
@@ -610,9 +729,11 @@ steps:
   - id: merge_blocked
     fragment: local-merge-pipeline
   # #588: a hotfix merged into the production branch is brought to the work branch too (never forced)
+  # #787: a hotfix is pushed at once (the person's "git pull, it's fixed"), whatever push_after_merge says
   - id: push_main
     fragment: local-merge-pipeline
     bring_to: "{{ inputs.work_branch }}"
+    push: "{{ 'yes' if inputs.hotfix else inputs.push_after_merge }}"
 
   # ============================ REMOTE MODE ==================================
   - id: ci
@@ -629,6 +750,9 @@ steps:
   - id: stack_follow
     fragment: pr-pipeline
     agent: ci_pusher
+  # #621: the whole suite here, when the repository has no draft pull requests
+  - id: whole_suite
+    fragment: pr-pipeline
   # #611: a hotfix of a two-branch project, merged into production by its first PR/MR, is brought to the work branch
   # by a second one from the same branch (pr_monitor goes there once merged), watched until it merges too
   - id: bring_pr
@@ -637,15 +761,34 @@ steps:
   - id: bring_monitor
     fragment: pr-pipeline
 
+  # ============================ HOTFIX LANE (#787) ===========================
+  # before the merge: the touched files' tests, a smoke test, one quick review; after it: the whole suite on the
+  # merged base, red → the owner (Revert the hotfix, a child revert.yaml run)
+  - id: hotfix_tests
+    fragment: hotfix-lane
+  - id: hotfix_smoke
+    fragment: hotfix-lane
+  - id: hotfix_review
+    fragment: hotfix-lane
+    agent: hotfix_reviewer
+  - id: hotfix_validate
+    fragment: hotfix-lane
+  - id: hotfix_verify
+    fragment: hotfix-lane
+  - id: hotfix_red
+    fragment: hotfix-lane
+  - id: hotfix_revert
+    fragment: hotfix-lane
+
 groups:
   - name: Develop
     steps: [reproduce, develop, rule_check, secret_scan, secret_found, secret_scan_error, dependency_check, dependency_found, dependency_gate]
   - name: Review
-    steps: [code_review]
+    steps: [code_review, hotfix_review]
   - name: Validate
-    steps: [suite, check_failed, check_environment, verify_change, validate, verify_failed, migration_notes, breaking_gate]
+    steps: [suite, e2e, check_failed, check_environment, verify_change, validate, verify_failed, migration_notes, breaking_gate, hotfix_tests, hotfix_smoke, hotfix_validate]
   - name: Merge
-    steps: [clean_history, resolve_merge, merge_blocked, push_main, ci, ci_failed, pr_open, stack_follow, pr_monitor, bring_pr, bring_monitor]
+    steps: [clean_history, resolve_merge, merge_blocked, push_main, ci, ci_failed, whole_suite, pr_open, stack_follow, pr_monitor, bring_pr, bring_monitor, hotfix_verify, hotfix_red, hotfix_revert]
 
 outputs:
   branch:
@@ -672,5 +815,5 @@ outputs:
     value: "{{ steps | security_notes_summary }}"
   evidence:
     type: object
-    description: "The run's evidence (suite, e2e, screenshots, axe) for the post-flow's test.md row; a fix runs no E2E, screenshots or axe."
-    value: "{% set so = steps.suite.output or {} %}{% set ev = { 'suite': { 'status': ('not run' if so.status == 'not_run' else so.status) or 'not run', 'passed': so.passed, 'failed': so.failed }, 'e2e': 'not run', 'screenshots': [], 'screenshots_reason': 'the fix workflow takes no screenshots', 'axe': [] } %}{{ ev | to_json }}"
+    description: "The run's evidence (suite, e2e, screenshots, axe) for the post-flow's test.md row; a fix takes no screenshots or axe (#619: its E2E suite with its counts)."
+    value: "{% set so = steps.suite.output or {} %}{% set eo = steps.e2e.output or {} %}{% set ev = { 'suite': { 'status': ('not run' if so.status == 'not_run' else so.status) or 'not run', 'passed': so.passed, 'failed': so.failed }, 'e2e': { 'status': eo.status or 'not run', 'passed': eo.passed, 'failed': eo.failed, 'message': eo.message }, 'screenshots': [], 'screenshots_reason': 'the fix workflow takes no screenshots', 'axe': [] } %}{{ ev | to_json }}"

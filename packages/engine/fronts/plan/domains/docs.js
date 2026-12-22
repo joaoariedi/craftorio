@@ -10,19 +10,25 @@
 //   and of the epic their `issue:` names, from the Backlog's synced issues (no network call);
 // - withDelivery(items, { backlog, onRoadmap, releases }) (#319): the epic's issues, Roadmap place, open PR, release;
 // - readDoc(dir, { item, doc }) → { item, doc, status, source: { file, markdown }, translation: { file, markdown } | null };
-// - createDoc(dir, { item, doc, title, date, exact? }) → { item, doc, commit }: the playbook's skeleton of the
-//   document and its pt-BR translation (the sections of DocModel's lint, one line each to write), one
-//   commit; a folder that is not a repository yet gets `git init` first;
+// - createDoc(dir, { item, doc, title, date, exact?, translated?, lang? }) → { item, doc, commit }: the playbook's
+//   skeleton of the document and its pt-BR translation (the sections of DocModel's lint, one line each to write), one
+//   commit; #580 `translated: false`, the source alone in `lang` (a project that keeps no translation); a folder that
+//   is not a repository yet gets `git init` first;
 // #182 a work item's folder is `YYYY-MM-DD-<name>` (its creation day): createDoc dates a new item (`date`,
 // else today's local day; `exact`: the id as given), recordIncident's new intent too; listItems and
 // listIntents add `name` (without the date) and `date`; every function taking an item accepts an old
 // undated id and reads its dated folder (resolveItem), readDoc answering with the dated id;
 // - applyDraft(dir, { item, doc, source, translation }) → { commit, problems }: the writer's whole
-//   draft, written only when it passes the machine lint (DocModel.lintDoc), else the skeleton stays;
+//   draft, written only when it passes the machine lint (DocModel.lintDoc), else the skeleton stays; #580
+//   `translation` null: the source alone; #897 with `images` (the run's, [{ name, path }]) and `run` (its id), they are
+//   in the same commit, linked in both languages (docs-images.js), `missing` the names of those that could not be read;
+// - #894 restoreDoc(dir, { item, doc, source, translation }): the files back to these texts, no commit;
 // - applyRequest(dir, { item, doc, messageId, request?, source: { lines, text }, translation: { lines, text } })
 //   → { commit, problems }: the lines swapped in <doc>.md and <doc>.pt-BR.md, ONE commit whose message
 //   has the request (subject) and the `Doc-Request: <messageId>` trailer; problems: the lint after it;
 //   #569 lines that already say it: { commit: null, unchanged: true, problems }, no commit (the request is covered);
+//   #858 only the selected lines change (DocModel.selectionAnswer): a text holding the whole document gives only its
+//   selected lines, `outside` (when > 0) the lines it changed elsewhere, left as they were;
 // - listChanges(dir, { base?, item?, doc? }) → [{ commit, messageId, subject, files, undone }] one per
 //   request, newest last; undoChange(dir, { commit }) → { commit }: a revert with the `Doc-Undo:` trailer;
 //   #569 refused: { commit: null, blockedBy: { commit, subject } | null }, the later request in the way;
@@ -55,9 +61,9 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
-const { engineGitEnv, withSafeGit } = require('@craftorio/engine/engine/engine-git');
+const { gitSync } = require('@craftorio/engine/engine/engine-git');
 const DocModel = require('@craftorio/shared/doc-model');
+const { linkImages, saveImages } = require('./docs-images');
 const { DOCS_FOLDER, workItemFolder } = require('@craftorio/engine/engine/work-item');
 const { parseRepoUrl } = require('@craftorio/shared/platforms');
 const { compareSemver, releaseSemver } = require('@craftorio/engine/domains/releases');
@@ -71,30 +77,10 @@ const COMMIT = /^[0-9a-f]{7,40}$/i;
 const REQUEST_TRAILER = /^Doc-Request: (\S+)$/m;
 const UNDO_TRAILER = /^Doc-Undo: ([0-9a-f]+)$/m;
 const REVIEWED_FILE = 'docs-reviewed.json';
-// the playbook's sections per document, English then Português (Brasil), in the same order
-const SKELETON = {
-  intent: [
-    ['Problem', 'Problema'],
-    ['Proposed outcome', 'Resultado proposto'],
-    ['Affected users and systems', 'Usuários e sistemas afetados'],
-    ['Constraints', 'Restrições'],
-    ['Open questions', 'Perguntas em aberto'],
-  ],
-  spec: [
-    ['Requirements', 'Requisitos'],
-    ['Design', 'Design'],
-    ['Areas of concern', 'Pontos de atenção'],
-    ['Open questions', 'Perguntas em aberto'],
-  ],
-  plan: [
-    ['Files that change', 'Arquivos que mudam'],
-    ['Order of work', 'Ordem do trabalho'],
-    ['Risks', 'Riscos'],
-    ['Proof', 'Prova'],
-  ],
-};
+// the playbook's sections per document, English then Português (Brasil), in the same order (DocModel's lint reads them)
+const SKELETON = DocModel.SECTION_NAMES;
 const TITLE = { intent: ['Intent', 'Intenção'], spec: ['Spec', 'Spec'], plan: ['Plan', 'Plano'] };
-const TO_WRITE = ['To be written with the writer.', 'A escrever com o writer.'];
+const TO_WRITE = ['To be written with the writer.', 'A escrever com o Escritor.']; // #806 the pt-BR screen's word
 // #259 the folder of the documents (repository-relative, `/`) and its full path
 const docsFolder = (folder) => String(folder || DOCS_FOLDER).replace(/\/+$/, '');
 const workDir = (dir, folder) => path.join(dir, ...docsFolder(folder).split('/'));
@@ -102,7 +88,7 @@ const workDir = (dir, folder) => path.join(dir, ...docsFolder(folder).split('/')
 const statusOf = (value) => String(value || '').replace(/\s+#.*$/, '').trim();
 
 function git(dir, args) {
-  return execFileSync('git', withSafeGit(args), { env: engineGitEnv(), cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+  return gitSync(dir, args, { stderr: 'pipe' }).trim();
 }
 const gitOrNull = gitOut;
 
@@ -163,9 +149,12 @@ function files(dir, asked, doc, allowed = DOCS, folder = DOCS_FOLDER) {
   return { item, source, translation, full };
 }
 const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
-// #670: the item's title, what the owner named it: the document's heading without "Intent: " / "Spec: "
+// #670: the item's title, what the owner named it: the document's heading without "Intent: " / "Spec: " / "Plan: ",
+// #806 nor the pt-BR "Intenção: " / "Plano: " (TITLE's every prefix), however many ("# Plano: Intenção: Carrinho salvo" → "Carrinho salvo")
+const PREFIXES = [...new Set(Object.values(TITLE).flat())].map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+const HEADING = new RegExp(`^# (?:(?:${PREFIXES}): )*(.+)$`, 'm');
 const titleOf = (text) => {
-  const heading = /^# (?:(?:Intent|Spec|Plan): )?(.+)$/m.exec(text);
+  const heading = HEADING.exec(text);
   return heading ? heading[1].trim() : null;
 };
 
@@ -308,17 +297,21 @@ function readDoc(dir, { item, doc, folder }) {
   };
 }
 
-function skeleton({ item, doc, title, date, lang }) {
+// a document's skeleton in `lang` (en, else pt-BR's names); `link`: its front matter's line naming the other file
+// (`translation: <doc>.pt-BR.md` / `source: <doc>.md`), none for a document without a translation (#580)
+function skeleton({ item, doc, title, date, lang, link }) {
   const i = lang === 'en' ? 0 : 1;
   const head = ['---', `item: ${item}`, `stage: ${doc}`, 'status: draft', `date: ${date}`,
-    lang === 'en' ? `translation: ${doc}.pt-BR.md` : `source: ${doc}.md`, '---', '', `# ${TITLE[doc][i]}: ${title}`, ''];
+    ...(link ? [link] : []), '---', '', `# ${TITLE[doc][i]}: ${title}`, ''];
   const body = SKELETON[doc].flatMap((names) => [`## ${names[i]}`, '', TO_WRITE[i], '']);
   return [...head, ...body].join('\n');
 }
 
 // #182 a new item's folder is dated with its creation day (an existing item, dated or found by its old
 // id, keeps its folder); `exact`: the id as given (a write-doc run, whose prompts read docs/work/<inputs.item>/)
-function createDoc(dir, { item: asked, doc, title, date, exact = false, folder }) {
+// #580 `translated` (true by default): the pt-BR translation's skeleton too; false, the source alone, in `lang`
+// (the project's language: 'pt-BR' gives the source the Portuguese section names, anything else the English ones)
+function createDoc(dir, { item: asked, doc, title, date, exact = false, folder, translated = true, lang = 'en' }) {
   const day = date || DocModel.localDay();
   let item = checkItem(asked);
   if (!exact) {
@@ -331,26 +324,50 @@ function createDoc(dir, { item: asked, doc, title, date, exact = false, folder }
   const name = String(title || f.item).replace(/\s+/g, ' ').trim().slice(0, 200);
   fs.mkdirSync(path.dirname(f.full(f.source)), { recursive: true });
   // `item:` is the folder's name (an old id given with `exact` writes into its dated folder)
-  fs.writeFileSync(f.full(f.source), skeleton({ item: f.item, doc, title: name, date: day, lang: 'en' }));
-  fs.writeFileSync(f.full(f.translation), skeleton({ item: f.item, doc, title: name, date: day, lang: 'pt-BR' }));
+  if (!translated) {
+    fs.writeFileSync(f.full(f.source), skeleton({ item: f.item, doc, title: name, date: day, lang: lang === 'pt-BR' ? 'pt-BR' : 'en' }));
+    return { item: f.item, doc, commit: commit(dir, [f.source], `docs(${f.item}): start the ${doc}`) };
+  }
+  fs.writeFileSync(f.full(f.source), skeleton({ item: f.item, doc, title: name, date: day, lang: 'en', link: `translation: ${doc}.pt-BR.md` }));
+  fs.writeFileSync(f.full(f.translation), skeleton({ item: f.item, doc, title: name, date: day, lang: 'pt-BR', link: `source: ${doc}.md` }));
   return { item: f.item, doc, commit: commit(dir, [f.source, f.translation], `docs(${f.item}): start the ${doc}`) };
 }
 
+// #580 a document without a translation (null) is linted alone, its front matter naming none
 function lint(doc, source, translation) {
-  const problems = DocModel.lintDoc({ kind: doc, markdown: source }).problems;
+  const problems = DocModel.lintDoc({ kind: doc, markdown: source, translated: translation !== null }).problems;
   return translation === null ? problems : [...problems, ...DocModel.lintTranslation(source, translation)];
 }
 
-function applyDraft(dir, { item, doc, source, translation, folder }) {
+// #580 `translation` null (a writer's answer without one): the source alone is linted and written
+// #897 `images`: the run's attached images ([{ name, path }]), saved in the item's images/ folder in the draft's commit
+// and linked where the draft cites them, once it passed the lint
+function applyDraft(dir, { item, doc, source, translation, folder, images = [], run }) {
   const f = files(dir, item, doc, DOCS, folder);
   const en = String(source ?? '');
-  const pt = String(translation ?? '');
+  const pt = translation == null || translation === '' ? null : String(translation);
+  // #580: a document that keeps a translation (its skeleton has one) gets none from an answer without it
+  if (pt === null && readText(f.full(f.translation)) !== null) return { commit: null, problems: [`The draft has no translation, but ${f.translation} is kept beside it: answer translation_text too.`] };
   const problems = lint(doc, en, pt);
   if (problems.length) return { commit: null, problems };
-  fs.writeFileSync(f.full(f.source), en);
-  fs.writeFileSync(f.full(f.translation), pt);
-  if (!git(dir, ['status', '--porcelain', '--', f.source, f.translation])) return { commit: null, problems };
-  return { commit: commit(dir, [f.source, f.translation], `docs(${f.item}): draft the ${doc}`), problems };
+  const saved = saveImages(path.join(workDir(dir, folder), f.item, 'images'), images, String(run || 'draft'));
+  const shots = saved.files.map((name) => `${docsFolder(folder)}/${f.item}/images/${name}`);
+  const written = [f.source, ...(pt === null ? [] : [f.translation]), ...shots];
+  const missing = saved.missing.length ? { missing: saved.missing } : {};
+  fs.writeFileSync(f.full(f.source), linkImages(en, saved.links));
+  if (pt !== null) fs.writeFileSync(f.full(f.translation), linkImages(pt, saved.links));
+  // -f: a project that ignores images still gets the ones its document links to
+  if (shots.length) git(dir, ['add', '-f', '--', ...shots]);
+  if (!git(dir, ['status', '--porcelain', '--', ...written])) return { commit: null, problems, ...missing };
+  return { commit: commit(dir, written, `docs(${f.item}): draft the ${doc}`), problems, ...missing };
+}
+
+// #894 a document's files back to these texts after a write that failed halfway (no commit)
+function restoreDoc(dir, { item, doc, source, translation, folder }) {
+  const f = files(dir, item, doc, DOCS, folder);
+  fs.writeFileSync(f.full(f.source), source);
+  if (translation !== null) fs.writeFileSync(f.full(f.translation), translation);
+  gitOrNull(dir, ['add', '--', f.source, ...(translation === null ? [] : [f.translation])]);
 }
 
 const checkLines = (l, what) => {
@@ -367,19 +384,30 @@ function applyRequest(dir, { item, doc, messageId, request, source, translation,
   if (en === null) throw new Error(`No ${doc} for ${item} yet.`);
   const pt = readText(f.full(f.translation));
   const changed = [f.source];
-  const nextEn = DocModel.replaceLines(en, checkLines(source?.lines, 'source'), String(source?.text ?? ''));
+  // #858 only the selected lines change: an answer holding the rest of the document gives only its selected lines
+  const apply = (md, lines, what, text) => {
+    const at = checkLines(lines, what);
+    const answer = DocModel.selectionAnswer(md, at, String(text ?? ''));
+    return { md: DocModel.replaceLines(md, at, answer.text), outside: answer.outside };
+  };
+  const en2 = apply(en, source?.lines, 'source', source?.text);
+  const nextEn = en2.md;
   let nextPt = pt;
+  let outside = en2.outside;
   if (translation && pt !== null) {
-    nextPt = DocModel.replaceLines(pt, checkLines(translation.lines, 'translation'), String(translation.text ?? ''));
+    const pt2 = apply(pt, translation.lines, 'translation', translation.text);
+    nextPt = pt2.md;
+    outside = Math.max(outside, pt2.outside);
     changed.push(f.translation);
   }
+  const flagged = outside ? { outside } : {};
   fs.writeFileSync(f.full(f.source), nextEn);
   if (nextPt !== pt) fs.writeFileSync(f.full(f.translation), nextPt);
   // #569 the lines already said it: nothing to commit, the request is covered (never git's "nothing to commit" error)
-  if (!git(dir, ['status', '--porcelain', '--', ...changed])) return { commit: null, unchanged: true, problems: lint(doc, nextEn, nextPt) };
-  const subject = String(request || `edit the ${doc}`).replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!git(dir, ['status', '--porcelain', '--', ...changed])) return { commit: null, unchanged: true, ...flagged, problems: lint(doc, nextEn, nextPt) };
+  const subject = DocModel.requestSubject(request || `edit the ${doc}`);
   const sha = commit(dir, changed, `docs(${f.item}): ${subject}\n\nDoc-Request: ${messageId}`);
-  return { commit: sha, problems: lint(doc, nextEn, nextPt) };
+  return { commit: sha, ...flagged, problems: lint(doc, nextEn, nextPt) };
 }
 
 function listChanges(dir, { base, item, doc, folder } = {}) {
@@ -659,6 +687,7 @@ module.exports = {
   readAt,
   readDoc,
   recordIncident,
+  restoreDoc,
   undoChange,
   unreviewed,
   withDelivery,

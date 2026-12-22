@@ -27,8 +27,8 @@ Feature: Exploratory battery: the first-run Setup and its variants
     Then the first-run Setup is open on its "Connect your AIs" step
     When I go to the Setup's next step
     And I go to the Setup's next step
-    Then the project wizard is open on its first step
-    When I close the project wizard
+    Then the new project import is open on its "choose" screen
+    When I go back in the import
     And I skip the Setup and confirm
     Then the first-run Setup is not shown
     When I open "Settings" in the sidebar
@@ -61,8 +61,8 @@ Feature: Exploratory battery: the first-run Setup and its variants
     Then the first-run Setup is open on its "Version control" step
     And the Setup marks "Git" as required
     When I go to the Setup's next step
-    Then the project wizard is open on its first step
-    When I close the project wizard
+    Then the new project import is open on its "choose" screen
+    When I go back in the import
     And I skip the Setup and confirm
     Then the first-run Setup is not shown
     And Home is on its "Overview" tab
@@ -82,7 +82,7 @@ Feature: Exploratory battery: the first-run Setup and its variants
     When I press Cancel in the confirm dialog
     Then the Setup's card of "GitLab CLI" still reads "Not installed"
     When I go to the Setup's next step
-    Then the project wizard is open on its first step
+    Then the new project import is open on its "choose" screen
 
   @C7
   Scenario: Git missing: Version control's Next is locked and says why

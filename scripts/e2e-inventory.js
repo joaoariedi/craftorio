@@ -107,13 +107,15 @@ function parseFeature(text) {
       if (!child.scenario) continue;
       const s = child.scenario;
       const tags = [...new Set([...featureTags, ...ruleTags, ...s.tags.map((t) => t.name)])];
-      // a Scenario Outline's step resolves with its first example row (`<size>` → `small`)
-      const ex = (s.examples || []).find((e) => e.tableHeader && e.tableBody.length);
-      const row = ex ? Object.fromEntries(ex.tableHeader.cells.map((c, i) => [c.value, ex.tableBody[0].cells[i]?.value ?? ''])) : {};
+      // a Scenario Outline's step resolves with its first example row (`<size>` → `small`); `otherRows`: the
+      // steps of the other rows, whose definitions are used too (a whole phrase may come from a cell, #607)
+      const rows = (s.examples || []).filter((e) => e.tableHeader)
+        .flatMap((e) => e.tableBody.map((r) => Object.fromEntries(e.tableHeader.cells.map((c, i) => [c.value, r.cells[i]?.value ?? '']))));
       const all = [...bg, ...s.steps];
-      const examples = expandedSteps({ steps: all.map((st) => st.text), examples: ex ? [row] : [] });
+      const texts = all.map((st) => st.text);
+      const examples = expandedSteps({ steps: texts, examples: rows.slice(0, 1) });
       const steps = all.map((st, i) => ({ keyword: st.keyword.trim(), text: st.text, example: examples[i] }));
-      out.push({ name: s.name, tags, steps });
+      out.push({ name: s.name, tags, steps, ...(rows.length > 1 ? { otherRows: rows.slice(1).flatMap((row) => expandedSteps({ steps: texts, examples: [row] })) } : {}) });
     }
   };
   visit(feature.children, [], []);
@@ -223,13 +225,14 @@ function inventory({ root, resultsFile } = {}) {
         steps: sc.steps.length,
         definitions: sc.steps.map((st) => resolve(st.text, defs, st.example)),
         durationMs: null,
+        otherRows: (sc.otherRows || []).map((text) => resolve(text, defs)),
         stepList: sc.steps,
       });
     }
   }
   // distinct scenarios per definition
   const users = new Map(defs.map((d) => [d, new Set()]));
-  scenarios.forEach((s, i) => s.definitions.forEach((r) => {
+  scenarios.forEach((s, i) => [...s.definitions, ...s.otherRows].forEach((r) => {
     const d = defs.find((x) => x.file === r.file && x.pattern === r.pattern);
     if (d) users.get(d).add(i);
   }));
@@ -237,7 +240,7 @@ function inventory({ root, resultsFile } = {}) {
   const shared = sharedPaths(scenarios);
   const results = resultsFile || path.join(root, DEFAULT_RESULTS);
   const times = fs.existsSync(results) ? addTimes(scenarios, JSON.parse(fs.readFileSync(results, 'utf8'))) : null;
-  for (const s of scenarios) delete s.stepList;
+  for (const s of scenarios) { delete s.otherRows; delete s.stepList; }
   return {
     scenarios,
     totals: {

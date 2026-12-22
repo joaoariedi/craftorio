@@ -18,5 +18,7 @@ the new unit test files on the current code (`green`, `expect: green`) and three
 with their own command (`stable_e2e`, input `e2e_command`, default `npm run test:e2e`). A file that
 passes in one run and fails in another (or only passes when rerun alone) is flaky and goes back to
 the test writer, fixed or dropped (at most `max_rounds`, then a human gate). An answer that lists no
-test file goes back once, then fails. Green and stable: the branch merges into the local base. It
-never pushes, tags or publishes.
+test file goes back once, then fails. Green and stable: the project's whole suite runs once with the new
+tests (`suite`, #578), and only its pass merges the branch into the local base. A failure goes back to
+the test writer; when no test ran (a project with scenarios only), you decide. It never pushes, tags or
+publishes.

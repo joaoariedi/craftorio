@@ -54,7 +54,7 @@ for (const language of [null, 'pt-BR']) {
   test(`#352 (${lang}) the editor opened on the intent highlights the list's Intent stage, and its steps carry the track's names`, async () => {
     const a = await app(language);
     const track = trackOf(markup(a));
-    assert.deepEqual(Object.keys(track), ['intent', 'spec', 'plan', 'build', 'shipped'], `the list's track: ${JSON.stringify(track)}`);
+    assert.deepEqual(Object.keys(track), ['intent', 'spec', 'plan', 'roadmap'], `the list's track: ${JSON.stringify(track)}`);
     await a.run(`DocsActions.openDoc(${JSON.stringify(ITEM)}, 'intent')`);
     await a.settle(10);
     const steps = stepsOf(String(a.el('#docs-editor-head').innerHTML || ''));

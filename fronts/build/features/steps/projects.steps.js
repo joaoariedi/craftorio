@@ -1,24 +1,21 @@
 // Steps of fronts/build/features/projects.feature (#354): Projects back in the menu (Code & Build, before
-// Backlog), out of Settings; the Projects screen's cards; a project's page with its tabs Overview,
-// Conflict map, Architecture and Refactor; the one-line "Conflict map: in Projects › <project>"
+// Backlog), out of Settings; the Projects screen's cards; a project's page, its screens reached from the
+// sidebar or the compact select (#985); the one-line "Conflict map: in Projects › <project>"
 // link that replaces the Roadmap's panel and Analytics › Performance's "Files most runs edit"; the
 // card's Continue / Edit / Remove (#741, #742).
 // Locators are roles and data-testid only (skills/ui-conventions).
 //
 // What the screens expose (the renderer's contract for these steps):
-// - data-testid="settings-tabs": the Settings tab bar (its tabs are buttons named by their label);
+// - Settings' sections, the sidebar's items of the Settings area (#984): features/support/settings-sections.js's;
 // - data-testid="projects-screen": the Projects screen, its header buttons "Open folder" and
 //   "New project"; data-testid="project-card": one card per project, holding its name;
-// - data-testid="project-page": a project's page, its name in a heading; its tabs are a
-//   role="tablist" (named in the interface language, "Project" or "Projeto"), each a role="tab" with
-//   aria-selected;
-// - data-testid="project-overview": the Summary tab (since the project screen's tabs; its Project card holds the
+// - data-testid="project-page": a project's page, its name in a heading; it has no tabs of its
+//   own (#985): its screens, the sidebar's items and the compact select are features/support/project-page.js's;
+// - data-testid="project-overview": the Summary (its Project card holds the
 //   folder, repository and unpushed commits);
-// - data-testid="project-code-city" / "project-code-conflicts": the Code tab's two view buttons (aria-pressed);
+// - data-testid="project-code-city" / "project-code-conflicts": the Code screen's two view buttons (aria-pressed);
 // - data-testid="project-conflict-map": the Conflict map (its state says when the folder is not a
 //   git repository);
-// - data-testid="project-architecture-empty" / "project-refactor-empty": the empty states of the
-//   Architecture and Refactor tabs;
 // - data-testid="conflict-map-link": the one-line link on the Roadmap and on Analytics › Performance.
 // - (#741) the old project dialog (data-testid="project-dialog") is gone: a step checks it is never shown.
 
@@ -26,22 +23,26 @@ const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
 const { When, Then } = require('../../../../features/steps/fixtures');
+const { menuEntries } = require('../../../../features/support/area-menu');
+const {
+  compactSelect,
+  expectProjectScreen,
+  openProjectScreen,
+  openProjectSettings,
+  projectPage,
+  screenOf,
+} = require('../../../../features/support/project-page');
+const { settingsSection } = require('../../../../features/support/settings-sections');
 
 const LOAD_TIMEOUT = 30000;
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const visible = (locator) => locator.filter({ visible: true });
 const projectsScreen = (page) => visible(page.getByTestId('projects-screen')).first();
 const projectCard = (projects, name) => projects.getByTestId('project-card').filter({ hasText: name }).first();
-const projectPage = (page) => visible(page.getByTestId('project-page')).first();
-// the tablist is named in the interface language (pt-BR "Projeto"): the page has one tablist, found by role
-const projectTabs = (page) => projectPage(page).getByRole('tablist');
-const projectTab = (page, name) => projectTabs(page).getByRole('tab', { name, exact: true });
 const conflictMapLink = (page, text) => visible(page.getByTestId('conflict-map-link')).filter({ hasText: text }).first();
 
 Then('Settings has no {string} tab', async ({ e2e }, name) => {
-  const tabs = visible(e2e.window.getByTestId('settings-tabs')).first();
-  await expect(tabs.getByRole('button', { name: 'General', exact: true })).toBeVisible();
-  await expect(tabs.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await expect(settingsSection(e2e.window, 'General')).toBeVisible();
+  await expect(settingsSection(e2e.window, name)).toHaveCount(0);
 });
 
 Then('the Projects screen offers {string} and {string}', async ({ e2e }, a, b) => {
@@ -69,33 +70,74 @@ Then('the project page of {string} is open', async ({ e2e }, name) => {
   await expect(page.getByRole('heading', { name, exact: true }).first()).toBeVisible();
 });
 
-// the project screen's tabs: seven of them (a tab may carry a count after its name: the Security and Reports tabs')
-Then('the project page of {string} has the tabs {string}, {string}, {string}, {string}, {string}, {string} and {string}', async ({ e2e }, name, a, b, c, d, f, g, h) => {
+// ---- #985: the sidebar is the page's only top-level navigation --------------------------------------------
+
+// no tabs, no compact select, no row in their place: what shows after the header is the open screen's panel
+Then('the project page has no tabs of its own, its open screen right under its header', async ({ e2e }) => {
   const page = projectPage(e2e.window);
   await expect(page).toBeVisible({ timeout: LOAD_TIMEOUT });
-  await expect(page.getByRole('heading', { name, exact: true }).first()).toBeVisible();
-  const tabs = projectTabs(e2e.window).getByRole('tab');
-  await expect(tabs).toHaveText([a, b, c, d, f, g, h].map((t) => new RegExp(`^\\s*${escapeRe(t)}(\\s*\\d+)?\\s*$`)));
+  await expect(visible(page.getByRole('tablist'))).toHaveCount(0);
+  await expect(compactSelect(e2e.window)).toBeHidden();
+  await expect.poll(() => page.locator('#project-head').evaluate((head) => {
+    let next = head.nextElementSibling;
+    while (next && !next.getBoundingClientRect().height) next = next.nextElementSibling;
+    return next ? next.id : null;
+  }), { message: "what follows the project's header", timeout: LOAD_TIMEOUT }).toMatch(/^project-panel-/);
 });
 
-// The City and the Conflict map are the Code tab's two views (data-pv-code="city" | "conflicts", aria-pressed):
-// "I open the "City" project tab" opens the Code tab on that view, in either language
-const CODE_VIEWS = { City: 'city', Cidade: 'city', 'Conflict map': 'conflicts', 'Mapa de conflitos': 'conflicts' };
+// columns: entry (the item's name), shows (the screen: "City" and "Conflict map" are the Code screen's views; a
+// settings entry opens its own section). From the sidebar the items are opened by keyboard.
+Then(/^each project screen opens from the (sidebar|compact select), its entry the only current one:$/, async ({ e2e }, from, table) => {
+  const page = e2e.window;
+  for (const { entry, shows } of table.hashes()) {
+    if (from === 'sidebar') await expect(compactSelect(page)).toBeHidden();
+    else await expect(compactSelect(page)).toBeVisible();
+    await openProjectScreen(page, entry, { keyboard: true, timeout: LOAD_TIMEOUT });
+    await expectProjectScreen(page, entry);
+    const { panel, code, section } = screenOf(shows);
+    await expect(projectPage(page).locator(`#project-panel-${panel}`), `"${entry}" shows "${shows}"`).toBeVisible();
+    if (code) await expect(projectPage(page).getByTestId(`project-code-${code}`), `"${entry}" shows "${shows}"`).toHaveAttribute('aria-pressed', 'true');
+    if (section) await expect(projectPage(page).getByTestId(`project-settings-nav-${section}`), `"${entry}" shows "${shows}"`).toHaveAttribute('aria-current', 'page', { timeout: LOAD_TIMEOUT });
+  }
+});
+
+When(/^I (collapse|expand) the sidebar$/, async ({ e2e }, what) => {
+  const toggle = e2e.window.getByTestId('area-menu-toggle');
+  const expanded = String(what === 'expand');
+  await expect(toggle).not.toHaveAttribute('aria-expanded', expanded);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', expanded);
+});
+
+// the select's groups and options are the sidebar's own items of the two areas, in their order, counts aside
+Then('the compact select is on {string} and offers every sidebar item of {string} and {string}', async ({ e2e }, open, a, b) => {
+  const page = e2e.window;
+  const select = compactSelect(page);
+  await expect(select).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(select).toHaveAccessibleName(/\S/);
+  await expectProjectScreen(page, open);
+  const items = (await menuEntries(page)).filter((e) => ['understand', 'projects'].includes(e.area));
+  const groups = await select.locator('optgroup').evaluateAll((els) => els.map((g) => ({
+    label: g.label,
+    options: [...g.querySelectorAll('option')].map((o) => o.textContent.trim().replace(/[\s(]*\d+\)?$/, '')),
+  })));
+  expect(groups).toEqual([[a, 'understand'], [b, 'projects']].map(([label, area]) => ({ label, options: items.filter((i) => i.area === area).map((i) => i.label) })));
+});
+
+// ---- the project page's screens, by the names the old tabs had or the sidebar's own ----------------------
+
 When('I open the {string} project tab', async ({ e2e }, name) => {
-  const view = CODE_VIEWS[name];
-  if (!view) { await projectTab(e2e.window, name).click(); return; }
-  await projectPage(e2e.window).getByTestId('project-tab-code').click();
-  await projectPage(e2e.window).getByTestId(`project-code-${view}`).click();
+  await openProjectScreen(e2e.window, name, { timeout: LOAD_TIMEOUT });
 });
 
-// a Code view's name ("City", "Conflict map") reads as the Code tab selected on that view
+// the screen is open and its item is the sidebar's only current one ("City" and "Conflict map": the Code
+// screen on that view; "Code" and "Settings": any item of that screen)
 Then('the project tab {string} is selected', async ({ e2e }, name) => {
-  const view = CODE_VIEWS[name];
-  const tab = view ? projectPage(e2e.window).getByTestId('project-tab-code') : projectTab(e2e.window, name);
-  await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: LOAD_TIMEOUT });
-  if (view) await expect(projectPage(e2e.window).getByTestId(`project-code-${view}`)).toHaveAttribute('aria-pressed', 'true', { timeout: LOAD_TIMEOUT });
+  await expectProjectScreen(e2e.window, name, { timeout: LOAD_TIMEOUT });
 });
 
+// The City and the Conflict map are the Code screen's two views, named in either language
+const CODE_VIEWS = { City: 'city', Cidade: 'city', 'Conflict map': 'conflicts', 'Mapa de conflitos': 'conflicts' };
 Then('the Code tab shows its {string}', async ({ e2e }, name) => {
   const view = CODE_VIEWS[name];
   if (!view) throw new Error(`unknown Code view "${name}": one of ${Object.keys(CODE_VIEWS).join(', ')}`);
@@ -137,17 +179,6 @@ When('I follow the link {string}', async ({ e2e }, text) => {
 // #741: the project dialog is gone; a project's settings (#472's toggles among them) are
 // project-settings.steps.js's.
 
-// #643: Projects › New project opens the project wizard (onboarding.steps.js).
-// data-testid="projects-empty": the Projects screen's empty state (no project yet), holding its own
-// "New project" button; the header's "New project" comes first in the screen (its page head).
-Then('the Projects screen says there is no project yet', async ({ e2e }) => {
-  await expect(projectsScreen(e2e.window).getByTestId('projects-empty')).toBeVisible({ timeout: LOAD_TIMEOUT });
-});
-
-When("I choose New project in the Projects screen's empty state", async ({ e2e }) => {
-  await projectsScreen(e2e.window).getByTestId('projects-empty').getByRole('button', { name: 'New project', exact: true }).click();
-});
-
 When("I choose New project in the Projects screen's header", async ({ e2e }) => {
   const screen = projectsScreen(e2e.window);
   await expect(screen).toBeVisible({ timeout: LOAD_TIMEOUT });
@@ -159,7 +190,7 @@ When("I choose New project in the Projects screen's header", async ({ e2e }) => 
 // - data-testid="project-onboarding-unfinished": on a project card whose onboarding (the new-project wizard)
 //   was closed before Finish, the badge "Onboarding not finished", next to it a role="button" named
 //   "Continue" that reopens the wizard at the step it was left on, with its picks;
-// - the project's settings are the project page's (project-page) Settings tab, data-testid="project-settings",
+// - the project's settings are the project page's (project-page) settings, data-testid="project-settings",
 //   never the old New / Edit project dialog.
 
 const unfinishedBadge = (card) => card.getByTestId('project-onboarding-unfinished');
@@ -195,7 +226,7 @@ const openFromCard = async (page, name) => {
 };
 const openSettingsFromCard = async (page, name) => {
   await openFromCard(page, name);
-  await projectTab(page, 'Settings').click();
+  await openProjectSettings(page, LOAD_TIMEOUT);
 };
 
 // the project's settings, without expecting the old dialog (what opens is checked by the next step)
@@ -203,24 +234,23 @@ When('I open the settings of the project {string} from the Projects screen', asy
   await openSettingsFromCard(e2e.window, name);
 });
 
-// #846: the project page's "Start workflow", reached from the project's card, opens the Start panel on that
-// project (its Start button data-testid="start-workflow")
+// reached from the project's card
 When('I open the project {string} from the Projects screen and choose Start workflow', async ({ e2e }, name) => {
   await openFromCard(e2e.window, name);
-  const start = visible(projectPage(e2e.window).getByRole('button', { name: 'Start workflow', exact: true })).first();
-  await expect(start).toBeVisible({ timeout: LOAD_TIMEOUT });
-  await start.click();
-  await expect(e2e.window.getByTestId('start-workflow')).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await startFromPage(e2e.window);
 });
 
 // #27: the project page's own "Start workflow" (pt-BR "Iniciar workflow"), not a Projects card's; it opens the
 // Start panel on this project (its Start button data-testid="start-workflow"). The page's run list may offer a
 // second Start for the same project: the first visible one, in the page's header, is clicked.
-When('I choose Start workflow on the project page', async ({ e2e }) => {
-  const start = visible(projectPage(e2e.window).getByRole('button', { name: 'Start workflow', exact: true })).first();
+async function startFromPage(page) {
+  const start = visible(projectPage(page).getByRole('button', { name: 'Start workflow', exact: true })).first();
   await expect(start).toBeVisible({ timeout: LOAD_TIMEOUT });
   await start.click();
-  await expect(e2e.window.getByTestId('start-workflow')).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(page.getByTestId('start-workflow')).toBeVisible({ timeout: LOAD_TIMEOUT });
+}
+When('I choose Start workflow on the project page', async ({ e2e }) => {
+  await startFromPage(e2e.window);
 });
 
 Then('the settings of the project {string} are open', async ({ e2e }, name) => {
@@ -306,7 +336,7 @@ Then('the folder of the project {string} is gone from the disk', async ({ e2e },
 // The project page tells it, with the reason; without `language` the line is not shown (the assumption: the
 // issue leaves "not shown" or "the person's choice" open, not shown is the quieter one).
 // What the project page exposes (NEW, the developer adds it):
-// - data-testid="project-repo-language": inside the project page (project-page), on the Summary tab or the page's
+// - data-testid="project-repo-language": inside the project page (project-page), on the Summary or the page's
 //   header, the line "Repository content: <language name>" (pt-BR "Conteúdo do repositório: <nome>"), the name in
 //   the interface language ("English" for `en` in English), and next to it, visible (not only a tooltip), why: the
 //   repository's .craftorio/project.yaml sets it (the file's path is named in the text). Absent without `language`.

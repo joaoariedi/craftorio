@@ -135,8 +135,9 @@ test('#177 analytics:performance lists a plain folder with its reason and counts
 test('#177 projects:manifest: none without .craftorio/project.yaml, an invalid workflows entry reported', LIMIT, async () => {
   assert.equal(await call('projects:manifest', { folder: folder('pin-177b-noman-') }), null);
   const bad = folder('pin-177b-man-', { '.craftorio/project.yaml': 'workflows:\n  - feature.yaml\n' });
+  const error = '.craftorio/project.yaml: workflows[0]: an entry is { name, file?, category?, description? }.';
   assert.deepEqual(await call('projects:manifest', { folder: bad }), {
-    workflows: [], default: null, kinds: {}, errors: ['.craftorio/project.yaml: workflows[0]: an entry is { name, file?, category?, description? }.'],
+    workflows: [], default: null, kinds: {}, errors: [error], problems: [{ text: error }],
   });
 });
 

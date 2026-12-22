@@ -1,39 +1,4 @@
-// #319 Documents screen redesign (Plan & Design › Documents, fronts/plan/views/docs/): one centred column with the
-// header, the New item composer on top (no side panel) and the documents list as cards. Acceptance tests written
-// before the code: the real page in the renderer harness (packages/ui-kit/test/renderer-app-harness.js) with a fake
-// window.api, in pt-BR (the frozen mockup documentos-proposta@2026-12-06 gives the exact copy).
-//
-// The contract (the developer renders exactly these):
-// Composer (#364: only its moment 1 "idea" is left; the writer's progress and the draft are the editor's):
-// - root `#docs-new-item` (data-testid="docs-new-item"), its `data-moment` = idea: drawn in the view's markup or set
-//   on the element (dataset.moment / setAttribute). The composer is hidden (class `hidden` on #docs-new-item) while
-//   the documents repository is missing (#308).
-// - every composer control has id == data-testid: `#docs-new-idea` (textarea), `#docs-new-title` (input, the
-//   suggested editable title, read through .value), `#docs-new-folder` (docs/work/<YYYY-MM-DD>-<slug>/, its
-//   .textContent), `#docs-new-start-help` (the line describing the chosen start, .textContent),
-//   `#docs-new-estimate` (time and cost, .textContent), `#docs-new-start` (the button: .textContent its label,
-//   .disabled set by the code, true without an idea), `#docs-new-screen-add` (+ Tela de referência),
-//   `#docs-new-writers` (Vários writers, a toggle button; on: write-doc's `writers` "3"), #364 `#docs-new-another`
-//   (Criar outro, a checkbox);
-// - chips `[data-testid="docs-new-chip"]` carrying their idea in `data-idea`; start choices
-//   `[data-docs-start="intent"|"spec"|"plan"]`;
-// - the composer reacts to `input` events of its fields and to clicks, wired on the control itself (by its #id /
-//   [data-…] selector) or delegated from `#docs-new-item`, `#docs-list-area` or `#view-docs` (e.target.dataset).
-// - Start calls window.api.startRun({ file: 'write-doc.yaml', inputs: { item: <today>-<slug of title>, document:
-//   intent | spec | plan, title, prompt: <the idea>, writers? } }) and opens the new item's editor (#364), unless
-//   Criar outro is checked: then it stays on the list, the new item first, its card following the run's events.
-// List:
-// - cards in `#docs-list`'s innerHTML: `[data-testid="docs-item-card"]` with `data-item` and `data-state` (the ids
-//   of DocModel.itemState, packages/shared/test/doc-item-state-319.test.js), class `waits` when the item waits for
-//   the owner (amber border), `failed` when failed (red; not `waits`); inside: `[data-testid="docs-item-badge"]`,
-//   `[data-testid="docs-item-summary"]`, `[data-testid="docs-item-detail"]`, the track's five
-//   `[data-stage="intent|spec|plan|build|shipped"]` with `data-status`, the actions `[data-action="<id>"]`;
-//   a document's open button carries `data-docs-open="<doc>"`, never twice in a card;
-// - filters `[data-docs-filter="all|you|running|done|stopped"]`, each with its label and count; a click (on the
-//   button or delegated from `#docs-filters` / `#docs-list-area`) redraws `#docs-list` with that group only;
-// - legend `[data-testid="docs-legend"]`; the Intents tab (data-docs-view="intents") and the sort (docs-sort) stay.
-// Item fields beyond today's docs:list (runStatus, runStep, gate, review, build, pr, release, issues, roadmap,
-// summary) are the assumptions documented in doc-item-state-319.test.js.
+// #319 Documents library, state filters, compact track and interview entry point.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadApp, text } = require('@craftorio/ui-kit/test/renderer-app-harness');
@@ -128,16 +93,8 @@ function attrsOf(html) {
 }
 const classes = (html) => String(attrsOf(html).class || '').split(/\s+/).filter(Boolean);
 
-function moment(app) {
-  const el = app.el('#docs-new-item');
-  const live = el.dataset.moment || el.getAttribute('data-moment');
-  if (live) return live;
-  return attrsOf(fragment(pageHtml(app), 'data-testid="docs-new-item"'))['data-moment'] || '';
-}
-// the composer's markup: what #docs-new-item holds now, else its markup in the page
 const composerHtml = (app) => String(app.el('#docs-new-item').innerHTML || '') || fragment(pageHtml(app), 'data-testid="docs-new-item"');
 // a live control's text: its element's textContent, else its markup's text
-const liveText = (app, id) => String(app.el(`#${id}`).textContent || '').trim() || text(fragment(pageHtml(app), `data-testid="${id}"`));
 
 // the cards drawn in #docs-list, in order
 function cards(app) {
@@ -179,12 +136,7 @@ async function type(app, id, value) {
   await app.settle(10);
 }
 const press = async (app, sel, dataset = {}) => { await app.click(sel, { dataset, within: COMPOSER_CHAIN }); await app.settle(10); };
-const choose = (app, start) => press(app, `[data-docs-start="${start}"]`, { docsStart: start });
 const startIt = (app) => press(app, '#docs-new-start', { testid: 'docs-new-start' });
-async function emit(app, ev) {
-  for (const fn of app.apiHandlers.onEvent || []) await fn({ run_id: RUN, ...ev });
-  await app.settle(20);
-}
 const filterBy = async (app, f) => { await app.click(`[data-docs-filter="${f}"]`, { dataset: { docsFilter: f }, within: ['#docs-filters', '#docs-list-area', '#view-docs'] }); await app.settle(10); };
 const startRuns = (app) => app.callsTo('startRun').map(([req]) => JSON.parse(JSON.stringify(req ?? null)));
 
@@ -196,14 +148,11 @@ async function writing() {
   return app;
 }
 
-// ---- moment 1: writing the idea ---------------------------------------------------------------------
-test('#319 the composer sits on top in moment 1: "Qual é a ideia?", the idea field and three example chips', async () => {
-  const app = await documents();
-  const html = composerHtml(app);
-  assert.equal(moment(app), 'idea');
-  assert.equal(text(html).includes('Qual é a ideia?'), true, 'no "Qual é a ideia?" heading');
-  assert.equal(html.includes('data-testid="docs-new-idea"'), true, 'no idea field');
-  assert.equal(elementsWith(html, 'data-testid="docs-new-chip"').length, 3);
+test('#319 Intent is selected, RFC and PRD are upcoming', async () => {
+  const html = composerHtml(await documents());
+  assert.match(html, /docs-new-start-intent" checked/);
+  for (const id of ['rfc', 'prd']) assert.ok(html.includes('docs-new-start-' + id + '" disabled'));
+  assert.doesNotMatch(html, /docs-new-start-(spec|plan)|docs-new-writers|docs-new-how/);
 });
 
 test('#319 the old New item side panel and its header button are gone', async () => {
@@ -213,67 +162,22 @@ test('#319 the old New item side panel and its header button are gone', async ()
   assert.equal(typeof app.run('DocsPanels.newItemPanel'), 'undefined', 'DocsPanels.newItemPanel still exists');
 });
 
-test('#319 "Escrever o intent" is disabled without an idea and enabled once one is typed', async () => {
+test('#319 the interview needs an idea', async () => {
   const app = await documents();
-  assert.equal(liveText(app, 'docs-new-start'), 'Escrever o intent');
+  assert.match(composerHtml(app), /Começar entrevista/);
   assert.equal(app.el('#docs-new-start').disabled, true, 'enabled with no idea');
   await type(app, 'docs-new-idea', IDEA);
   assert.equal(app.el('#docs-new-start').disabled, false, 'still disabled with an idea');
 });
 
-test('#319 an example chip fills the idea field', async () => {
-  const app = await documents();
-  const chip = attrsOf(fragment(composerHtml(app), 'data-testid="docs-new-chip"'));
-  const idea = chip['data-idea'] || '';
-  assert.notEqual(idea, '', 'the chip carries no data-idea');
-  app.el('[data-testid="docs-new-chip"]').textContent = idea;
-  await press(app, '[data-testid="docs-new-chip"]', { testid: 'docs-new-chip', idea });
-  assert.equal(app.el('#docs-new-idea').value, idea);
-  assert.equal(app.el('#docs-new-start').disabled, false);
-});
-
-test('#319 the title is suggested from the idea, editable, with its folder docs/work/<today>-<slug>/ under it', async () => {
+test('#319 the suggested title can be edited', async () => {
   const app = await documents();
   await type(app, 'docs-new-idea', IDEA);
   const title = String(app.el('#docs-new-title').value || '');
   assert.notEqual(title.trim(), '', 'no title suggested');
-  assert.equal(liveText(app, 'docs-new-folder'), `docs/work/${localDay()}-${itemName(title)}/`);
   await type(app, 'docs-new-title', 'Resumo do mês');
-  assert.equal(liveText(app, 'docs-new-folder'), `docs/work/${localDay()}-resumo-do-mes/`);
-});
-
-test('#319 "Por onde começar": Intent (Recomendado), Spec (pula o intent), Plano (pula intent e spec), one line about the chosen one', async () => {
-  const app = await documents();
-  const html = composerHtml(app);
-  assert.equal(text(html).includes('Por onde começar'), true);
-  const label = (s) => text(fragment(html, `data-docs-start="${s}"`));
-  assert.match(label('intent'), /Intent[\s\S]*Recomendado/);
-  assert.match(label('spec'), /Spec[\s\S]*pula o intent/i);
-  assert.match(label('plan'), /Plano[\s\S]*pula intent e spec/i);
-  const intentHelp = liveText(app, 'docs-new-start-help');
-  assert.notEqual(intentHelp, '', 'no line about the chosen start');
-  await choose(app, 'spec');
-  assert.notEqual(liveText(app, 'docs-new-start-help'), intentHelp, 'the line does not follow the choice');
-});
-
-test('#319 the button names what it does and the estimate (time and cost) follows the choice', async () => {
-  const app = await documents();
-  await type(app, 'docs-new-idea', IDEA);
-  const intentEstimate = liveText(app, 'docs-new-estimate');
-  assert.match(intentEstimate, /min/, 'the estimate has no time');
-  assert.match(intentEstimate, /US\$\s*0,50/, 'the estimate has no cost'); // #366 the draft plus its review
-  await choose(app, 'spec');
-  assert.match(liveText(app, 'docs-new-start'), /^Escrever a spec$/i);
-  assert.notEqual(liveText(app, 'docs-new-estimate'), intentEstimate);
-  await choose(app, 'plan');
-  assert.match(liveText(app, 'docs-new-start'), /^Escrever o plano$/i);
-});
-
-test('#319 "+ Tela de referência" and "Vários writers" (the old panel\'s inputs) are reachable from the composer', async () => {
-  const app = await documents();
-  const html = composerHtml(app);
-  assert.equal(text(fragment(html, 'data-testid="docs-new-screen-add"')).includes('Tela de referência'), true);
-  assert.equal(text(fragment(html, 'data-testid="docs-new-writers"')).includes('Vários writers'), true);
+  await type(app, 'docs-new-idea', IDEA + '!');
+  assert.equal(app.el('#docs-new-title').value, 'Resumo do mês');
 });
 
 // ---- starting the writer ----------------------------------------------------------------------------
@@ -289,28 +193,6 @@ test('#319 starting writes the intent: startRun with write-doc, the dated folder
   assert.equal(String(runs[0].inputs.prompt || '').includes(IDEA), true, 'the idea is not sent');
 });
 
-test('#319 starting at Plano writes the plan; "Vários writers" on sends writers "3"', async () => {
-  const app = await documents();
-  await type(app, 'docs-new-idea', IDEA);
-  await choose(app, 'plan');
-  await press(app, '#docs-new-writers', { testid: 'docs-new-writers' });
-  await startIt(app);
-  const [run] = startRuns(app);
-  assert.equal(run?.inputs?.document, 'plan');
-  assert.equal(run?.inputs?.writers, '3');
-});
-
-// the composer redraws its markup on a toggle: the keyboard focus goes back to the control just used
-test('#319 the keyboard focus stays on "Vários writers" and goes to the idea after an example chip', async () => {
-  const app = await documents();
-  const focused = [];
-  for (const id of ['docs-new-writers', 'docs-new-idea']) app.el(`#${id}`).focus = () => { focused.push(id); };
-  await press(app, '#docs-new-writers', { testid: 'docs-new-writers' });
-  assert.deepEqual(focused, ['docs-new-writers']);
-  await press(app, '[data-testid="docs-new-chip"]', { testid: 'docs-new-chip', idea: 'Uma ideia de exemplo' });
-  assert.deepEqual(focused, ['docs-new-writers', 'docs-new-idea']);
-});
-
 // ---- after starting (#364: the writing and ready moments became the editor, renderer-docs-start-opens-364.test.js) --
 test('#319 #364 starting opens the new item\'s intent in the editor', async () => {
   const app = await writing();
@@ -319,21 +201,9 @@ test('#319 #364 starting opens the new item\'s intent in the editor', async () =
   assert.equal(reads.includes(`${app.ctx.started.item}/intent`), true, JSON.stringify(reads));
 });
 
-test('#319 #364 with "Criar outro" checked the screen stays usable, the new item is the first card and follows its run', async () => {
-  const app = await documents();
-  await app.click('#docs-new-another', { checked: true, dataset: { testid: 'docs-new-another' }, within: COMPOSER_CHAIN });
-  await type(app, 'docs-new-idea', IDEA);
-  await startIt(app);
-  assert.equal(moment(app), 'idea');
-  assert.equal(app.el('#docs-list-area').classList.contains('hidden'), false, 'the editor took the screen');
-  assert.equal(cards(app)[0]?.item, app.ctx.started?.item, 'the new item is not the first card');
-  Object.assign(app.ctx.started, { runStatus: 'waiting', runStep: 'edit', gate: { step: 'edit' } });
-  await emit(app, { type: 'approval.requested', approval_id: 'a1', step_id: 'edit', edit: { agent: 'writer' } });
-  assert.equal(cards(app)[0]?.state, 'draft-ready', `the card did not follow its run: ${cards(app)[0]?.state}`);
-});
 
 // ---- the cards --------------------------------------------------------------------------------------
-test('#319 one card per item, each with its state, a badge in words and the five-stage track', async () => {
+test('#319 one card per item, each with its state, a badge in words and the four-stage track', async () => {
   const app = await documents();
   const list = cards(app);
   assert.deepEqual(list.map((c) => c.item).sort(), CARDS.map(([i]) => i).sort());
@@ -341,32 +211,36 @@ test('#319 one card per item, each with its state, a badge in words and the five
     assert.equal(c.state, expectedOf(c.item)[1], `${c.item} state`);
     assert.notEqual(c.badge, '', `${c.item} has no badge`);
     assert.notEqual(c.detail, '', `${c.item} has no detail line`);
-    assert.equal(c.stages, 'intent spec plan build shipped', `${c.item} track`);
+    assert.equal(c.stages, 'intent spec plan roadmap', `${c.item} track`);
   }
 });
 
-test('#319 the track: the spec-started item\'s intent is skipped, the failed build is failed, the shipped item all done', async () => {
+test('#319 the track: the spec-started item\'s intent is skipped, the failed build does not undo Roadmap placement, the shipped item all done', async () => {
   const app = await documents();
   assert.deepEqual([cardOf(app, '2026-12-01-relatorio-anual')?.statuses.intent, cardOf(app, '2026-12-01-relatorio-anual')?.statuses.spec], ['skipped', 'running']);
-  assert.equal(cardOf(app, '2026-12-01-grafico-semana')?.statuses.build, 'failed');
-  assert.deepEqual(Object.values(cardOf(app, '2026-11-20-metas')?.statuses || {}), ['done', 'done', 'done', 'done', 'done']);
+  assert.equal(cardOf(app, '2026-12-01-grafico-semana')?.statuses.roadmap, 'done');
+  assert.deepEqual(Object.values(cardOf(app, '2026-11-20-metas')?.statuses || {}), ['done', 'done', 'done', 'done']);
 });
 
-test('#319 each card has the actions of its state, none twice, and each document opens from one button only', async () => {
+test('#319 each card has the actions of its state, none twice, and the title also opens the current document', async () => {
   const app = await documents();
   for (const c of cards(app)) {
     assert.deepEqual([...c.actions].sort(), [...expectedOf(c.item)[3]].sort(), `${c.item} actions`);
     assert.equal(new Set(c.actions).size, c.actions.length, `${c.item} repeats an action: ${c.actions}`);
-    assert.equal(new Set(c.opens).size, c.opens.length, `${c.item} opens a document twice: ${c.opens}`);
+    assert.ok(c.opens.length >= 2);
+    assert.equal(c.opens[0], c.opens.at(-1), 'Title and Open target the same stage');
+    const stages = c.opens.slice(1, -1);
+    assert.equal(new Set(stages).size, stages.length, 'Only one link per stage');
   }
   assert.match(cardOf(app, '2026-12-01-importar-extrato')?.text || '', /Aprovar a intenção/); // #566: the card's "Aceitar intenção" became "Aprovar a intenção"
   assert.match(cardOf(app, '2026-12-01-orcamento')?.text || '', /Fazer merge/);
   assert.match(cardOf(app, '2026-12-01-grafico-semana')?.text || '', /Tentar de novo/);
 });
 
-test('#319 badges say the real data: the reviewer\'s score, the PR and its CI; no CI word when CI is unknown', async () => {
+test('#319 badges say the real data: readiness for approval, the PR and its CI; no review score or unknown CI', async () => {
   const app = await documents();
-  assert.match(cardOf(app, '2026-12-01-importar-extrato')?.badge || '', /Aguarda sua aprovação[\s\S]*8,5/); // #566: "aceite" became "aprovação"
+  assert.match(cardOf(app, '2026-12-01-importar-extrato')?.badge || '', /Aguarda sua aprovação|Documento pronto/);
+  assert.doesNotMatch(cardOf(app, '2026-12-01-importar-extrato')?.badge || '', /8,5/);
   assert.match(cardOf(app, '2026-12-01-orcamento')?.badge || '', /PR #12 aguarda merge[\s\S]*CI verde/);
   assert.doesNotMatch(cardOf(app, '2026-12-01-orcamento-sem-ci')?.badge || '', /CI/);
 });
@@ -399,10 +273,15 @@ test('#319 "Precisa de você" keeps only the cards whose next step is the owner\
   assert.deepEqual(cards(app).map((c) => c.item).sort(), you);
 });
 
-test('#319 the legend names every track colour in words: feito, agentes trabalhando, espera você, falhou, pulada', async () => {
+test('#319 search ignores accents and clearing it restores the full list', async () => {
   const app = await documents();
-  const legend = text(fragment(pageHtml(app), 'data-testid="docs-legend"'));
-  assert.deepEqual(['feito', 'agentes trabalhando', 'espera você', 'falhou', 'pulada'].filter((w) => !legend.includes(w)), []);
+  const q = app.el('#docs-search');
+  q.value = 'RELATORIO';
+  q.oninput();
+  assert.deepEqual(cards(app).map(c => c.item), ['2026-12-01-relatorio-anual']);
+  q.value = '';
+  q.oninput();
+  assert.equal(cards(app).length, CARDS.length);
 });
 
 test('#319 nothing lost: the Intents tab and the sort stay; a missing documents repository hides the composer (#308)', async () => {

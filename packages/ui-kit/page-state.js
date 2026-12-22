@@ -27,7 +27,7 @@ const state = {
   // run id → { title, customTitle, pr } (#84): what every list shows of a run, so they agree; from
   // runs:list, runs:active, the project's runs and 'run:meta' (PR state changes, a title set)
   runMeta: new Map(),
-  tab: 'artifacts', // the Run screen's details tab: a run opens on its Artifacts (#410)
+  tab: 'summary', // the Run screen's details tab: a run opens on its Overview
   workflowsTab: 'runs', // 'definitions' | 'runs' | 'builder' | 'pipelines' (the Workflows screen's tabs, each a menu entry)
   pendingProject: null, // project to preselect in the panel on open
   mainKey: null,      // the Start drawer's main free-text input (usually `task`), never remembered
@@ -40,9 +40,13 @@ const state = {
   pv: null,           // project detail view: { id, project, runs, error, filter, showSim, expanded, msgs }
   wr: { runs: null, error: null, filter: 'all', showSim: false, q: '', workflow: '', expanded: new Set(), msgs: new Map() }, // Workflows > Runs
   usageScope: (() => { try { return localStorage.getItem(USAGE_SCOPE_KEY) === 'machine' ? 'machine' : 'orchestrator'; } catch { return 'orchestrator'; } })(),
-  // how runs open: 'details' (the Run screen) or 'chat' (the run chat), the last one the owner picked
-  runView: (() => { try { return localStorage.getItem(RUN_VIEW_KEY) === 'chat' ? 'chat' : 'details'; } catch { return 'details'; } })(),
+  runView: 'details',
 };
+
+// The old chat preference must not route every run straight to Activity.
+try {
+  if (localStorage.getItem(RUN_VIEW_KEY) === 'chat') localStorage.setItem(RUN_VIEW_KEY, state.runView);
+} catch { /* storage unavailable: the unified Run screen still opens on Overview */ }
 
 // #558: the shared models (layer 0, loaded before this file) read the page's state through this getter,
 // never the `state` global (the Findings button's is registered by app.js: it loads after this file)

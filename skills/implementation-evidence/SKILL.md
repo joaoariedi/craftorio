@@ -95,8 +95,8 @@ Every tool call re-reads your whole context, so exploring is what makes this ste
   that folder first: a pair of the latest round taken at the commit you are checking (the manifest's
   `commit`) can be reused (say so in `evidence`, with its path) instead of captured again; capture
   only what is missing, failed there, or changed since.
-- This orchestrator's own repository: `npx electron scripts/screenshot.js --view <view> [options]`
-  (`--help` for all of them). Views: dashboard, sessions, projects, project, backlog, artifacts,
+- This orchestrator's own repository: its screenshot command (`npm run screenshot -- --view <view> [options]`,
+  `--help` for all of them). Views: dashboard, sessions, projects, project, backlog, artifacts,
   workflows, agents, skills, usage, analytics, settings, duo, arena, run-chat, run. Options:
   `--tab`, `--mode`, `--click <css>` (repeatable), `--ref <git ref>` (the original without a
   checkout), `--out`, `--name`, `--side original|modified`, `--caption` (short plain text; records
@@ -114,7 +114,7 @@ Every tool call re-reads your whole context, so exploring is what makes this ste
 - **cli**: run the command exactly as a user would, from the worktree; record the command, exit
   code and the lines that matter.
 - **log**: run the project's simulated/mock mode when it has one (this orchestrator:
-  `npm run run -- --file <workflow> --mock --auto-approve …`; the run already sets
+  its agent instructions name the mock-run command; the run already sets
   `CRAFTORIO_SIMULATION_ONLY=1` in your environment, never prefix it), then
   quote the log or event lines that show the new behaviour.
 - This orchestrator's own repository: simulated runs you start land in the run's scratch workspace

@@ -51,10 +51,16 @@ function tmp(t, prefix = 'onboarding-599-') {
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // a fake git (no network): ls-remote answers, clone makes the folder a repository
-function fakeGit() {
+function fakeGit({ readmeOnly = false } = {}) {
   return async (args) => {
     if (args[0] === 'ls-remote') return 'abc123\tHEAD\n';
-    if (args[0] === 'clone') { fs.mkdirSync(path.join(args[2], '.git'), { recursive: true }); return ''; }
+    if (args[0] === 'clone') {
+      fs.mkdirSync(path.join(args[2], '.git'), { recursive: true });
+      if (readmeOnly) {
+        fs.writeFileSync(path.join(args[2], '.git', 'HEAD'), 'ref: refs/heads/main\n');
+        fs.writeFileSync(path.join(args[2], 'LEIA-ME.md'), '# A new project\n');
+      }
+    }
     return '';
   };
 }
@@ -81,11 +87,11 @@ function fakeJobs(log, { aiFails = false } = {}) {
   };
 }
 
-function make(root, { readings, jobs, events = [] }) {
+function make(root, { readings, jobs, events = [], readmeOnly }) {
   return loadArea().createOnboarding({
     projectsDir: path.join(root, 'projects'),
     reposDir: path.join(root, 'repos'),
-    git: fakeGit(),
+    git: fakeGit({ readmeOnly }),
     cli: async () => ({ installed: true, signedIn: true }),
     jobs,
     readings,
@@ -113,7 +119,7 @@ async function imported(t, opts = {}) {
   const log = [];
   const events = [];
   const r = fakeReadings(log, opts);
-  const ob = make(root, { readings: r.readings, jobs: fakeJobs(log, opts), events });
+  const ob = make(root, { readings: r.readings, jobs: fakeJobs(log, opts), events, readmeOnly: opts.readmeOnly });
   const s = await ob.start({ name: 'Widgets', repo: GITHUB });
   return { root, log, events, ob, projectId: s.projectId, release: r.release, projectsDir: path.join(root, 'projects') };
 }
@@ -189,6 +195,24 @@ test('#599 a restart in the middle of the readings keeps the facts already told'
   assert.deepEqual({ history: s.readings?.history?.facts, sensitive: s.readings?.sensitive?.facts }, { history: FACTS.history, sensitive: FACTS.sensitive });
 });
 
+test('#717 and #718 resuming an import keeps the merge excerpt and deployment evidence', async (t) => {
+  const root = tmp(t);
+  const excerpt = { key: 'mergePolicy', value: 'maintainer', where: 'CONTRIBUTING.md:2', excerpt: 'The maintainer merges approved pull requests.' };
+  const deploy = { key: 'mainPublishes', value: 'customers', where: 'platform deployments',
+    evidence: { branch: 'main', production: 37, provider: 'Vercel', source: 'deployments', previews: true, previewSource: 'checks', sampled: true } };
+  const readings = { ...fakeReadings([]).readings, docs: async () => ({ facts: [excerpt] }), ci: async () => ({ facts: [deploy] }) };
+  const ob = make(root, { readings, jobs: fakeJobs([]) });
+  const { projectId } = await ob.start({ name: 'Deployment evidence', repo: GITHUB });
+  await until(ob, projectId, allDone, 'the readings saved');
+  await ob.saveWizard(projectId, { step: 'reading', picks: {} });
+  const log = [];
+  const resumed = make(root, { readings: fakeReadings(log).readings, jobs: fakeJobs(log) }).status(projectId);
+  assert.equal(resumed.wizard.step, 'reading');
+  assert.deepEqual(resumed.readings.docs.facts, [excerpt]);
+  assert.deepEqual(resumed.readings.ci.facts, [deploy]);
+  assert.equal(log.includes('docs') || log.includes('ci'), false);
+});
+
 // ---- not active until finished -----------------------------------------------------------------------
 
 test('#599 a project in configuration is listed as not active', async (t) => {
@@ -201,6 +225,52 @@ test('#599 the project becomes active once the onboarding is finished', async (t
   await until(ob, projectId, allDone, 'every reading done');
   await ob.finish(projectId);
   assert.equal(projects.listProjects(projectsDir).find((p) => p.id === projectId)?.active, true);
+});
+
+test('#719 an unavailable test executable blocks activation until the command is corrected', async (t) => {
+  // a simulated run reads a missing tool from the E2E hook, never from this machine's PATH
+  const hook = process.env.CRAFTORIO_E2E_ONBOARDING_MISSING_TOOLS;
+  process.env.CRAFTORIO_E2E_ONBOARDING_MISSING_TOOLS = 'fixture-uninstalled-tool';
+  t.after(() => { if (hook === undefined) delete process.env.CRAFTORIO_E2E_ONBOARDING_MISSING_TOOLS; else process.env.CRAFTORIO_E2E_ONBOARDING_MISSING_TOOLS = hook; });
+  const { ob, projectId, projectsDir } = await imported(t);
+  await until(ob, projectId, allDone, 'every reading done');
+  ob.saveWizard(projectId, { step: 'summary', picks: { source: 'import' } });
+  for (const command of [
+    'fixture-uninstalled-tool test', 'fixture-uninstalled-tool test | echo output',
+    'echo output | fixture-uninstalled-tool test',
+    `echo starting${process.platform === 'win32' ? '&' : ';'} fixture-uninstalled-tool test`,
+  ]) {
+    projects.updateProject(projectsDir, projectId, { runDefaults: { test_command: command } });
+    const status = ob.status(projectId);
+    assert.equal(status.status, 'blocked', command);
+    assert.deepEqual(status.missingTools.map(({ tool }) => tool), ['fixture-uninstalled-tool']);
+    assert.throws(() => ob.finish(projectId), /fixture-uninstalled-tool/);
+    assert.equal(projects.listProjects(projectsDir).find((p) => p.id === projectId)?.active, false);
+  }
+  // a tool absent from this machine but not named by the hook is installed in a simulated run (pnpm on a CI runner)
+  projects.updateProject(projectsDir, projectId, { runDefaults: { test_command: 'fixture-tool-not-on-path test' } });
+  assert.deepEqual(ob.status(projectId).missingTools || [], []);
+  projects.updateProject(projectsDir, projectId, { runDefaults: { test_command: '' } });
+  assert.equal(ob.finish(projectId).wizard.finished, true);
+});
+
+test('#723 an import containing only a README never starts a paid job', async (t) => {
+  const { ob, projectId, log } = await imported(t, { readmeOnly: true });
+  await until(ob, projectId, allDone, 'every reading done');
+  ob.finish(projectId);
+  const out = await ob.analyze(projectId);
+  assert.equal(out.status, 'ready');
+  assert.notEqual(out.jobs.projectMap.status, 'running');
+  assert.equal(log.includes('projectMap'), false);
+});
+
+test('#723 projects keep marked repository paths and can clear the choice', async (t) => {
+  const { ob, projectId, projectsDir } = await imported(t);
+  await until(ob, projectId, allDone, 'every reading done');
+  projects.updateProject(projectsDir, projectId, { sensitivePaths: ['includes\\config.php', 'pagamento/', 'pagamento', '../another-project'] });
+  assert.deepEqual(projects.readProject(projectsDir, projectId).sensitivePaths, ['includes/config.php', 'pagamento']);
+  projects.updateProject(projectsDir, projectId, { sensitivePaths: [] });
+  assert.deepEqual(projects.readProject(projectsDir, projectId).sensitivePaths, []);
 });
 
 test('#599 a project of today (no onboarding) stays active', async (t) => {

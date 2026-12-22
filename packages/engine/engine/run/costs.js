@@ -1,7 +1,8 @@
 // @ts-check
 // Costs, limits and budgets (#250, from packages/engine/engine/workflow.js): the run's `max_total_duration` and
 // `max_total_cost_usd` checked before every step (`checkLimits`, children included; the duration
-// counts the work, the time waiting for the owner at gates excluded: `gateClockMs`, #416), the limits per
+// counts the work, the time waiting for the owner at gates excluded: `gateClockMs`, #416; #644: and for the pull request,
+// a `wait:`'s polls and the engine off, overlaps once, an agent turn counting again: `waitClockMs`), the limits per
 // model (`modelLimits`, #262), the monthly budget per provider over this run and its peers
 // (`checkBudget`), the context pause gate (`contextGate`; the allowance, #147: a fixed
 // `max_total_context`, else `context_per_point` × the run's complexity between `context_floor` and
@@ -53,14 +54,17 @@ const methods = {
     const day = this.dayLimits();
     const maxDur = this.effectiveLimits().duration;
     // #416: the limit measures the work, not the time waiting for the owner at gates (#10: a recovered
-    // run's gate clock comes back from its log in seedRecovery, before its first check)
+    // run's gate clock comes back from its log in seedRecovery, before its first check); #644: nor the time
+    // waiting for its pull request or its checks, nor the engine being off (waitClockMs)
     const gateWaitMs = this.gateClockMs();
-    const worked = Date.now() - this.startedAt - gateWaitMs;
+    const waitMs = this.waitClockMs();
+    const worked = Date.now() - this.startedAt - waitMs;
     if (maxDur && worked > maxDur) {
       const hours = (ms) => `${+(ms / 3600e3).toFixed(1)}h`;
       const value = maxDur === day.duration ? lim.max_total_duration : hours(maxDur);
-      this.emitEvent('limit.exceeded', { limit: 'max_total_duration', value, worked_ms: worked, gate_wait_ms: gateWaitMs });
-      throw new Error(`Maximum duration exceeded (worked ${hours(worked)} of ${value}).`);
+      this.emitEvent('limit.exceeded', { limit: 'max_total_duration', value, worked_ms: worked, gate_wait_ms: gateWaitMs, wait_ms: waitMs });
+      const waited = waitMs >= 0.05 * 3600e3 ? ` It also waited ${hours(waitMs)} (gates, pull requests, checks, the engine off), not counted.` : '';
+      throw new Error(`Maximum duration exceeded (worked ${hours(worked)} of ${value}).${waited}`);
     }
     const children = this.childrenCostUsd();
     const cost = this.runCostUsd();
@@ -203,7 +207,7 @@ const methods = {
         ...advice,
         options: [
           { id: 'continue', consequence: I18n.t('engine.context_limit_continue_help', { size: m(lim) }) },
-          { id: 'stop', consequence: I18n.t('engine.gate_stop_help') },
+          { id: 'stop', consequence: (await this.stopConsequence?.()) || I18n.t('engine.gate_stop_help') }, // #691
         ],
         details: [I18n.t('engine.context_limit_detail', { step: stepId })],
       },
@@ -335,6 +339,56 @@ const methods = {
     if (this.approvals.size && c.since == null) c.since = Date.now();
     else if (!this.approvals.size && c.since != null) {
       c.total += Date.now() - c.since;
+      c.since = null;
+    }
+    this.syncWaitClock();
+  },
+
+  // #644: the time the run waited, gates (#416) and its pull request or checks together (overlaps count once),
+  // the engine off before a recovery included (resume.js waitClockFromEvents): what max_total_duration does not count
+  waitClockMs() {
+    const c = this.waitClock;
+    return c ? c.total + (c.since == null ? 0 : Date.now() - c.since) : 0;
+  },
+
+  // #644: a wait that is not a gate opens or closes: `key` is a pr_monitor step's id, or `<step>:poll` for the
+  // sleep between a `wait:`'s polls (transitions.js), or the wait for an account itself (#912, accounts.js); closeWait() with no key closes them all (the step ended)
+  openWait(key) {
+    (this.waitsOpen ??= new Set()).add(key);
+    this.syncWaitClock();
+  },
+  closeWait(key = null) {
+    if (key == null) this.waitsOpen?.clear();
+    else this.waitsOpen?.delete(key);
+    this.syncWaitClock();
+  },
+
+  // #644: `promise` awaited as the wait `key` (none: a plain await), e.g. the sleep between a `wait:`'s polls
+  // (transitions.js loopWait: the CI's checks, a parent's pull request)
+  async asWait(key, promise) {
+    if (key == null) return promise;
+    this.openWait(key);
+    try {
+      return await promise;
+    } finally {
+      this.closeWait(key);
+    }
+  },
+
+  // #644: an agent turn starts (+1) or ends (-1): it is work, whatever the run waits for meanwhile (the
+  // watcher's correction, an answer to a comment)
+  noteTurnRunning(delta) {
+    this.turnsRunning = Math.max(0, (this.turnsRunning || 0) + delta);
+    this.syncWaitClock();
+  },
+
+  // #644: starts or stops the wait clock: it runs while a gate is open, or a wait is open with no agent turn running
+  syncWaitClock() {
+    const c = (this.waitClock ??= { total: 0, since: null });
+    const idle = this.approvals?.size > 0 || (this.waitsOpen?.size > 0 && !this.turnsRunning);
+    if (idle && c.since == null) c.since = Date.now();
+    else if (!idle && c.since != null) {
+      c.total += Math.max(0, Date.now() - c.since);
       c.since = null;
     }
   },

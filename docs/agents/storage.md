@@ -5,6 +5,7 @@
 Read this before touching run listings, the Backlog roadmap, pending gates, notifications or
 `packages/engine/domains/workspace/store.js` (#76).
 
+- [Recorded events](storage/events.md): The recorded events of each project and the global ones in `<workspace>/events/`, cleaned before they are saved (#1002).
 - [Files are the source of truth](storage/files.md): What each run, roadmap, gate and notification file holds, and how old runs upgrade on read (#350).
 - [The workspace index](storage/index-db.md): What `<workspace>/index.db` adds over the files.
 - [Issues and the backlog files](storage/issues-and-backlog.md): The git platform is the source of truth for issues (#168); who writes the backlog files and the change event (#204).

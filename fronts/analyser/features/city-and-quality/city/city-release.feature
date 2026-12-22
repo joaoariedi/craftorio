@@ -17,7 +17,7 @@ Feature: A release on the project city reads the change ramp, the rename sign an
     Given the app is open
     And the workspace has a git project "studio" whose release "2.0.1" after "2.0.0" changes four files by 2, 30, 60 and 120 lines, renames "src/old-name.js" to "src/new-name.js", adds one file and removes one
     When I open "Releases" in the sidebar
-    And I choose the project "studio" in the header
+    And I choose the project "studio" beside the menu
     And I click "Show on the map" on the release "2.0.1"
     Then the city release header compares "2.0.0" to "2.0.1"
     And the city release header counts 1 added, 4 changed and 1 removed
@@ -38,7 +38,7 @@ Feature: A release on the project city reads the change ramp, the rename sign an
     Given the app is open
     And the workspace has a git project "atlas" that shipped the release "1.1.0" after "1.0.0", then added the districts "Tools" and "Scripts" of its plan with the files "tools/export.js" and "scripts/build.js", and 10 files outside the plan
     When I open "Releases" in the sidebar
-    And I choose the project "atlas" in the header
+    And I choose the project "atlas" beside the menu
     And I click "Show on the map" on the release "1.1.0"
     Then the city release header compares "1.0.0" to "1.1.0"
     And the city shows no note of problems in the city plan
@@ -51,7 +51,7 @@ Feature: A release on the project city reads the change ramp, the rename sign an
     Given the app is open
     And the workspace has a git project "atlas" that shipped the release "1.1.0" after "1.0.0", then added the districts "Tools" and "Scripts" of its plan with the files "tools/export.js" and "scripts/build.js", and 10 files outside the plan
     When I open "Releases" in the sidebar
-    And I choose the project "atlas" in the header
+    And I choose the project "atlas" beside the menu
     And I click "Show on the map" on the release "1.1.0"
     Then the release view says in one muted line "At 1.0.0, 2 files and 2 districts of today's plan did not exist yet"
     When I close the release on the city

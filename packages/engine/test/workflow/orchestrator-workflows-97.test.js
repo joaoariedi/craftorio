@@ -45,6 +45,8 @@ test('#97 fix with Codex as orchestrator: orchestrator and every agent on codex,
     reviewer: ['codex', 'gpt-6.2-sol'],
     verifier: ['codex', 'gpt-6.1-terra'],
     ci_pusher: ['codex', 'gpt-6.1-terra'],
+    // #787: the hotfix lane's quick review, Sonnet like the verifier
+    hotfix_reviewer: ['codex', 'gpt-6.1-terra'],
   });
 });
 

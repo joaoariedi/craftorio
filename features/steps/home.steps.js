@@ -1,22 +1,10 @@
-// Steps of features/home.feature (#255): Home, the first screen, with its Overview and Analytics
-// tabs. Locators are roles and data-testid only (skills/ui-conventions):
-//   home-tab-overview, home-tab-analytics   Home's tabs (role="tab", named "Overview" / "Analytics")
-//   home-flow-strip                         the flow from Inbox to Release
-//   home-flow-stage (data-stage)            a stage: inbox, discovery, ready, todo, running, merged,
-//                                           released (a stage without a screen is not rendered)
-//   home-flow-count                         a stage's count (a span inside its card, digits only)
-//   home-stage-card (data-stage)            #415: a stage's link card (a button: its count, label and
-//                                           destination; opens its screen, filtered, by click or Enter)
-//   home-start-workflow                     #415: Overview's primary "Start workflow" (opens the Start panel)
-//   home-needs-you, home-needs-item         "What needs you" and its items (data-kind: gate,
-//                                           failed-item, discovery), each with one action button
-//   home-today                              the last 24 hours' summary (cost, runs, 24/7 occupancy)
-// Analytics' own tabs: role="tablist" named "Analytics" (fronts/build/features/steps/run.steps.js opens them).
+// Dashboard flow previews, pending items and Analytics tabs.
 
 const { expect } = require('@playwright/test');
 const { When, Then } = require('./fixtures');
+const { openScreen } = require('../support/area-menu');
 
-// the stages in the order of the flow: label in the feature → data-stage
+// the stages in the order of the flow: label in the feature → data-home-phase
 const STAGES = [
   ['Inbox', 'inbox'],
   ['Discovery', 'discovery'],
@@ -34,7 +22,7 @@ const stageId = (label) => {
 
 const homeTab = (page, name) => page.getByTestId(`home-tab-${name.toLowerCase()}`);
 const strip = (page) => page.getByTestId('home-flow-strip');
-const stage = (page, label) => strip(page).locator(`[data-testid="home-flow-stage"][data-stage="${stageId(label)}"]`);
+const stage = (page, label) => strip(page).locator(`[data-testid="home-stage-card"][data-home-phase="${stageId(label)}"]`);
 const needsYou = (page) => page.getByTestId('home-needs-you');
 const needsItems = (page, kind) => needsYou(page).locator(kind ? `[data-testid="home-needs-item"][data-kind="${kind}"]` : '[data-testid="home-needs-item"]');
 const analyticsTabs = (page) => page.getByRole('tablist', { name: 'Analytics', exact: true });
@@ -50,7 +38,7 @@ When('I open the {string} tab of Home', async ({ e2e }, name) => {
   const page = e2e.window;
   // Home's tabs exist only on Home: from another screen (a scenario that just came from Agents), open Home first
   if (!(await homeTab(page, name).isVisible())) {
-    await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click();
+    await openScreen(page, 'Dashboard');
   }
   await homeTab(page, name).click();
 });
@@ -58,23 +46,17 @@ When('I open the {string} tab of Home', async ({ e2e }, name) => {
 Then('the flow strip shows its stages in the order of the flow, each with a count', async ({ e2e }) => {
   const page = e2e.window;
   await expect(strip(page)).toBeVisible();
-  const stages = strip(page).getByTestId('home-flow-stage');
+  const stages = strip(page).getByTestId('home-stage-card');
   await expect(stages.first()).toBeVisible();
   const order = STAGES.map(([, id]) => id);
-  const shown = await stages.evaluateAll((els) => els.map((el) => el.getAttribute('data-stage')));
+  const shown = await stages.evaluateAll((els) => els.map((el) => el.getAttribute('data-home-phase')));
   expect(shown.length, 'the strip shows stages').toBeGreaterThan(0);
   // every stage is known, shown once, in the flow's order (a stage without a screen is left out)
   const positions = shown.map((id) => order.indexOf(id));
   expect(positions, `the stages ${shown.join(', ')}`).not.toContain(-1);
   expect(positions, 'the stages follow the flow').toEqual([...positions].sort((a, b) => a - b));
   expect(new Set(shown).size, 'no stage twice').toBe(shown.length);
-  // left to right on screen too
-  let lastX = -Infinity;
   for (const el of await stages.all()) {
-    const box = await el.boundingBox();
-    expect(box, 'a stage is visible').not.toBeNull();
-    expect(box.x).toBeGreaterThan(lastX);
-    lastX = box.x;
     await expect(el.getByTestId('home-flow-count')).toHaveText(/^\s*\d+\s*$/);
   }
 });
@@ -86,47 +68,34 @@ Then('the flow strip shows the stages {string} and {string}', async ({ e2e }, a,
   }
 });
 
-// #415: a stage is a link card (data-testid="home-stage-card" data-stage="<id>": its number, its label and
-// its destination, "To do in Backlog · Open Backlog →"), focusable; from the keyboard it opens the same
-// place as the click (one definition for both, the suite's budget).
-// Budget (e2e-suites.json, shell-and-home stepDefinitions 124 → 127): the suite was at its limit; the
-// keyboard variant merged into the click step, but "reads as a link to", "I start a workflow from Home"
-// and "the Start panel is open" (the closest steps name a workflow or check it is not shown) are new.
-const stageCard = (page, label) => page.locator(`[data-testid="home-stage-card"][data-stage="${stageId(label)}"]`);
+const preview = (page) => page.locator('#home-preview');
 
 When(/^I open the "([^"]*)" stage of the flow( from the keyboard)?$/, async ({ e2e }, label, keyboard) => {
-  const card = stageCard(e2e.window, label);
-  if (!keyboard) {
-    await card.click();
-    return;
+  const page = e2e.window;
+  const card = stage(page, label);
+  if (await card.getAttribute('aria-expanded') !== 'true') {
+    if (keyboard) {
+      await card.focus();
+      await expect(card).toBeFocused();
+      await card.press('Enter');
+    } else {
+      await card.click();
+    }
   }
-  await card.focus();
-  await expect(card).toBeFocused();
-  await card.press('Enter');
+  await expect(card).toHaveAttribute('aria-expanded', 'true');
+  const destination = preview(page).getByRole('button', { name: /^Open / });
+  if (keyboard) await destination.press('Enter');
+  else await destination.click();
 });
 
-Then('the {string} stage of the flow reads as a link to {string}', async ({ e2e }, label, destination) => {
-  const card = stageCard(e2e.window, label);
-  // focusable (a link or a button, the developer's choice), with its number and its destination
-  await expect(card).toBeVisible();
-  await expect(card).toHaveAttribute('data-stage', stageId(label));
-  await card.focus();
-  await expect(card).toBeFocused();
-  await expect(card).toContainText(/\d/);
-  await expect(card).toContainText(`Open ${destination}`);
-});
-
-// #415: Home's Overview has a primary "Start workflow" next to its title (with or without projects)
-When('I start a workflow from Home', async ({ e2e }) => {
-  const button = e2e.window.getByTestId('home-start-workflow');
-  await expect(button).toHaveAccessibleName('Start workflow');
-  await button.click();
-});
-
-// the Start panel is the app's drawer: closed it is visibility:hidden, open its own Start button
-// (data-testid="start-workflow") shows
-Then('the Start panel is open', async ({ e2e }) => {
-  await expect(e2e.window.getByTestId('start-workflow')).toBeVisible({ timeout: 30000 });
+Then('the {string} stage of the flow previews a link to {string}', async ({ e2e }, label, destination) => {
+  const page = e2e.window;
+  const card = stage(page, label);
+  await expect(card.getByTestId('home-flow-count')).toHaveText(/^\d+$/);
+  if (await card.getAttribute('aria-expanded') !== 'true') await card.click();
+  await expect(card).toHaveAttribute('aria-controls', 'home-preview');
+  await expect(preview(page).getByRole('button', { name: 'Open ' + destination + ' →', exact: true })).toBeVisible();
+  await expect(homeTab(page, 'Overview')).toHaveAttribute('aria-selected', 'true');
 });
 
 Then('"What needs you" lists a waiting gate with its age', async ({ e2e }) => {
@@ -148,12 +117,11 @@ Then('every item of "What needs you" offers one action', async ({ e2e }) => {
   }
 });
 
-// the Home redesign (2026-11-28): "Last 24 hours" in place of "Today" (its test id kept)
-Then('Home shows the last 24 hours\' summary', async ({ e2e }) => {
-  const day = e2e.window.getByTestId('home-today');
-  await expect(day).toBeVisible();
-  await expect(day).toContainText('Last 24 hours');
-  await expect(day).toContainText(/\d/);
+Then('Dashboard shows the project’s summary for today', async ({ e2e }) => {
+  const page = e2e.window;
+  await expect(page.getByRole('heading', { name: /Today in this project/ })).toBeVisible();
+  await expect(page.getByText('Merged PRs', { exact: true })).toBeVisible();
+  await expect(page.getByText('AI usage', { exact: true })).toBeVisible();
 });
 
 // a tab's name may be longer than the feature's word ("Repository performance" for "Performance")

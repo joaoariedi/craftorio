@@ -89,6 +89,16 @@ test('#469 the test workflow shape loads as it is (baseline of the refusals belo
   assert.equal(errorOf(t, workflow({ transition: '        ship: { tag: "v1", build: "npm run build" }\n' })), null);
 });
 
+test('#727 an untrusted filter block is refused in action and ship.build, but accepted in a prompt', (t) => {
+  const block = "{%- filter\n untrusted('ci-log') -%}CI report{%- endfilter -%}";
+  const command = JSON.stringify(`echo ${block}`);
+  assert.match(errorOf(t, workflow({ transition: `        action: ${command}\n` })) || '',
+    /action.*untrusted.*shell command without a safe filter/);
+  assert.match(errorOf(t, workflow({ transition: `        ship: { tag: "v1", build: ${command} }\n` })) || '',
+    /build.*untrusted.*shell command without a safe filter/);
+  assert.equal(errorOf(t, workflow({ prompt: block })), null);
+});
+
 test('#469 an action interpolating an agent step\'s plain text output is refused at load, naming action', (t) => {
   const err = errorOf(t, workflow({ transition: '        action: "echo {{ steps.x.output.text }}"\n' }));
   assert.notEqual(err, null, 'loadWorkflow must refuse the unsafe action');

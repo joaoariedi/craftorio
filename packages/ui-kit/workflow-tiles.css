@@ -1,0 +1,22 @@
+/* The tiles of workflow-tiles.js (#267): a workflow's choices side by side, only the picked one filled, each an icon, a
+   title and one line. Drawn by the project's Settings (fronts/analyser/views/project/project-settings.js, whose
+   project-settings.css fits them into its table). The class names keep the "wizard-" of the dialog they came from. */
+.wizard-workflow-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+.wizard-workflow-tiles[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.wizard-workflow-tile { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 8px; align-items: center; align-content: center; min-height: 44px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.wizard-workflow-tile:hover:not([disabled]) { border-color: var(--muted); }
+.wizard-workflow-tile[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: rgba(124,156,255,.10); }
+.wizard-workflow-tile:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.wizard-workflow-tile[disabled] { cursor: default; opacity: .6; }
+.wizard-tile-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
+.wizard-tile-title { font-size: 13px; font-weight: 600; }
+.wizard-tile-text { font-size: 12px; line-height: 16px; color: var(--muted); }
+.wizard-workflow-tile .wizard-tile-icon { grid-row: 1 / span 2; align-self: center; }
+.wizard-workflow-tile[aria-pressed="true"] .wizard-tile-icon { color: var(--accent); }
+.wizard-workflow-tile .wizard-tile-title:last-child { grid-row: 1 / span 2; }
+.wizard-workflow-tile .wizard-tile-title, .wizard-workflow-tile .wizard-tile-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wizard-workflow-tile .wizard-tile-title { text-transform: none; }
+.wizard-workflow-tile .wizard-tile-text::first-letter, .wizard-workflow-tile .wizard-tile-title::first-letter { text-transform: uppercase; }
+.wizard-workflow-tile:not([aria-pressed="true"]) { background: none; }
+.wizard-workflow-tile:not([aria-pressed="true"]) .wizard-tile-icon { border-color: transparent; background: none; }
+.wizard-workflow-tile:not([aria-pressed="true"]) .wizard-tile-title { font-weight: 500; }

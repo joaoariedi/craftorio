@@ -23,15 +23,15 @@ fields (references between steps, agents, transitions, groups) are the named rul
   `agent_when: { <agent>: <expr> }` (#151) leaves an agent out of a visit when its expression is
   false (output `skipped`, `min_success` capped at the agents that run); `required_agents: [a]`
   fails the step when one of them did not respond, whatever `min_success` says (`runFanOut`).
-  feature's `code_review` is a parallel fan-out of the `reviewer` and the
-  `ui_reviewer` (read-only, Sonnet, skills `ui-conventions` + `design-system`; the developer loads
-  the same two since #387, to build with the tokens and the design section): `min_success: 1`,
-  `required_agents: [reviewer]` (a failed UI Reviewer never blocks the run), the `ui_reviewer`
-  only on a round whose UI change was just captured by `developer_screenshots` (which runs after
-  `develop` in every mode for a UI change: screenshots listed or files under `apps/desktop/renderer/`).
-  Transitions read `output.results.reviewer.verdict`; code findings and blocking
-  `output.results.ui_reviewer.ui_findings` go back to `develop` in one turn, the UI once
-  (`vars.ui_review_returned`), and the fix round is reviewed again before test/suite/E2E/build.
+  feature's `code_review` is a parallel fan-out of the `reviewer` and the `ui_reviewer` (read-only, Sonnet, skills
+  `ui-conventions` + `design-system`; the developer loads the same two since #387, to build with the tokens and the design
+  section): `min_success: 1`, `required_agents: [reviewer]` (a failed UI Reviewer never blocks the run), the `ui_reviewer`
+  only when a UI review is due (#1078, #1100: on visual impact, not on a page-loaded script; see [ui-review.md](ui-review.md)):
+  `developer_screenshots` records it, with its captures, in `vars.ui_review_pending`. The checks, corrections and gates keep
+  it (`vars.after_scan` only says where the round goes), a newer UI capture replaces it and every transition of `code_review`
+  empties it, also after a failed `ui_reviewer`: no new capture, no second UI review.
+  Transitions read `output.results.reviewer.verdict`; code findings and blocking `output.results.ui_reviewer.ui_findings` go
+  back to `develop` in one turn, the UI once (`vars.ui_review_returned`), reviewed again before test/suite/E2E/build.
   Security (#203): the reviewer's skill `code-review` pulls `security-review` (`uses:`) and the
   review step's output carries `security_findings`; only `security_blockers` (critical/high, high
   confidence, a concrete exploit, of the last round and of either reviewer of `review: multi_model`:
@@ -43,14 +43,16 @@ fields (references between steps, agents, transitions, groups) are the named rul
   (`security_notes_summary`) and the Run summary list them (`run-security-notes.js`, sent to the
   Security tab by `security:addReviewFinding`); the texts live in `domains/security/review-gate.js`.
   Its `evidence` step only collects evidence (no `ui_findings`, no way back to develop).
-  Mockups (#670): when the issue embeds or links mockups (the `mockups` template filter,
-  `ui-review-checks.js` `issueMockups`), develop copies them to `evidence/mockups/`, gets its own
-  screenshots back once next to them before the review (`vars.mockup_self_check`), and the
-  `ui_reviewer` compares each `*.modified.png` with its mockup (layout, icons, texts, controls,
-  order, states): every difference is a blocking `ui_findings` entry (rule/source `mockup`,
-  `mockupFindings`) back to develop; an intended one cites the issue's line. No mockup: the review
-  is as before. The `mockup` input (#836, feature and fix; optional, `default: ""`)
-  is a frozen mockup version (`frozen/<slug>@<sha7>/` of `mockups:freeze`, filled by the mockup
+  Mockups (#670): when the issue embeds or links mockups, the engine prepares them before the first step (#938,
+  `run/issue-preconditions.js` `prepareIssueMockups`, `issue-mockups.js`): each link read at its commit from the clone of
+  the documents or the project, else downloaded (real runs only), copied to `evidence/mockups/` and listed in
+  `issue_mockups` (`{ file, ref, path?, issues }`), which develop and the `ui_reviewer` both read; the `mockups` template
+  filter (`ui-review-checks.js` `issueMockups`) is what they read in a run without that list. One that cannot be read, or only
+  named, opens the `issue_contract` gate. Develop gets its own screenshots back once next to them before the review
+  (`vars.mockup_self_check`), and the `ui_reviewer` compares each `*.modified.png` with its mockup (layout, icons, texts,
+  controls, order, states): every difference is a blocking `ui_findings` entry (rule/source `mockup`, `mockupFindings`)
+  back to develop; an intended one cites the issue's line, and one the issue attributes to a signed decision (its document
+  and decision) is no finding. The `mockup` input (#836, feature and fix; optional, `default: ""`) is a frozen mockup version (`frozen/<slug>@<sha7>/` of `mockups:freeze`, filled by the mockup
   editor's Start a development run): develop reads its `index.html` and `kit/`, and the
   `ui_reviewer` adds the "Matches the mockup" item (`skills/ui-conventions`), each difference a
   finding with rule `mockup`. Empty: the run behaves as before. A UI change always has screenshots: develop changing files under `ui_folders`
@@ -74,7 +76,7 @@ fields (references between steps, agents, transitions, groups) are the named rul
   `log` error for the step and fails it (outside the schema retry: `saveAsAllowed` in run/outputs.js).
 - Recordings (#475, SEC-10): the Recorder redacts every recorded string with the baseline of
   packages/engine/engine/redact-baseline.js (bearer tokens, `…KEY=` / `…TOKEN=` / `…SECRET=` / `…PASSWORD=`
-  values, PEM private keys, `ghp_` / `github_pat_` / `sk-` / `xox…` tokens) before the workflow's
+  values, PEM private keys, `ghp_` / `github_pat_` / `sk-` / `xox…` tokens, #1000 passwords in links and after `password:`) before the workflow's
   `observability.capture.redact` rules; a `spawn` item's `--mcp-config` env values and the output
   of a `printenv` / `env` tool call (names kept, values dropped) are never recorded.
   `supervise: false` (#290): a failing agent step goes straight to its `on_error`, without the supervisor.
@@ -93,7 +95,7 @@ fields (references between steps, agents, transitions, groups) are the named rul
 - `orchestrator.limits.max_total_context` (e.g. `20M`): the context the run's agents read (input + cache, summed over every turn). Past it, `contextGate` pauses the run before the next agent turn with a `<step>:context_limit` gate (choices `continue` = allow another block of the same size, `stop` = cancel; the worktree is kept). A turn is never cut; `limit.exceeded` is emitted with `paused: true`.
 - The context allowance scales with the run's complexity (#147, `packages/engine/engine/run/context-allowance.js`, `contextAllowanceOf` in `costs.js`): without a fixed `max_total_context`, `orchestrator.limits.context_per_point` × the sum of the run's issues' `complexity:n` labels (3 for an issue without one or a run without issues), never below `context_floor` nor above `context_ceiling`; a fixed `max_total_context` always wins. The run's start logs it ("Context allowance: complexity 8 → 64M"). The service gives a new run's issues their complexity label from the synced backlog (`backlog.withComplexityLabels`); `workflow.started` records it for a resume. The Product Owner's size warning and the Night watch's day reference read the same rule.
 - The context guard rail (#309, `guardRailOf` in `context-allowance.js`): a workflow without context keys (every bundled one; `max_total_context: 0` counts as unset) gets `settings.contextGuardRail` (Settings › Execution, 200M by default), passed to the run as its `contextGuardRail` option (`run-settings.js`; a `type: workflow` child gets its parent's). The start says "Context allowance: 200M (the context guard rail, Settings › Execution)"; past it the gate's card names the guard rail and recommends nothing (check the step is not looping before Continue). The Product Owner (`ask`'s `contextGuardRail`, po-size.js `contextLimitOf`) and the Night watch read the same value.
-- `orchestrator.limits.max_total_duration` measures the work (#416, `checkLimits`, `gateClockMs` in `packages/engine/engine/run/costs.js`): the run's elapsed time minus the time it waited for the owner at gates (every open approval, engine-made gates included, an open gate too; gates open together count once). A resumed run (an interrupted or paused gate asked again) starts its own clock and its gate does not count either. Past the limit the message says `Maximum duration exceeded (worked 9h of 8h).` and `limit.exceeded` carries `worked_ms` and `gate_wait_ms`; the summary keeps the wall-clock `duration_ms` and `timing.gate_wait_ms`. An answer given while the run is over a limit (e.g. the cost) is not taken: `resolveApproval` stops the run at the gate with the reason and emits no `approval.resolved`, so Resume asks the gate again once the limit is raised. Tonight's duration (#337) is measured the same way.
+- `orchestrator.limits.max_total_duration` measures the work (#416, `checkLimits`, `gateClockMs` in `packages/engine/engine/run/costs.js`): the run's elapsed time minus the time it waited (#644, `waitClockMs`, `syncWaitClock`): for the owner at gates (every open approval, engine-made gates included, an open gate too), for its pull request (a `pr_monitor` step) between the polls of a `wait:` (the CI's checks, a parent's pull request) and for an account with Accounts v2 on (#912), with the engine off before a recovery; waits that overlap count once. An agent turn is work again while it runs, even inside a wait (the watcher's correction, an answer to a comment: `workingTurn`). A recovered run rebuilds that clock from its log (`resume.js` `waitClockFromEvents`, a log written before #644 too): gates, the `pr_monitor` step outside its agent turns, each `step.waiting` of a `wait:` step up to its interval, the gap before each `run.recovered`, and the time from the log's last event to the recovery. A resumed run (an interrupted or paused gate asked again) starts its own clock and its gate does not count either. Past the limit the message says `Maximum duration exceeded (worked 9h of 8h).`, followed by `It also waited 12h (gates, pull requests, checks, the engine off), not counted.` when it waited, and `limit.exceeded` carries `worked_ms`, `gate_wait_ms` (gates only) and `wait_ms` (every wait); the summary keeps the wall-clock `duration_ms` and `timing.gate_wait_ms`. An answer given while the run is over a limit (e.g. the cost) is not taken: `resolveApproval` stops the run at the gate with the reason and emits no `approval.resolved`, so Resume asks the gate again once the limit is raised. Tonight's duration (#337) is measured the same way.
 - Effective limits at night (#337, `packages/engine/domains/night/night-limits.js`, `effectiveLimits` in `packages/engine/engine/run/costs.js`): the run reads its limits at each check, never once at start: context and cost before each agent turn (`contextGate`, `checkLimits`), duration at its check, the turn timeout when a turn starts (`turnTimeout` × `turns`). The limit in force is the workflow's value (templates rendered, after the #262 per-model lift) × tonight's multiplier (1.5, 2 or 3), or tonight's custom value; never below the day value nor below the highest limit this run was granted (the morning never cuts a run: a run keeps it until it ends; runs started after the watch get the day limits). The settings come from the `nightLimits` option (the service passes `tonightLimits` of the Oracle's folder): only a Night watch with an end time has them, never Self-healing's standing watch. Each new grant is a `limits.expanded` event `{ day, limits }` (the morning summary's runs past a day limit). Never relaxed: a limit the workflow does not set (`max_total_cost_usd: 0` stays no limit), the provider monthly budgets (`checkBudget`), the memory guard (#276). A raise never answers a gate: an open `context_limit` gate stays open with a `note` (`noteLimitsRaised`, in `pendingGates()`).
 - `groups: [{ name, steps }]` (optional, top level): progress views only, the graph ignores it;
   `validateGroups` in `loadWorkflow`. Recorded in `workflow.started` and `summary.groups`, with
@@ -134,7 +136,7 @@ fields (references between steps, agents, transitions, groups) are the named rul
   `warnings` (the Workflows card and the Start drawer show it; a test fails for a bundled workflow)
   and the run logs it as a `warn` at start (resolved providers, so templated ones are checked too).
   `max_visits` / `loop.max_iterations` accept templates; `visits_per` (a template over the output)
-  counts `max_visits` per value (#252). A step whose transitions route `output.test_conflict` to a
+  counts `max_visits` per value (#252); `reset_visits: <step>` starts that step's counts over (#646). A step whose transitions route `output.test_conflict` to a
   delegate (resolve_merge) hands over what protect_files would refuse, the files back in conflict
   (run/rebase-guard.js, from sessions.js sendToAgent), and never leaves a rebase it started in
   progress when it fails or is left (`git rebase --abort`, workflow.js runStep). `agents.<name>.enabled` (bool or template)
@@ -193,4 +195,6 @@ fields (references between steps, agents, transitions, groups) are the named rul
   takes the step's normal failure path (on-call supervisor, then `on_error`), before review, verify or merge. When
   it passes, `output.branch` is the worktree's real branch (git), never the agent's text. Read-only agents, fan-out
   steps, a question to the owner (`ask_human`) and runs without a worktree are not checked.
+- Before it finishes (#654, the `check_before_answer` filter in feature, fix, refactor and chore) the developer runs the check command last, fixes, runs it again until it passes on its last commit; a `[fix: <command>]` finding (a generated file) it fixes by that command.
+  `rule_check` stays the safety net after each commit; in a real run it runs a `[fix: …]` command itself, then commits (`check-step.js`).
 - `providers.<p>.skill_args` (claude `--add-dir {{ skill_dir }}`), `prompt_file_arg` (grok).

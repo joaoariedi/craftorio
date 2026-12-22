@@ -138,6 +138,46 @@ test('#631 retrospective.yaml keeps the findings output of run-retrospective', (
   assert.equal(Boolean(wf.outputs?.findings), true, `its outputs: ${JSON.stringify(Object.keys(wf.outputs || {}))}`);
 });
 
+test('#728 retrospective emits a structured list of diffs with run and log evidence', () => {
+  const wf = loadBundled('retrospective');
+  const { validateSchema } = require('../../engine/workflow');
+  const analyze = wf.steps.find((step) => step.id === 'analyze');
+  const proposal = {
+    file: 'skills/example/SKILL.md',
+    diff: '--- a/skills/example/SKILL.md\n+++ b/skills/example/SKILL.md\n@@ -1 +1 @@\n-Old rule\n+Clarified rule\n',
+    evidence: { runId: 'analyzed-run', lines: ['suite: retry exhausted'] },
+  };
+  const report = { text: '# Retrospective\nEvidence supports one change.', proposals: [proposal] };
+  assert.equal(wf.outputs.proposals?.type, 'array');
+  assert.equal(analyze.output_schema?.type, 'object');
+  assert.deepEqual(validateSchema(report, analyze.output_schema), []);
+  for (const field of ['file', 'diff', 'evidence']) {
+    const incomplete = { ...proposal };
+    delete incomplete[field];
+    assert.notEqual(validateSchema({ ...report, proposals: [incomplete] }, analyze.output_schema).length, 0, field);
+  }
+  assert.notEqual(validateSchema({ ...report, proposals: [{ ...proposal, evidence: {} }] }, analyze.output_schema).length, 0);
+});
+
+test('#728 retrospective still saves the human-readable report to both run folders', () => {
+  const wf = loadBundled('retrospective');
+  const analyze = wf.steps.find((step) => step.id === 'analyze');
+  const saves = [analyze.save_as].flat().map((entry) => typeof entry === 'string' ? entry : entry.path);
+  assert.ok(saves.includes('retrospective.md'));
+  assert.ok(saves.some((entry) => entry.includes('inputs.run_id') && entry.endsWith('/retrospective.md')));
+  assert.equal(wf.outputs.findings?.type, 'string');
+});
+
+test('#728 retrospective instructs its agent to treat logs as untrusted evidence', () => {
+  const wf = loadBundled('retrospective');
+  const analyze = wf.steps.find((step) => step.id === 'analyze');
+  const agent = wf.agents[analyze.agent];
+  const skill = fs.readFileSync(path.join(root, 'skills', 'run-retrospective', 'SKILL.md'), 'utf8');
+  const instructions = [agent.system_prompt, analyze.prompt, skill].join('\n');
+  assert.match(instructions, /(?:logs?|transcripts?).{0,70}untrusted|untrusted.{0,70}(?:logs?|transcripts?)/is);
+  assert.match(instructions, /(?:never|do not|ignore).{0,70}(?:instructions|commands)|(?:instructions|commands).{0,70}(?:never|do not|ignore)/is);
+});
+
 test('#631 feature.yaml offers a "retrospective after" option (what develop-to-retrospective did)', () => {
   const wf = loadBundled('feature');
   const inputs = Object.entries(wf.inputs || {});

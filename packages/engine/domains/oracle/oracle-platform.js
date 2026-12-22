@@ -57,7 +57,8 @@ function labelsResult(out) {
 
 // #360: the CI's recent runs, the network read an analysis seed may declare (read-only)
 const CI_RUNS_LIMIT = 20;
-const ciRunsCommand = (platform, { target, limit = CI_RUNS_LIMIT }) => platformOrDefault(platform).ciRunsCommand({ target, limit });
+// #1103 `ref`: only a branch's runs (the gate's evidence pack reads the run's branch)
+const ciRunsCommand = (platform, { target, limit = CI_RUNS_LIMIT, ref = '' }) => platformOrDefault(platform).ciRunsCommand({ target, limit, ref });
 const ciRunsResult = (platform, text) => platformOrDefault(platform).parseCiRuns(text);
 
 module.exports = {

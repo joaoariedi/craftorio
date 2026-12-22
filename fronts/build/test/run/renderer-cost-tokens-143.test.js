@@ -70,7 +70,7 @@ async function runScreen(t, settings) {
 test('#143 Run screen: by default the total reads in tokens, input + output, cache left out', async (t) => {
   const { total } = await runScreen(t, {});
   assert.match(total, FIGURE);
-  assert.doesNotMatch(total, /\$/);
+  assert.match(total, /tokens\s*≈ \$0\.93 \(partial\)/);
   assert.doesNotMatch(total, /5[.,]7M/);
 });
 

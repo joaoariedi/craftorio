@@ -31,8 +31,20 @@
 
 const fs = require('fs');
 const path = require('path');
+const {
+  closeRetrospective,
+  deferredRetrospectives,
+  reserveRetrospective,
+  saveRetrospectiveScan,
+  triggerKey,
+} = require('../agents/learnings-inbox');
+const {
+  label,
+  namesOf,
+} = require('@craftorio/shared/default-workflow');
 const I18n = require('@craftorio/shared/i18n');
 const { unfinishedItems } = require('@craftorio/shared/roadmap-model');
+const { trailOf } = require('@craftorio/shared/run-progress-model');
 const { regressionLine, stepRegressions } = require('../run/step-regressions');
 
 // What the Oracle may do without asking, each with what it does and its undo. Defaults: retry and refresh.
@@ -308,6 +320,30 @@ function selfHealingEvent(ev) {
   }
 }
 
+// Use the same session/turn and tool call associations for detection and evidence.
+function correlateCommands() {
+  const steps = new Map();
+  const calls = new Map();
+  return (ev) => {
+    const turn = JSON.stringify([ev.session_id, ev.turn]);
+    if (ev.type === 'session.message_sent') steps.set(turn, ev.step_id);
+    if (ev.type === 'process.killed' && ev.command_line) {
+      return { command: String(ev.command_line).trim(), step: ev.step_id || '', failed: true };
+    }
+    const step = ev.step_id ?? steps.get(turn);
+    const item = ev.item || {};
+    if (ev.type !== 'session.stream') return { step };
+    const key = JSON.stringify([turn, item.id]);
+    if (item.kind === 'tool_call' && typeof item.input?.command === 'string') {
+      const call = { command: item.input.command.trim(), step: step ?? `${ev.session_id} ${ev.turn}` };
+      calls.set(key, call);
+      return call;
+    }
+    if (item.kind === 'tool_result' && calls.has(key)) return { ...calls.get(key), failed: !!item.is_error };
+    return { step };
+  };
+}
+
 /**
  * The Self-healing detectors: `runs` [{ runId, events }] (each run's events.jsonl lines, or their
  * selfHealingEvent copies) → [{ kind, runId, projectId, since, evidence }], at most one per run and
@@ -329,9 +365,8 @@ function detectSelfHealing(runs = []) {
     const add = (kind, since, evidence) => { if (!run.found.has(kind)) run.found.set(kind, { kind, runId, projectId: null, since, evidence }); };
     let issues = [];
     let mock = false;
-    const stepOf = new Map(); // `${session} ${turn}` → step id
     const usageUsd = new Map(); // `${session} ${turn}` → the highest cost a usage item reported
-    const calls = new Map(); // `${session} ${turn} ${tool call id}` → { command, step }
+    const correlate = correlateCommands();
     const failures = new Map(); // `${step}\n${command}` → { command, step, times, since, last }
     const turns = [];
     let repeat = null;
@@ -345,25 +380,23 @@ function detectSelfHealing(runs = []) {
     };
     for (const ev of events) {
       const turn = `${ev.session_id} ${ev.turn}`;
+      const call = correlate(ev);
       switch (ev.type) {
         case 'workflow.started':
           run.projectId = ev.project_id || run.projectId;
           issues = (Array.isArray(ev.issues) ? ev.issues : []).map((i) => i?.number ?? i).filter((n) => n != null);
           mock = !!ev.mock;
           break;
-        case 'session.message_sent': stepOf.set(turn, ev.step_id); break;
         case 'session.message_received': turns.push(ev); break;
         case 'session.stream': {
           const item = ev.item || {};
-          const call = `${turn} ${item.id}`;
           if (item.kind === 'usage') usageUsd.set(turn, Math.max(usageUsd.get(turn) || 0, Number(item.costUsd) || 0));
-          else if (item.kind === 'tool_call' && typeof item.input?.command === 'string') calls.set(call, { command: item.input.command.trim(), step: stepOf.get(turn) ?? turn });
-          else if (item.kind === 'tool_result' && item.is_error && calls.has(call)) failed(calls.get(call).step, calls.get(call).command, ev, item.output);
+          else if (call.failed) failed(call.step, call.command, ev, item.output);
           break;
         }
         case 'process.killed':
           add('memory', ev.ts, { event: ev.type, command: ev.command_line || null, step: ev.step_id || null, bytes: ev.bytes ?? null, limitBytes: ev.limit_bytes ?? null });
-          if (ev.command_line) failed(ev.step_id || '', String(ev.command_line).trim(), ev, 'Stopped by the memory guard.');
+          if (call.failed) failed(call.step, call.command, ev, 'Stopped by the memory guard.');
           break;
         case 'memory.hold':
           if (incidentOf(ev)) add('memory', ev.ts, { event: ev.type, step: ev.step_id || null, waitedMs: ev.waited_ms, freeBytes: ev.free_bytes ?? null, floorBytes: ev.floor_bytes ?? null });
@@ -426,6 +459,98 @@ function regressionFindings(runs, /** @type {{ issues?: any[], prices?: any, thr
         evidence: { workflow: e.workflow, step: e.step, class: e.class, baseline: e.baseline, recent: e.recent, regressed: e.regressed, line: regressionLine(e) },
       };
     });
+}
+
+// #785: whether automatic retrospectives may start now, by the owner's switch (settings `retrospectives.mode`, Skills ›
+// Self-improvement): 'on' always, 'night' only while Night watch watches (`watching()`), 'off' never
+function retrospectivesAllowed(policy, watching) {
+  const mode = policy?.mode ?? 'off';
+  return mode === 'on' || (mode === 'night' && !!watching());
+}
+
+const retrospectiveNames = namesOf('retrospective.yaml');
+const isRetrospective = (workflow) => retrospectiveNames.includes(label(path.win32.basename(workflow || '')));
+
+function failedVisits(events, end) {
+  const visits = new Map();
+  for (const ev of events) {
+    if (ev.type !== 'step.finished' || !ev.step_id || !(ev.error || ev.output?.status === 'fail')) continue;
+    const seen = visits.get(ev.step_id) || new Set();
+    seen.add(JSON.stringify([ev.visit, ev.iteration, ev.output?.round]));
+    visits.set(ev.step_id, seen);
+  }
+  const terminal = end.status === 'failed' && trailOf(events.slice(0, events.lastIndexOf(end))).at(-1);
+  if (terminal && (terminal.status === 'running' || terminal.status === 'waiting')) {
+    const seen = visits.get(terminal.step) || new Set();
+    if (![...seen].some((visit) => (JSON.parse(visit)[0] || 1) === terminal.visit)) {
+      seen.add(JSON.stringify([terminal.visit, null, null]));
+    }
+    visits.set(terminal.step, seen);
+  }
+  return visits;
+}
+
+function appendFailureRetrospectives(candidates, finished, failures, isRecent) {
+  for (const run of finished) {
+    const { runId, workflow, events, end } = run;
+    for (const [step, seen] of failedVisits(events, end)) {
+      const key = JSON.stringify([workflow, step]);
+      const count = end.status === 'failed' ? (failures.get(key) || 0) + seen.size : seen.size;
+      if (end.status === 'failed') failures.set(key, Math.min(count, 2));
+      if (count >= 2 && isRecent(run)) candidates.push({ kind: 'failure', workflow, step, runId, focus: `The ${step} step failed at least twice.` });
+    }
+  }
+}
+
+// `mayStart(trigger)`: whether a finding could start now, asked before `prepare` reads its run's log (#975)
+// → false when another process moved the scan meanwhile: nothing was queued, to be asked again (#983)
+async function queueRetrospectives(root, { runs, runEvents, limits, enqueue, regressionOptions = {}, since = -Infinity,
+  scan, mayStart = () => true, prepare = async () => ({ limits }) }) {
+  const finished = runEvents.flatMap(({ runId, events }) => {
+    const head = events.find((ev) => ev.type === 'workflow.started');
+    const end = events.findLast((ev) => ev.type === 'workflow.finished');
+    if (!head?.workflow || head.mock || !end || isRetrospective(head.workflow)) return [];
+    return [{ runId, events, workflow: head.workflow, end }];
+  }).sort((a, b) => ms(a.end.ts) - ms(b.end.ts));
+  const retry = new Set(scan?.previous?.unreadIds || []);
+  const unread = new Set(scan?.unreadIds || []);
+  const isRecent = (run) => ms(run.end.ts) >= since || (retry.has(run.runId) && ms(run.end.ts) >= scan.floor);
+  const recent = finished.filter(isRecent);
+  const byId = new Map(recent.map((run) => [run.runId, run]));
+  const candidates = detectSelfHealing(recent).filter((f) => f.kind === 'repeat').map((f) => ({
+    kind: f.kind, workflow: byId.get(f.runId).workflow, step: f.evidence.step, runId: f.runId,
+    focus: `The ${f.evidence.step} step failed ${clipped(f.evidence.command)} ${f.evidence.times} times.`,
+  }));
+  for (const f of regressionFindings(runs.filter((run) => !isRetrospective(run.file)), regressionOptions)) {
+    if (f.runId && (ms(f.since) >= since || retry.has(f.runId))) candidates.push({
+      kind: f.kind, workflow: f.evidence.workflow, step: f.evidence.step, runId: f.runId, focus: f.evidence.line,
+    });
+  }
+  const failures = new Map(scan?.previous?.failures || []);
+  appendFailureRetrospectives(candidates, finished, failures, isRecent);
+  if (scan && !saveRetrospectiveScan(root, scan.previous, {
+    since: scan.next, failures: [...failures], unreadIds: scan.unreadIds || [],
+  }, candidates)) return false;
+  const newest = new Map();
+  for (const trigger of [...deferredRetrospectives(root), ...(scan ? [] : candidates)]) {
+    newest.set(triggerKey(trigger), trigger);
+  }
+  for (const trigger of newest.values()) {
+    if (unread.has(trigger.runId)) continue;
+    try {
+      if (!mayStart(trigger)) continue;
+      const prepared = await prepare(trigger);
+      await reserveRetrospective(root, trigger, prepared.limits, (entry) => enqueue(entry, prepared));
+    } catch (error) {
+      console.error(`Automatic retrospective (${trigger.runId}, ${trigger.step}):`, error.message);
+      if (error.code === 'RETROSPECTIVE_SOURCE_GONE' ||
+        (error.code === 'ENOENT' && path.basename(error.path || '') === 'events.jsonl')) {
+        try { closeRetrospective(root, trigger, error.message); }
+        catch (closeError) { console.error('Automatic retrospective could not close the occurrence:', closeError.message); }
+      }
+    }
+  }
+  return true;
 }
 
 /**
@@ -762,6 +887,7 @@ function morningSummary(m, /** @type {{ proposed?: number, regressions?: any[], 
 module.exports = {
   activeIntervals,
   BASELINE,
+  correlateCommands,
   covers,
   decideReleaseTrain,
   DEFAULT_PERMISSIONS,
@@ -770,6 +896,7 @@ module.exports = {
   gateDecision,
   INCIDENT_KINDS,
   incidentOf,
+  isRetrospective,
   LOG_TYPES,
   logNight,
   LOOP_CAP,
@@ -778,13 +905,16 @@ module.exports = {
   nightMetrics,
   nightsOf,
   PARK_AFTER_MINUTES,
+  PERMISSION_IDS,
   permissionOf,
   PERMISSIONS,
   PROGRESS_EVENTS,
+  queueRetrospectives,
   readNightLog,
   readPermissions,
   regressionFindings,
   RESOLVE_WINDOW_MS,
+  retrospectivesAllowed,
   roadmapIncidents,
   runFacts,
   savePermissions,

@@ -10,6 +10,7 @@
 //   has commits of its own on top), then to the name;
 // - a merge comes in from a topic (a branch gone, a branch with no merge, or one read as a topic) or from another
 //   fixed branch; a branch taking work from topics is fixed;
+// - a release/* branch is transient unless it is the default branch or explicitly deploys from CI;
 // - a branch taking only from fixed branches is a topic keeping up when it never went anywhere and holds commits of
 //   its own ("Merge main into feature-x", never merged), or when it went back once to the branches it took from with
 //   commits of its own on its line (a branch that only receives, main taking develop's releases and giving one
@@ -193,7 +194,8 @@ async function twoBranches(folder, git, { refs, chains, isMerge, pair: [a, b], f
  * @param {{ defaultBranch?: string | null, deploysFrom?: string[] }} [opts]
  */
 async function branchRoles(folder, git, { defaultBranch = null, deploysFrom = [] } = {}) {
-  const refs = namesOf(await git(folder, ['for-each-ref', '--sort=-committerdate', `--count=${MAX_BRANCHES}`, '--format=%(refname:short)', 'refs/heads', 'refs/remotes/origin']));
+  const refs = namesOf(await git(folder, ['for-each-ref', '--sort=-committerdate', `--count=${MAX_BRANCHES}`, '--format=%(refname:short)', 'refs/heads', 'refs/remotes/origin']))
+    .filter(({ name }) => !name.startsWith('release/') || name === defaultBranch || deploysFrom.includes(name));
   if (!refs.length) return { fixed: [], base: null, release: null, reason: { seen: 'no git repository or no branch', where: folder } };
   const def = defaultBranch || null;
   const chainOut = await inBatches(refs, (b) => git(folder, ['rev-list', '--first-parent', `--max-count=${MAX_COMMITS}`, b.ref]));

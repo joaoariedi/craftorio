@@ -9,37 +9,20 @@ Feature: A repository's own default workflow says it awaits the owner's acceptan
   Feature workflow, never on the last workflow another project used; the Backlog's Assign dialog marks the workflow
   awaiting acceptance and does not open on it (#40). The interface is in English here; Portuguese in brackets.
 
-  @issue-40
-  Scenario: The wizard's analysis and review steps say the repository's default must be reviewed and accepted before it runs
-    Given the app is open
-    And a local git repository whose manifest declares its own workflow "ai-development-remote-hero" as its default is ready to import
-    When I open the project wizard
-    And I choose to import a repository in the wizard
-    And I enter the local repository and the project name "hero-40"
-    And I go to the next step of the wizard
-    Then the wizard is on its "analysis" step
-    # #142: a repository with workflows of its own shows them on step 3, each not accepted one with "Review and accept"
-    And the wizard shows the repository workflow "ai-development-remote-hero" as not accepted yet, offering "Review and accept"
-    When I go to the next step of the wizard
-    Then the wizard is on its "review" step
-    And the review's Workflows card says "ai-development-remote-hero" still needs review
-
-  # The workspace's last workflow is set to test-backfill, so opening on it would be another project's choice
-  @issue-40
+  # The workspace's last workflow is set to test-backfill, so opening on it would be another project's choice.
+  # #607: imported through the full-screen import, every answer as marked.
+  @issue-40 @issue-607
   Scenario: Until the default is accepted, the project page asks for it and Start workflow opens on Feature with a hint linking to Definitions
     Given the app is open
     And the last workflow used is "test-backfill"
     And a local git repository whose manifest declares its own workflow "ai-development-remote-hero" as its default is ready to import
-    When I open the project wizard
-    And I choose to import a repository in the wizard
-    And I enter the local repository and the project name "hero-start-40"
-    And I go to the next step of the wizard
-    # #142: the repository's own workflows are the project's: step 3 goes on without the app's choice
-    Then the wizard shows the repository workflow "ai-development-remote-hero" as not accepted yet, offering "Review and accept"
-    When I go to the next step of the wizard
-    Then the wizard is on its "review" step
-    When I finish the wizard
-    Then the project page of "hero-start-40" is open
+    When I open the new project import
+    And I import the local repository by its address
+    And I go on to what the import understood
+    And I confirm what the import understood
+    And I go on with every answer already marked in the import
+    And I activate the project in the import
+    Then the project page of "Hero Repo" is open
     And the Next steps card asks to accept the repository's workflows
     When I choose Start workflow on the project page
     Then the Start panel opens on the workflow "feature"
@@ -49,7 +32,7 @@ Feature: A repository's own default workflow says it awaits the owner's acceptan
     When I accept the workflow "ai-development-remote-hero"
     Then the workflow "ai-development-remote-hero" is accepted
     When I open "Projects" in the sidebar
-    And I open the project "hero-start-40" from the Projects screen
+    And I open the project "Hero Repo" from the Projects screen
     Then the Next steps card no longer asks to accept the repository's workflows
 
   @issue-40
@@ -58,7 +41,7 @@ Feature: A repository's own default workflow says it awaits the owner's acceptan
     And the workspace has a project "hero-shop" whose repository declares its own workflow "ai-development-remote-hero" as its default, not accepted yet
     And the backlog of "hero-shop" has the open issue "Export orders as CSV"
     When I open "Backlog" in the sidebar
-    And I choose the project "hero-shop" in the header
+    And I choose the project "hero-shop" beside the menu
     And I open the Assign dialog for the backlog issue "Export orders as CSV"
     Then the Assign dialog marks the workflow "ai-development-remote-hero" as awaiting acceptance
     And the Assign dialog does not have the workflow "ai-development-remote-hero" chosen

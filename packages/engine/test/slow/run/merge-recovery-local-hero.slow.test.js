@@ -77,8 +77,9 @@ describe('merge recovery runs (local hero)', { concurrency: true }, () => {
       mockSequences: { action_errors: { clean_history: 1 }, blocked: [false], behaviour_changed: [false] },
     });
     assert.equal(finished.status, 'success', finished.error);
+    // #578: the suite runs after a conflict, whatever the number of files it touched
     assert.deepEqual(sinceMerge(transitions), [
-      'clean_history>resolve_merge', 'resolve_merge>code_review', 'code_review>test', 'test>build', 'build>verify_change', 'verify_change>clean_history', 'clean_history>push_main', 'push_main>end',
+      'clean_history>resolve_merge', 'resolve_merge>code_review', 'code_review>test', 'test>suite', 'suite>e2e', 'e2e>build', 'build>verify_change', 'verify_change>clean_history', 'clean_history>push_main', 'push_main>end',
     ]);
 
     const scopedReview = prompt('code_review').at(-1);

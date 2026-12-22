@@ -34,9 +34,11 @@ test('runs:resume restarts a run from a step with no supervisor call; supervisor
   assert.deepEqual(resumed.events.find((e) => e.type === 'workflow.started').resumed_from, { run_id: first.runId, step: 'plan' });
   assert.ok(!resumed.events.some((e) => e.type === 'session.opened' && e.session.agent === 'supervisor'), 'no supervisor session: no LLM call, no cost');
 
-  const alias = await runToEnd(service, api, 'supervisor:resume', { runId: first.runId, step: 'plan' });
+  // #691: the first run was resumed already: automation cannot confirm resuming it again, so the alias resumes the new one
+  assert.throws(() => api['supervisor:resume']({ runId: first.runId, step: 'plan' }), new RegExp(`already resumed by run ${resumed.runId}`));
+  const alias = await runToEnd(service, api, 'supervisor:resume', { runId: resumed.runId, step: 'plan' });
   assert.equal(alias.end.status, 'success');
-  assert.deepEqual(alias.events.find((e) => e.type === 'workflow.started').resumed_from, { run_id: first.runId, step: 'plan' });
+  assert.deepEqual(alias.events.find((e) => e.type === 'workflow.started').resumed_from, { run_id: resumed.runId, step: 'plan' });
 });
 
 // #130: images pasted into the resume instruction pass through resumeRun to the engine (packages/engine/engine/workflow.js).

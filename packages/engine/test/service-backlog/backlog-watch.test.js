@@ -28,6 +28,11 @@ test('parseBacklogFile: <id>.roadmap.json / .queue.json / .local.json / .refresh
   assert.deepEqual(parseBacklogFile('proj.json'), { projectId: 'proj', file: 'issues' });
 });
 
+test('#746 parseBacklogFile: <id>.created-keys.json / .plan-signoffs.json name their kind, never a project "<id>.created-keys"', () => {
+  assert.deepEqual(parseBacklogFile('proj.created-keys.json'), { projectId: 'proj', file: 'created-keys' });
+  assert.deepEqual(parseBacklogFile('proj.plan-signoffs.json'), { projectId: 'proj', file: 'plan-signoffs' });
+});
+
 test('parseBacklogFile: not a backlog data file -> null (manifest, .bak/.tmp state-file siblings, folders)', () => {
   assert.equal(parseBacklogFile('proj.roadmap.json.bak'), null);
   assert.equal(parseBacklogFile('proj.json.tmp'), null);

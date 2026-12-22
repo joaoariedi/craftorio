@@ -10,6 +10,7 @@ const path = require('path');
 const capabilities = require('../../engine/capabilities');
 const { composeInstructions, instructionsRoot } = require('../../engine/project-instructions');
 const { WorkflowRun } = require('../../engine/workflow');
+const { simInputs } = require('../helpers/sim-inputs');
 const { commit, fixture, scratch } = require('../worktree-helpers');
 
 const FAKE = path.join(__dirname, '..', 'fixtures', 'fake-claude-instructions.js').replace(/\\/g, '/');
@@ -189,4 +190,171 @@ test('#45 a CLAUDE.md that links out of the repository counts as missing: AGENTS
   fs.symlinkSync('../secret.md', path.join(root, 'CLAUDE.md'));
   const r = composeInstructions(root);
   assert.deepEqual([r.files, r.refused, r.text.includes('SECRET')], [['AGENTS.md'], ['CLAUDE.md'], false]);
+});
+
+// Exercise the session's instructions file and log without launching a provider or starting a run.
+function instructionsSession(root, task, { simulated = false, inRunFolder = false, recover } = {}) {
+  const file = path.join(path.dirname(root), 'session-workflow.yaml');
+  fs.writeFileSync(file, [
+    'inputs:',
+    '  repo_path: { type: string }',
+    '  task: { type: string }',
+    'agents:',
+    '  dev: { provider: mock }',
+    'steps:',
+    '  - { id: work, agent: dev, prompt: "Do it." }',
+  ].join('\n'));
+  const run = new WorkflowRun({
+    file, runsDir: path.join(path.dirname(root), 'runs'), inputs: simInputs({ repo_path: root, task }),
+    mock: simulated, machine: { simulated }, memoryGuard: null, recover,
+  });
+  const logs = [];
+  run.on('event', (event) => { if (event.type === 'log' && event.kind === 'instructions') logs.push(event); });
+  const agent = { working_dir: inRunFolder ? '' : '{{ inputs.repo_path }}' };
+  const read = (session, options = {}) => {
+    const file = run.sessionInstructions(session, agent, {
+      providerType: 'claude-code', isolated: true, ownArgs: [], ...options,
+    });
+    return { file, text: file ? fs.readFileSync(file, 'utf8') : '' };
+  };
+  return { read, logs, run, runDir: run.runDir };
+}
+
+const session = (id = 'dev-1') => ({ id, agent: 'dev' });
+const expectedFiles = (...files) => ['## Expected files', '', ...files.map((file) => `- ${file}`)].join('\n');
+
+test('#726 crash recovery during the first turn reuses the instructions already sent', (t) => {
+  const root = repository(t, { 'AGENTS.md': 'ROOT\n', 'pkg/AGENTS.md': 'ORIGINAL-GUIDANCE\n' });
+  const task = expectedFiles('`pkg/new.js` (new)');
+  const { read, run } = instructionsSession(root, task);
+  const events = [];
+  run.on('event', (event) => events.push(event));
+  run.emitEvent('workflow.started');
+  run.emitEvent('step.started', { step_id: 'work', visit: 1 });
+  const first = run.openSession({ agent: 'dev', provider: 'claude-code', mode: 'persistent', stepId: 'work' });
+  const original = read(first);
+  run.emitEvent('session.message_sent', { session_id: first.id, step_id: 'work', turn: 1 });
+  fs.writeFileSync(path.join(root, 'pkg/AGENTS.md'), 'CHANGED-GUIDANCE\n');
+
+  const recovered = instructionsSession(root, task, { recover: { runId: run.runId, events } });
+  const restored = recovered.run.sessions.get(first.id);
+  assert.ok(restored);
+  const result = recovered.read(restored);
+  assert.match(original.text, /ORIGINAL-GUIDANCE/);
+  assert.deepEqual(result, original);
+  assert.equal(recovered.logs.length, 0);
+});
+
+test('#726 an import into a nested .git directory is refused and logged', (t) => {
+  const root = repository(t, {
+    'AGENTS.md': 'ROOT\n',
+    'pkg/CLAUDE.md': 'PACKAGE-GUIDANCE\n@vendor/.git/private.md\n',
+    'pkg/vendor/.git/private.md': 'NESTED-GIT-CONTENT\n',
+  });
+  const { read, logs } = instructionsSession(root, expectedFiles('`pkg/new.js`'));
+  const { text } = read(session());
+  assert.match(text, /PACKAGE-GUIDANCE/);
+  assert.doesNotMatch(text, /NESTED-GIT-CONTENT/);
+  assert.deepEqual(logs[0].refused, ['pkg/CLAUDE.md: @vendor/.git/private.md']);
+});
+
+test('#726 an isolated Claude session reads each expected folder once, root and ancestors first', (t) => {
+  const root = repository(t, {
+    'AGENTS.md': 'ROOT-RULES\n',
+    'packages/AGENTS.md': 'PACKAGE-RULES\n',
+    'packages/api/CLAUDE.md': 'API-RULES\n@policy.md\n',
+    'packages/api/AGENTS.md': 'IGNORED-API-AGENTS\n',
+    'packages/api/policy.md': 'IMPORTED-API-POLICY\n',
+    'cli/AGENTS.md': 'CLI-RULES\n',
+    'packages/unrelated/AGENTS.md': 'UNRELATED-RULES\n',
+  });
+  const task = [
+    '## 1. #726 First', expectedFiles('`packages/api/new.js` (new)', '`packages/api/other.js`'),
+    '## 2. #727 Second', expectedFiles('`cli/new.js` (new)'),
+  ].join('\n\n');
+  const { read, logs, runDir } = instructionsSession(root, task);
+  const { file, text } = read(session());
+  assert.equal(file, path.join(runDir, 'instructions', 'dev-1.md'));
+  assert.match(text, /ROOT-RULES[\s\S]*PACKAGE-RULES[\s\S]*API-RULES[\s\S]*IMPORTED-API-POLICY/);
+  assert.match(text, /ROOT-RULES[\s\S]*CLI-RULES[\s\S]*API-RULES/);
+  assert.doesNotMatch(text, /IGNORED-API-AGENTS|UNRELATED-RULES/);
+  assert.deepEqual(logs[0].files.slice().sort(), [
+    'AGENTS.md', 'cli/AGENTS.md', 'packages/AGENTS.md', 'packages/api/CLAUDE.md', 'packages/api/policy.md',
+  ]);
+});
+
+test('#726 nested CLAUDE imports stop after five hops', (t) => {
+  const root = repository(t, {
+    'AGENTS.md': 'ROOT\n',
+    'pkg/CLAUDE.md': '@h1.md\n',
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`pkg/h${n}.md`, `HOP-${n}\n@h${n + 1}.md\n`])),
+  });
+  const { read } = instructionsSession(root, expectedFiles('`pkg/new.js`'));
+  const { text } = read(session());
+  assert.match(text, /HOP-5/);
+  assert.doesNotMatch(text, /HOP-6/);
+});
+
+test('#726 instructions stay byte-identical during a session and are refreshed for another session', (t) => {
+  const root = repository(t, { 'AGENTS.md': 'ROOT\n', 'pkg/AGENTS.md': 'OLD-NESTED\n' });
+  const { read, logs } = instructionsSession(root, expectedFiles('`pkg/new.js` (new)'));
+  const first = session();
+  const original = read(first);
+  fs.writeFileSync(path.join(root, 'pkg/AGENTS.md'), 'UPDATED-NESTED\n');
+  assert.match(original.text, /OLD-NESTED/);
+  assert.deepEqual(read(first), original);
+  const rotated = read(session('dev-2'));
+  assert.notEqual(rotated.file, original.file);
+  assert.match(rotated.text, /UPDATED-NESTED/);
+  assert.equal(logs.length, 2);
+});
+
+test('#726 nested symlinks outside the repository or into .git are refused and logged', {
+  skip: process.platform === 'win32' && 'symlinks need a privilege on Windows',
+}, (t) => {
+  const root = repository(t, {
+    'AGENTS.md': 'ROOT\n', 'pkg/AGENTS.md': 'SAFE-FALLBACK\n',
+    'cli/CLAUDE.md': '@linked.md\n', '.git/private.md': 'PRIVATE-GIT-CONTENT\n',
+  });
+  fs.writeFileSync(path.join(path.dirname(root), 'outside.md'), 'PRIVATE-OUTSIDE-CONTENT\n');
+  fs.symlinkSync('../../outside.md', path.join(root, 'pkg/CLAUDE.md'));
+  fs.symlinkSync('../.git/private.md', path.join(root, 'cli/linked.md'));
+  const { read, logs } = instructionsSession(root, expectedFiles('`pkg/new.js`', '`cli/new.js`'));
+  const { text } = read(session());
+  assert.doesNotMatch(text, /PRIVATE-(GIT|OUTSIDE)-CONTENT/);
+  assert.match(text, /SAFE-FALLBACK/);
+  assert.ok(logs[0].refused.some((entry) => entry.includes('pkg/CLAUDE.md')));
+  assert.ok(logs[0].refused.some((entry) => entry.includes('cli/CLAUDE.md') && entry.includes('@linked.md')));
+});
+
+test('#726 the nested budget omits an oversized file whole and names it in the log', (t) => {
+  const root = repository(t, {
+    'AGENTS.md': 'ROOT\n', 'pkg/AGENTS.md': 'SMALL-GUIDANCE\n',
+    'pkg/api/AGENTS.md': `BIG-BEGIN\n${'a'.repeat(1024 * 1024)}\nBIG-END\n`,
+  });
+  const { read, logs } = instructionsSession(root, expectedFiles('`pkg/api/new.js`'));
+  const { text } = read(session());
+  assert.match(text, /SMALL-GUIDANCE/);
+  assert.equal(/BIG-BEGIN|BIG-END/.test(text), false);
+  assert.match(logs[0].message, /left out: over the cap/i);
+  assert.match(logs[0].message, /pkg\/api\/AGENTS\.md/);
+});
+
+test('#726 without Expected files Claude gets the same instructions and file list as before', (t) => {
+  const root = repository(t, { 'AGENTS.md': 'ROOT\n', 'pkg/AGENTS.md': 'NESTED\n' });
+  const { read, logs } = instructionsSession(root, 'Change `pkg/old.js`.');
+  assert.equal(read(session()).text, composeInstructions(root).text);
+  assert.deepEqual(logs[0].files, ['AGENTS.md']);
+});
+
+test('#726 Expected files leave other providers, simulations, the run folder and custom system prompts alone', (t) => {
+  const root = repository(t, { 'AGENTS.md': 'ROOT\n', 'pkg/AGENTS.md': 'NESTED\n' });
+  const task = expectedFiles('`pkg/new.js`');
+  const { read } = instructionsSession(root, task);
+  for (const options of [
+    { providerType: 'codex-cli' }, { providerType: 'grok-cli' }, { isolated: false },
+    { ownArgs: ['--append-system-prompt', 'Workflow instructions'] },
+  ]) assert.equal(read(session(), options).file, null);
+  assert.equal(instructionsSession(root, task, { simulated: true }).read(session()).file, null);
+  assert.equal(instructionsSession(root, task, { inRunFolder: true }).read(session()).file, null);
 });

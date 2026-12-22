@@ -26,9 +26,11 @@ const {
   instructionsExcludes,
   instructionsRoot,
 } = require('../project-instructions');
+const { parseExpectedFiles } = require('../expected-files');
 const testPaths = require('../test-paths');
 const { bundledDir } = require('../../domains/workspace/app-root');
 const chain = require('@craftorio/shared/chain-model');
+const { isWriteDocRun } = require('@craftorio/shared/doc-model');
 const Language = require('@craftorio/shared/language');
 const registry = require('@craftorio/shared/providers');
 const { changedFiles } = require('../affected-tests');
@@ -122,13 +124,14 @@ const methods = {
   // ---- sessions -------------------------------------------------------------
   // simulates: a simulated session's workflow provider (provider is `mock`), shown instead of it (#262);
   // fallbackFrom: { from: '<provider>:<model>', reason } the session an agent fell back from (#262);
-  // account: { name, dir } the provider account it runs on (#312; its folder is never recorded)
+  // account: { name, dir } the provider account it runs on (#312; its folder is never recorded), with its id and
+  // the reason it was picked when Accounts v2 is on (#908)
   openSession({ agent, provider, model, effort = null, parentId, stepId, mode = null, simulates = null, fallbackFrom = null, account = null }) {
-    const acct = /** @type {{ name?: string, dir?: string } | null} */ (account);
+    const acct = /** @type {{ name?: string, dir?: string | null, id?: string, reason?: string } | null} */ (account);
     const s = {
       id: agent === 'orchestrator' ? 'orchestrator' : `s${++this.nSession}`,
       agent, provider, model, effort, parentId, stepId, mode, simulates, fallbackFrom,
-      account: acct?.name || null, accountDir: acct?.dir || null,
+      account: acct?.name || null, accountDir: acct?.dir || null, accountId: acct?.id || null, choiceReason: acct?.reason || null,
       openedAt: Date.now(), closedAt: null,
       turns: 0, activeMs: 0, tokens: emptyUsage(), costUsd: 0,
       status: 'idle', providerSessionId: null,
@@ -173,6 +176,8 @@ const methods = {
       ...(s.fallbackFrom ? { fallback_from: s.fallbackFrom } : {}),
       // #312: the name of the provider account the session runs on (Settings' accounts)
       ...(s.account ? { account: s.account } : {}),
+      // #908: with Accounts v2 on, the account's id and why it was picked
+      ...(s.accountId ? { account_id: s.accountId, choice_reason: s.choiceReason } : {}),
       // #45: the instruction files of the repository the engine gave it (sessionInstructions)
       ...(s.instructions ? { instructions: [...s.instructions.files] } : {}),
       ...this.cacheState(s),
@@ -369,9 +374,11 @@ const methods = {
 
   // #420: the content language the run's repository (its worktree, else repo_path) sets, or null; #612 without a
   // saved one, the language its README, recent commits and the run's issues (inputs.task, their titles and
-  // bodies) are written in
+  // bodies) are written in. #795 a separate documents repository (inputs.docs_repo, write-doc's worktree): the
+  // product's (inputs.project_path), whose language the documents are written in
   repositoryLanguageCode() {
-    const folder = this.ctx?.worktree_dir || this.inputs?.repo_path;
+    const product = this.inputs?.docs_repo && this.inputs?.project_path;
+    const folder = product || this.ctx?.worktree_dir || this.inputs?.repo_path;
     if (!folder || typeof folder !== 'string') return null;
     if (this._repositoryLanguage?.folder !== folder) {
       const issuesText = typeof this.inputs?.task === 'string' ? this.inputs.task : '';
@@ -383,6 +390,14 @@ const methods = {
   // #327: the AI agents' language code now ('en' when unset)
   agentsLanguageCode() {
     return Language.agentsLanguage({ language: this.languageSetting() });
+  },
+
+  // #795: the language of the document a write-doc run writes: the repository's, else the agents'; null for the other
+  // workflows (their output instruction is unchanged). #804 told by the workflow, the one rule for a write-doc run,
+  // never by an output field. Not by writesDocsRepo: a write-doc run may keep its documents in the project, and
+  // sdlc-record writes the documents repository without answering a document
+  documentsLanguageCode() {
+    return isWriteDocRun(this) ? this.repositoryLanguageCode() || this.agentsLanguageCode() : null;
   },
 
   // #45: the file with the repository's instructions for an isolated session whose CLI loads none by
@@ -399,7 +414,9 @@ const methods = {
       const root = own ? null : instructionsRoot(this.workingDir(agent), {
         runDir: this.runDir, roots: [this.worktree?.dir, this.ctx.worktree_dir, inputs.project_path, inputs.repo_path],
       });
-      const { files, text, refused } = root ? composeInstructions(root) : { files: [], text: '', refused: [] };
+      const { files, text, refused, overCap = [] } = root
+        ? composeInstructions(root, parseExpectedFiles(String(inputs.task || '')))
+        : { files: [], text: '', refused: [] };
       let file = null;
       if (files.length) {
         file = path.join(this.runDir, 'instructions', `${session.id}.md`);
@@ -409,8 +426,8 @@ const methods = {
       session.instructions = { files, file };
       const none = own ? `none: the workflow's own arguments have ${own}` : root ? `none: no CLAUDE.md or AGENTS.md of the repository in ${root}` : 'none: the agent works in no repository';
       this.emitEvent('log', {
-        level: own || refused.length ? 'warn' : 'info', kind: 'instructions', agent: session.agent, session_id: session.id, files, refused,
-        message: `[${session.agent}] ${session.id} project instructions: ${files.join(', ') || none}${refused.length ? ` · not followed, outside the repository: ${refused.join('; ')}` : ''}`,
+        level: own || refused.length || overCap.length ? 'warn' : 'info', kind: 'instructions', agent: session.agent, session_id: session.id, files, refused,
+        message: `[${session.agent}] ${session.id} project instructions: ${files.join(', ') || none}${refused.length ? ` · not followed, outside the repository: ${refused.join('; ')}` : ''}${overCap.length ? ` · left out: over the cap: ${overCap.join('; ')}` : ''}`,
       });
     }
     return session.instructions.file;
@@ -455,14 +472,14 @@ const methods = {
     const def = this.wf.agents[agentName];
     if (!def) throw new Error(`Unknown agent: ${agentName}`);
     const agent = { ...(this.wf.defaults || {}), ...def };
+    const strictRetrospective = !!this.retrospectiveTrigger;
+    const providerType = this.wf.providers?.[agent.provider]?.type;
     const mode = agent.session || 'persistent';
     const persistent = mode === 'persistent';
     // agent skills go in the system prompt (1st turn); step skills, in the step prompt
     const agentSkills = this.loadSkills(this.skillNames(agent.skills || []));
     // #302: the turn's request budget (an empty templated value: none)
-    const budgetText = agent.max_requests === undefined ? '' : render(String(agent.max_requests), this.ctx).trim();
-    const budget = budgetText ? parseRequests(budgetText) : null;
-    if (budgetText && !budget) throw new Error(`Agent "${agentName}": max_requests must be a whole number of model requests such as 40 (got "${budgetText}").`);
+    const budget = this.turnRequestBudget(agent, agentName, providerType);
 
     // the conversation grew above max_context in its last turn: continue in a fresh one
     if (persistent && !retry && this.rotate.has(agentName)) {
@@ -484,6 +501,7 @@ const methods = {
         message: `[${agentName}] idle for ${Math.round((Date.now() - warm.lastTurnAt) / 60e3)} min (fresh_after_idle ${agent.fresh_after_idle}): this turn starts a fresh session from its handoff note`,
       });
     }
+    this.leaveOutSession(agentName, agent); // #912
     // the provider this turn starts, chosen by the run's machine adapter (#353): the simulated one
     // gives every agent the mock provider, its session records the agent's own as `simulates`
     const provider = this.machine.provider(agent, this.wf.providers);
@@ -493,17 +511,20 @@ const methods = {
       // #262: the first session after a fallback records what it fell back from
       const fallback = this.fallbackAt.get(agentName);
       // #312: the provider account it runs on (packages/engine/engine/run/accounts.js), the same in a simulation
-      const account = await this.turnAccount(agentName, agent, stepId);
+      const account = await this.turnAccount(agentName, agent, stepId, def);
+      // #912: no account of its provider can take the work and the agent moved to its fallback: the turn starts again there
+      if (account?.fellBack) return this.agentTurn(agentName, prompt, turnOpts);
       session = this.openSession({
         agent: agentName, provider: simulated ? 'mock' : agent.provider, model: agent.model, effort: agent.effort || null,
         parentId: this.orchestrator.id, stepId, mode, simulates: simulated ? agent.provider : null, fallbackFrom: fallback?.pending || null, account,
       });
       if (fallback) fallback.pending = null;
-      if (persistent) this.agentSessions.set(agentName, session.id);
-      // #320: shown in the session's cache state (a fresh session from the note past this idle time)
-      if (persistent && agent.fresh_after_idle !== undefined) session.freshAfterIdleMs = parseDuration(agent.fresh_after_idle, null);
+      if (persistent) this.keepAgentSession(agentName, agent, session);
       this.resumeSession(agentName, session, persistent);
     }
+    // #651: turnOpts.cutTurn, what the agent's turn a stop or a crash cut left (resume.js lostTurnNote): this
+    // first turn after it goes on in its conversation when the provider kept it
+    this.continueCutConversation(session, turnOpts.cutTurn);
 
     const turn = ++session.turns;
     const wantNote = mode !== 'ephemeral' && !retry;
@@ -514,11 +535,11 @@ const methods = {
     // agents with commands: the folders they may write to, and how to run commands unattended
     const runDirs = capabilities.runDirs(caps, this.runDir);
     this.prepareRunDirs(runDirs);
-    const providerType = this.wf.providers?.[agent.provider]?.type;
     // #200: the shared Cargo target; no sccache in a sandbox without network (it talks to its server)
     const { RUSTC_WRAPPER, ...buildEnv } = this.buildEnv || {};
     const noNetwork = !!caps && !!registry.byType(providerType)?.sandboxNoNetwork;
     const agentEnv = { ...capabilities.agentEnv(this.scratchWorkspace(), this.workers, { scripts: this.ignoreInstallScripts === false }), ...buildEnv, ...(RUSTC_WRAPPER && !noNetwork ? { RUSTC_WRAPPER } : {}) };
+    if (strictRetrospective) agentEnv.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(capabilities.RETROSPECTIVE_OUTPUT_TOKENS);
     const shotsDir = hint?.visit ? evidence.roundDir(this.runDir, stepId, hint.visit) : null;
     const commands = capabilities.commandGuide(caps, this.runDir, agentEnv, shotsDir);
     const commandsGuide = commands && [commands, this.depsGuide()].filter(Boolean).join('\n');
@@ -568,7 +589,10 @@ const methods = {
     const wt = this.worktree;
     const cargo = buildEnv.CARGO_TARGET_DIR;
     const writableRoots = [...new Set([...gitWritableRoots(wt), ...(cargo && !(wt?.dir && isUnder(wt.dir, cargo)) ? [cargo] : [])])];
-    const { args: capArgs, notes } = capabilities.providerArgs(providerType, { caps, isolated, mcpServers: this.wf.mcp_servers || {}, denyEdits, denyCommands, runDir: runDirs.length ? this.runDir : null, env: agentEnv, instructionsFile, instructionsExcludes, writableRoots, attribution });
+    const capOptions = { caps, isolated, mcpServers: this.wf.mcp_servers || {}, denyEdits, denyCommands, runDir: runDirs.length ? this.runDir : null, env: agentEnv, instructionsFile, instructionsExcludes, writableRoots, attribution };
+    const { args: capArgs, notes } = strictRetrospective
+      ? capabilities.bareClaudeArgs(capOptions)
+      : capabilities.providerArgs(providerType, capOptions);
     // #302: only a CLI with a request limit per turn can stop a turn after n requests (claude --max-turns)
     const enforced = budget && !!registry.byType(providerType)?.requestLimit;
     if (budget && providerType && !enforced) notes.push(`max_requests (${budget}) not enforceable: ${providerType} has no request limit per turn`);
@@ -587,6 +611,7 @@ const methods = {
     const baseArgs = capabilities.dedupeFlags([...capArgs, ...cliArgs, ...skillArgs], provider?.args || []);
     // a --max-turns of the provider or cli_args wins over the budget
     const ownLimit = [...baseArgs, ...(provider?.args || [])].includes('--max-turns');
+    if (strictRetrospective && ownLimit) throw new Error('Automatic retrospective cannot override its model request limit.');
     const limitArgs = (n) => (enforced && !ownLimit ? ['--max-turns', String(n)] : []);
     const extraArgs = [...baseArgs, ...limitArgs(budget)];
 
@@ -615,10 +640,11 @@ const methods = {
     };
     let res;
     try {
-      res = await this.invokeTurn(call, turn, fullPrompt);
+      res = await this.workingTurn(call, turn, fullPrompt); // #644: work, even while the run waits for its PR
     } catch (e) {
       // #312 / #262: out of credits / past its usage limit: the next account of the provider, else the
-      // fallback chain, else a wait for credits, each in a fresh session (packages/engine/engine/run/accounts.js)
+      // fallback chain, else a wait for credits, each in a fresh session (packages/engine/engine/run/accounts.js);
+      // #912: the same at the account's own limits with Accounts v2 on
       return this.recoverTurn(e, { session, persistent, agentName, agent, def, providerType, stepId, prompt, turnOpts });
     }
 
@@ -658,13 +684,20 @@ const methods = {
     return res;
   },
 
+  // a persistent agent's new session: its next turns go on in it
+  keepAgentSession(agentName, agent, session) {
+    this.agentSessions.set(agentName, session.id);
+    // #320: shown in the session's cache state (a fresh session from the note past this idle time)
+    if (agent.fresh_after_idle !== undefined) session.freshAfterIdleMs = parseDuration(agent.fresh_after_idle, null);
+  },
+
   // A turn that ended without its note, when the next one needs it: one cheap follow-up in the
   // same provider conversation asking only for the note.
   async requestHandoffNote(call, rec, ask = HANDOFF_ONLY) {
     const { session } = call;
     if (!session.providerSessionId) return null;
     try {
-      const res = await this.invokeTurn({ ...call, hint: { ...call.hint, handoffOnly: true }, attempts: 1, attachments: [] }, ++session.turns, ask);
+      const res = await this.workingTurn({ ...call, hint: { ...call.hint, handoffOnly: true }, attempts: 1, attachments: [] }, ++session.turns, ask);
       rec.tokens += totalTokens(res.usage);
       rec.cost_usd += (res.costUsd || 0) + (res.stoppedCostUsd || 0);
       const plain = String(res.text || '').trim();
@@ -676,11 +709,22 @@ const methods = {
     }
   },
 
+  turnRequestBudget(agent, agentName, providerType) {
+    const budgetText = agent.max_requests === undefined ? '' : render(String(agent.max_requests), this.ctx).trim();
+    const budget = budgetText ? parseRequests(budgetText) : null;
+    if (budgetText && !budget) throw new Error(`Agent "${agentName}": max_requests must be a whole number of model requests such as 40 (got "${budgetText}").`);
+    if (this.retrospectiveTrigger && (budget !== 1 || !registry.byType(providerType)?.requestLimit)) {
+      throw new Error('Automatic retrospective requires a provider configured to enforce one model request.');
+    }
+    return budget;
+  },
+
   // #302: a turn that ended on its request budget (max_requests) produces no output: one wrap-up
   // request in the same conversation (commit, then the note; its cost is the cut turn's), then the
   // same step visit continues in a fresh session from that note. Not an attempt, a retry or a stall;
   // the MAX_CUTS-th cut of a visit fails the step.
   async continueAfterCut({ call, rec, res, budget, prompt, turnOpts }) {
+    if (this.retrospectiveTrigger) throw new Error('Automatic retrospective exhausted its one model request.');
     const { session, agentName, stepId } = call;
     const cuts = (turnOpts.continued?.cuts || 0) + 1;
     Object.assign(rec, { cut: true, requests: res.requests });

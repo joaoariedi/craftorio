@@ -69,14 +69,14 @@ test('#736 guardFiles: the existing test files of test/guards.json; none without
   assert.deepEqual(guardFiles(project(t, 'not json').dir), []);
 });
 
-test('#736 the real machine adds the guards to an affected selection, with their reason', (t) => {
+test('#736 the real machine adds the guards to an affected selection, with their reason', async (t) => {
   const { dir, write } = project(t, ['test/g.test.js']);
   git(dir, 'init', '-q');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', 'base');
   git(dir, 'checkout', '-q', '-b', 'run');
   write('src/x.js', 'module.exports = 2;\n');
-  const sel = machineActions.real().affectedTests({ root: dir, base: 'main' });
+  const sel = await machineActions.real().affectedTests({ root: dir, base: 'main' });
   assert.equal(sel.mode, 'affected');
   assert.deepEqual(sel.files, ['test/g.test.js', 'test/x.test.js']);
   assert.equal(sel.reasons['test/g.test.js'], 'repository-wide guard (test/guards.json)');

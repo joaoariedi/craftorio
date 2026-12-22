@@ -199,8 +199,11 @@ test('#740 a sign-in\'s device code and URL show in the panel, and the row is ch
 });
 
 // guard (passes before #740 too): the desktop app keeps Settings' Agents & CLIs reachable
-test('#740 guard: the Settings screen still has its Agents & CLIs tab', () => {
+// (#984: its entry is the app's submenu's, drawn from NavGroups.AREAS)
+test('#740 guard: the Settings screen still has its Agents & CLIs section, with an entry in the menu', () => {
   const app = browserPage();
   const markup = String(app.defs.get('settings')?.markup || '');
-  assert.ok(H.findEl(markup, (e) => e.attrs['data-stab'] === 'agents'), 'the agents tab');
+  assert.ok(H.findEl(markup, (e) => e.attrs['data-spage'] === 'agents'), 'the agents section');
+  const entries = app.sandbox.NavGroups.AREAS.find((a) => a.id === 'settings').items.filter((i) => i.view === 'settings' && i.tab === 'agents');
+  assert.equal(entries.length, 1, 'its entry in the menu');
 });

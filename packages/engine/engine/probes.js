@@ -27,7 +27,7 @@ const {
 } = require('./providers');
 const {
   checkRunOf,
-  readCheckLog,
+  readFailedJob,
   RUNNER_FAILURES,
   runnerFailure,
 } = require('./check-logs');
@@ -241,18 +241,21 @@ function runText(cmd, args, { cwd, signal, timeout = 60000, keep = 8000 } = {}) 
 const runCli = (cmd, args, opts = {}) => run(cmd, args, { ...opts, text: true });
 
 // #402: the failed jobs' logs already read, by head and job (a finished job's log does not change; a re-run is a new
-// job URL): the watcher polls every minute while a handed failure waits for the agent's push
+// job URL): the watcher polls every minute while a handed failure waits for the agent's push. #639: read by more than
+// one way (check-logs.js readFailedJob: the CLI's log, the API, the annotations, the test report artifact) →
+// { log, tried }; a job with nothing readable is tried again on the next poll (a log not ready yet)
 const LOG_CACHE = new Map();
 const LOG_CACHE_MAX = 100;
 async function cachedLog(t, head, j, text) {
   const key = `${t.host}/${t.repo}#${t.id}@${head}:${j.url || j.name}`;
   if (LOG_CACHE.has(key)) return LOG_CACHE.get(key);
-  const log = await readCheckLog(t, { url: j.url }, text);
-  if (log) {
-    LOG_CACHE.set(key, log);
+  const read = await readFailedJob(t, { url: j.url, name: j.name }, text, { artifacts: true });
+  const res = { log: read.log, tried: read.tried };
+  if (read.log) {
+    LOG_CACHE.set(key, res);
     if (LOG_CACHE.size > LOG_CACHE_MAX) LOG_CACHE.delete(LOG_CACHE.keys().next().value);
   }
-  return log;
+  return res;
 }
 
 // #402: pr_checks' snapshot for the PR watcher (pr-watcher.js): the PR/MR's JSON, the jobs (GitLab: the head
@@ -270,7 +273,7 @@ async function prSnapshot(p, t, raw, { read, cwd, signal }) {
     const first = build({});
     const failed = first.jobs.filter(failedJob);
     if (!failed.length || first.jobs.some((j) => j.status !== 'completed')) return first;
-    const text = (cli, args) => runText(cli, args, { cwd, signal });
+    const text = (cli, args, o = {}) => runText(cli, args, { cwd, signal, ...o });
     const logs = await Promise.all(failed.map((j) => cachedLog(t, first.head, j, text)));
     return build(Object.fromEntries(failed.map((j, i) => [j.name, logs[i]])));
   } catch {
@@ -289,6 +292,31 @@ function rerunCommands(target, jobs) {
   return ghRerunCommands(t, jobs);
 }
 
+// the fields an older `gh` may not know (Ubuntu's own package, 2.46, has no baseRefOid): asked until this process's gh
+// refuses them, then left out. A probe that failed on one woke the agent at every read and kept its run slot (#614).
+const LATE_FIELDS = ['baseRefOid'];
+const unknownFields = new Set();
+
+// the PR/MR's JSON with `fields`, without those this gh does not know; the base's commit then comes from the REST API
+// (best effort: without it only "the base moved" is not told)
+async function readRequest(p, t, fields, read) {
+  const known = () => fields.split(',').filter((f) => !unknownFields.has(f)).join(',');
+  for (;;) {
+    let raw;
+    try {
+      raw = await read(p.requestViewCommand(t, known()));
+    } catch (e) {
+      const field = /Unknown JSON field: "(\w+)"/.exec(String(e?.message || ''))?.[1];
+      if (!field || !LATE_FIELDS.includes(field) || unknownFields.has(field)) throw e;
+      unknownFields.add(field);
+      continue;
+    }
+    if (p.id !== github.id || !fields.includes('baseRefOid') || raw.baseRefOid) return raw;
+    const pull = await read(github.pullApiCommand(t)).catch(() => null);
+    return pull?.base?.sha ? { ...raw, baseRefOid: pull.base.sha } : raw;
+  }
+}
+
 // { probe, target, cwd, signal, quota?, snapshot? } → { state, detail, fingerprint?, snapshot? }. Throws when the
 // target is not a URL this probe can read or the CLI fails; the engine then calls the agent, as without `wait`.
 // #402 `snapshot`: pr_checks also reads the PR watcher's snapshot (prSnapshot; not when the Actions quota ran out).
@@ -304,15 +332,16 @@ async function runProbe({ probe, target, cwd, signal, quota, snapshot = false })
   const read = (c) => run(c.cli, c.args, { cwd, signal });
   if (t.kind === 'run') return RUN_STATES[p.id](await read(p.runViewCommand(t)));
   const watch = snapshot && probe === 'pr_checks';
-  const fields = probe === 'pr_changes' ? `${GH_PR_FIELDS},reviewDecision,comments,reviews` : watch ? `${GH_PR_FIELDS},baseRefName,baseRefOid,comments,reviews` : GH_PR_FIELDS;
+  const fields = probe === 'pr_changes' ? `${GH_PR_FIELDS},reviewDecision,comments,reviews` : watch ? `${GH_PR_FIELDS},isDraft,baseRefName,baseRefOid,comments,reviews` : GH_PR_FIELDS;
   // #397 runner_failed reads the failed jobs' logs; #402 with the watcher, prSnapshot reads them once instead
   const readLog = watch ? async () => null : (ids) => { const c = p.jobLogCommand(t, ids); return run(c.cli, c.args, { cwd, signal, text: true }); };
-  const raw = await read(p.requestViewCommand(t, fields));
+  const raw = await readRequest(p, t, fields, read);
   // #441: the repository's visibility (`gh api repos/<path>`), read only once the quota is exhausted
   const info = p.repoInfoCommand(t.repo);
   const visibility = async () => p.parseVisibility?.(await read({ cli: info.cli, args: [...info.args, ...p.apiHostArgs({ host: t.host })] }));
   const res = await REQUEST_PROBES[p.id](raw, { probe, t, quota, visibility, readLog });
   if (!watch || res.state === 'quota_exhausted') return res;
+  if (raw.isDraft || raw.draft || raw.work_in_progress) res.draft = true; // #621: the ci wait says "draft, testing"
   const snap = await prSnapshot(p, t, raw, { read, cwd, signal });
   return snap ? { ...res, snapshot: snap } : res;
 }

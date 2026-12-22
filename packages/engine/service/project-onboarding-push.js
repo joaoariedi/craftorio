@@ -9,9 +9,12 @@
 //   is the simulated "Switch to SSH" (the next check passes); transportOf(project): the transport the clone used
 //   and why ({ kind: 'ssh' | 'https', reason, reasonKey }, projects.js cloneTransport, simulated under CRAFTORIO_E2E_GIT_SSH);
 //   forkRemoteOf(forkUrl, repo, { run }): the fork's origin, by the clone's rule (SSH first), and why.
+// - #717 repositoryImportInfo(repo, platformCli, options): push permission and a hosted fork's parent from one lookup;
+//   adoptForkRemotes(project, git): the remotes of a confirmed Fork + PR import (upstream the original, origin the fork).
 // No ssh, no git push, no network in a simulated run.
 
 const Platforms = require('@craftorio/shared/platforms');
+const { forkSuggestion } = require('@craftorio/shared/onboarding-model');
 const simulation = require('../engine/simulation');
 const {
   checkPushAccess,
@@ -20,6 +23,51 @@ const {
   pushableUrl,
   sshUrlOf,
 } = require('../domains/workspace/workspace');
+
+// #738: a platform CLI's JSON answer, null when it failed or answered something else.
+function jsonOf(answer) {
+  if (!answer?.ok) return null;
+  try { return JSON.parse(String(answer.out)); } catch { return null; }
+}
+
+const ownerRepoOf = (repo) => /** @type {{ repo: string }} */ (forkSuggestion({ repo, push: false })).repo;
+
+// A hosted fork needs affirmative write access. Keep the offline flow for a locally configured upstream.
+function canAdoptFork(project) {
+  return project.pushAccess !== false && (!project.importUpstream || project.pushAccess === true);
+}
+
+// A folder import keeps its local origin until the person confirms Fork + PR: then upstream is the original and
+// origin the fork → the project's `fork`, or null with no original known. `git(args, cwd)` rejects on failure.
+async function adoptForkRemotes(project, git) {
+  const configured = await git(['remote', 'get-url', 'upstream'], project.folder).then((out) => String(out).trim(), () => '');
+  const upstream = configured || project.importUpstream;
+  if (!upstream) return null;
+  if (!configured) await git(['remote', 'add', 'upstream', upstream], project.folder);
+  if (project.source) await git(['remote', 'set-url', 'origin', project.repo], project.folder);
+  return { url: project.repo, upstream };
+}
+
+function importForkOffer(project, fallback = '') {
+  if (project.fork || project.onboarding?.finished || canAdoptFork(project)) return null;
+  const origin = Platforms.parseRepoUrl(project.repo)?.path || fallback;
+  const upstream = Platforms.parseRepoUrl(project.importUpstream)?.path;
+  return { status: 'suggested', repo: upstream || origin, ...(upstream && origin ? { origin } : {}) };
+}
+
+/** @param {string} repo @param {(provider: string, args: string[], opts: {timeout: number}) => Promise<any>} platformCli @param {{ readAccess: boolean }} options */
+async function repositoryImportInfo(repo, platformCli, { readAccess }) {
+  const e2e = simulation.simulationOnly() && ['0', '1'].includes(/** @type {string} */ (process.env.CRAFTORIO_E2E_REPO_PUSH));
+  const target = Platforms.parseRepoUrl(repo);
+  const platform = Platforms.projectPlatform({ repo }) || (e2e ? Platforms.platformOrDefault() : null);
+  if (!platform || (!target && !readAccess)) return null;
+  const name = platform.subgroups ? target?.path || '' : ownerRepoOf(repo);
+  const answer = await Promise.resolve().then(() => platformCli(platform.id, platform.repoInfoCommand(name, target?.host).args, { timeout: 5000 })).catch(() => null);
+  const info = jsonOf(answer);
+  const parent = platform.forkParentPath(info);
+  const upstream = target && parent !== target.path && /^[\w.-]+(?:\/[\w.-]+)+$/.test(parent || '') ? `https://${target.host}/${parent}` : null;
+  return { name, upstream, push: readAccess || upstream ? platform.parsePush(info) : undefined };
+}
 
 // #738: the simulated gh of an E2E run (features/steps/onboarding.steps.js): CRAFTORIO_E2E_REPO_PUSH=0|1 is
 // the imported repository's permissions.push, whatever its host (a local file:// one too); with it, the
@@ -103,11 +151,17 @@ function machinePushCheck(folder) {
 }
 
 module.exports = {
+  adoptForkRemotes,
+  canAdoptFork,
   E2E_LOGIN,
   e2ePlatformCli,
   e2eSetupGit,
   e2eSwitchToSsh,
   forkRemoteOf,
+  importForkOffer,
+  jsonOf,
   machinePushCheck,
+  ownerRepoOf,
+  repositoryImportInfo,
   transportOf,
 };

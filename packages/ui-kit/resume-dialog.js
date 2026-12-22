@@ -1,13 +1,27 @@
 /* global api */
 // Resume from step… (#74-#76, #112): the dialog that starts a finished, failed, cancelled or
 // interrupted run again from one of its steps (openResumeDialog, on window: the Run screen's
-// summary, the run lists, the run chat, Write & Review and the restart banner), canResume, and the
-// step fields the supervisor's resume card shares (resumeFields, resumeEffects).
+// summary, the run lists, the run chat, Write & Review and the restart banner), canResume, the
+// step fields the supervisor's resume card shares (resumeFields, resumeEffects), and resumeAsked (#691: a resume
+// that answers a question, a run already resumed or whose change already landed, asks it first).
 
 // Resume from step…: the owner restarts a finished, failed, cancelled or interrupted run from any
 // step, with no supervisor analysis (runs:resume, the channel the recommendations use too). The
 // service refuses a step past a human gate the run decided; every gate reached again asks again.
-const canResume = (r) => !!r && !r.current && !['running', 'pending', 'waiting'].includes(r.status);
+// #785: never an automatic retrospective (one model turn, started by Night watch): nothing for the owner to resume
+const canResume = (r) => !!r && !r.current && !r.automaticRetrospective && !['running', 'pending', 'waiting'].includes(r.status);
+
+// #691: runs:resume with `args` (its positional params); a run another run resumed already, or whose change already
+// landed, answers a question { confirm, title } instead of starting: asked here, and resumed again with `confirmed`
+// when the person says so. → the started run { runId }, or null when they say no.
+async function resumeAsked(args) {
+  const out = await api.resumeRun(...args);
+  if (!out?.confirm) return out;
+  if (!(await confirmDialog(out.title || t('kept_work_dialog.landed_title_resumed'), out.confirm, t('kept_work_dialog.landed_resume_anyway'), { tone: 'primary' }))) return null;
+  const full = [...args];
+  while (full.length < 7) full.push(undefined);
+  return api.resumeRun(...full, true);
+}
 
 // The step select and the instruction, shared by the dialog and the supervisor's resume card.
 // options: [{ id, label?, disabled? }]
@@ -158,9 +172,10 @@ async function openResumeDialog(runId, opts = {}) {
       // images pasted into the instruction (#130), for the first resumed step
       const images = await PasteImage.collect($('#resume-ins'));
       const inputs = resumeInputChanges(o);
-      const { runId } = await api.resumeRun(o.runId, sel.value, $('#resume-ins').value.trim() || undefined, o.mock || wantsSimulation(box), confirmGate, ...(images.length || inputs ? [images.length ? images : undefined] : []), ...(inputs ? [inputs] : []));
+      const started = await resumeAsked([o.runId, sel.value, $('#resume-ins').value.trim() || undefined, o.mock || wantsSimulation(box), confirmGate, ...(images.length || inputs ? [images.length ? images : undefined] : []), ...(inputs ? [inputs] : [])]);
+      if (!started) { msg.textContent = ''; yes.disabled = false; return; }
       closeModal('#resume-modal');
-      showRun(runId, { running: true });
+      showRun(started.runId, { running: true });
     } catch (e) {
       msg.className = 'small error';
       msg.textContent = errMsg(e);

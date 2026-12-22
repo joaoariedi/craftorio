@@ -1,18 +1,18 @@
 /* The Oracle (views/oracle/oracle.js): its dock on the Dashboard, its drawer on the other screens and
    the header button. Messages reuse .sup-wmsg, .sup-loading (style.css) and the .svc-* layout
    (views/supervisor/supervisor.css); card states use the shared .pill status styles. */
-/* the Home redesign (2026-11-28, the owner's choice): the dock open and small (340 px, 300 px on a narrower window);
-   under 860 px it goes under Home's content and the page scrolls (a phone) */
-#view-dashboard.oracle-docked { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: minmax(0, 1fr); gap: 20px; overflow: hidden; }
-#view-dashboard.oracle-docked > .home-main { overflow: auto; min-height: 0; width: 100%; }
-/* #255: Home's Analytics tab takes the whole width: no dock there (the Oracle is its drawer, as on the other screens) */
-#view-dashboard.oracle-docked.home-on-analytics { display: block; overflow: auto; }
-#view-dashboard.home-on-analytics > .oracle-dock { display: none; }
-@media (max-width: 1150px) { #view-dashboard.oracle-docked { grid-template-columns: minmax(0, 1fr) 300px; } }
-@media (max-width: 860px) {
-  #view-dashboard.oracle-docked { display: block; overflow: auto; }
-  #view-dashboard.oracle-docked > .home-main { overflow: visible; }
-  #view-dashboard.oracle-docked > .oracle-dock { margin-top: 20px; height: 460px; }
+/* Home uses the full width until the conversation takes the right column. */
+#view-dashboard.oracle-docked { display: grid; grid-template-columns: minmax(0, 1fr) var(--oracle-side-width); grid-template-rows: minmax(0, 1fr); gap: 0; padding: 0; scrollbar-gutter: auto; overflow: hidden; }
+#view-dashboard.oracle-docked:is(.oracle-dock-closed, .home-on-analytics) { grid-template-columns: minmax(0, 1fr); }
+#view-dashboard.oracle-docked > .home-main { overflow: auto; min-height: 0; min-width: 0; width: 100%; box-sizing: border-box; scrollbar-gutter: stable; padding: 22px 20px 28px 28px; }
+#view-dashboard > .oracle-dock { gap: 0; border: 0; border-left: 1px solid var(--border); border-radius: 0; }
+@media (max-width: 640px) {
+  #view-dashboard.oracle-docked > .home-main { padding: 16px; }
+}
+#view-dashboard.home-on-analytics > .oracle-dock, #view-dashboard > .oracle-dock.closed { display: none; }
+@media (max-width: 990px) {
+  #view-dashboard.oracle-docked:not(.home-on-analytics):not(.oracle-dock-closed) { grid-template-columns: minmax(0, 1fr); }
+  #view-dashboard.oracle-docked:not(.home-on-analytics):not(.oracle-dock-closed) > .home-main { display: none; }
 }
 .oracle-intro p { margin: 0 0 8px; line-height: 1.5; }
 .oracle-intro-more summary { cursor: pointer; min-height: 24px; display: flex; align-items: center; }
@@ -30,8 +30,8 @@
 .oracle-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* #183: beside a gate (the drawer opened from it): no backdrop, the screen narrows to stay answerable */
-:root { --oracle-side-width: min(520px, 42vw); }
-.oracle-drawer.side { width: var(--oracle-side-width); }
+:root { --oracle-side-width: clamp(372px, 30vw, 490px); }
+.shell > .oracle-drawer { width: var(--oracle-side-width); max-width: 100%; }
 .shell.oracle-side > .content { margin-right: var(--oracle-side-width); }
 .oracle-context:empty { display: none; }
 .oracle-context-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 4px 2px 10px; border: 1px solid rgba(124,156,255,.45); border-radius: 99px; background: rgba(124,156,255,.12); font-size: 12px; }
@@ -129,3 +129,49 @@
 .oracle-night-form .field { margin-bottom: 8px; }
 .oracle-night-form input[type="datetime-local"] { width: 220px; }
 .oracle-night-form .row { gap: 6px; }
+
+.oracle-switch { display: flex; flex: none; gap: 22px; padding: 0 20px; border-bottom: 1px solid var(--border); }
+.oracle-switch button { font: inherit; font-weight: 600; color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 7px 0 11px; cursor: pointer; }
+.oracle-switch button[aria-pressed=true] { color: var(--text); border-color: var(--accent); }
+.oracle-switch button:hover { color: var(--text); }
+.oracle-counter:not(:empty) { margin-left: 6px; padding: 2px 6px; background: var(--panel-2); color: var(--accent); border-radius: var(--radius); font-size: 12px; }
+.oracle-news-list { min-width: 0; min-height: 0; padding: 16px; overflow: auto; overflow-wrap: anywhere; }
+.oracle-news-list .sup-wmsg { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: 12px 0; }
+.oracle-news-list .oracle-wake button { white-space: normal; overflow-wrap: anywhere; }
+.oracle-head.drawer-head { padding: 13px 18px; border: none; }
+.oracle-head .oracle-title { font-size: 16px; }
+.oracle-head .oracle-avatar { width: 30px; height: 30px; margin-inline: -2px; }
+.oracle-head .oracle-cut { font-size: 12px; }
+.oracle-body .oracle-log { min-width: 0; overflow-wrap: anywhere; }
+.oracle-log .agent-chat-msg, .oracle-log .sup-wmsg, .oracle-log .oracle-md { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.oracle-log .oracle-msg { border: none; padding: 8px 0; background: transparent; line-height: 1.55; }
+.oracle-log .sup-wmsg.user { margin-left: auto; max-width: 92%; padding: 10px 14px; border: none; border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+.oracle-body.drawer-body { scrollbar-gutter: auto; padding: 10px 18px 16px; }
+.oracle-body .svc-form {
+  display: grid; grid-template-columns: 26px 26px 1fr 28px; grid-template-rows: auto 28px;
+  align-items: center; gap: 6px; padding: 8px 11px; flex: none;
+  background: var(--bg); border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+.oracle-body .svc-form .oracle-clip, .oracle-body .svc-form .voice-mic {
+  position: static; grid-row: 2; width: 26px; height: 26px; padding: 4px; color: var(--muted);
+}
+.oracle-body .svc-form .oracle-clip { grid-column: 1; }
+.oracle-body .svc-form .voice-mic { grid-column: 2; }
+.oracle-body .svc-form :is(.oracle-clip,.voice-mic) svg { width: 16px; height: 16px; }
+.oracle-body .svc-form .voice-mic[data-state="recording"] { color: white; }
+.oracle-body .svc-form .oracle-clip:hover { color: var(--text); }
+.oracle-body .oracle-input::placeholder { color: var(--muted); opacity: 1; }
+.oracle-budget .svc-note[style*="--oracle-spent"]::before { content: ""; display: inline-block; width: 52px; height: 4px; vertical-align: middle; border-radius: 2px; margin-right: 6px; background: linear-gradient(to right,var(--accent) var(--oracle-spent),var(--border) var(--oracle-spent)); }
+@media (min-width: 991px) {
+  #view-dashboard.oracle-docked.oracle-wide:not(.oracle-dock-closed):not(.home-on-analytics) { grid-template-columns: minmax(0, 1fr) min(680px, 68%); }
+  .oracle-expand[aria-pressed="true"] { color: var(--accent); }
+}
+@media (max-width: 990px) { .oracle-expand { display: none; } }
+.oracle-body .svc-form:focus-within { border-color: var(--accent); }
+.oracle-body .svc-form .oracle-input { border: none; background: transparent; grid-column: 1 / -1; grid-row: 1; width: 100%; resize: none; padding: 0; height: 40px; min-height: 40px; font: inherit; font-size: 13px; line-height: 20px; }
+.oracle-body .oracle-send { display: grid; place-items: center; grid-column: 4; grid-row: 2; width: 28px; min-width: 28px; height: 28px; padding: 0; border-radius: 8px; }
+.oracle-budget { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
+.oracle-budget .svc-note { margin: 0; font-size: 12px; }
+.oracle-status .badge { font: inherit; font-size: 11px; background: transparent; color: var(--muted); border: none; }
+.oracle-log .oracle-md details { padding: 8px 0; border-top: 1px solid var(--border); }
+.oracle-log .oracle-md summary { cursor: pointer; color: var(--accent); font-weight: 600; }

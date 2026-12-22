@@ -177,7 +177,7 @@
         {"se":{"testes":["nenhum"]},"recomenda":"mostra","porque":"Porque o projeto não tem testes: só [você confere|vocês conferem] cada mudança."},
         {"se":{"@ambiente":["nao"],"publica":["clientes"]},"recomenda":"mostra","porque":"Porque o que entra na `{main}` já vai para os clientes."},
         {"se":{"testes":["poucos"]},"recomenda":"mostra","porque":"Porque o projeto tem poucos testes: vale olhar antes."},
-        {"se":{"@como":["time"],"ci":["pr"],"testes":["tem","tem-e2e"]},"recomenda":"duvida","porque":"Porque há testes, o CI roda em cada pull request e alguém do time aprova."},
+        {"se":{"@como":["time"],"ci":["pr"],"testes":["tem","tem-e2e"]},"recomenda":"mostra","porque":"Há testes e CI, mas nada mostra quem faz o merge aqui: uma pessoa olha antes."},
         {"se":{"@como":["sozinho"],"@ambiente":["branch","local"],"develop":["sim"],"testes":["tem","tem-e2e"]},"recomenda":"duvida","porque":"Porque há testes, e a mudança cai na `{teste}`, que é para testar."},
         {"recomenda":"mostra","porque":"Para começar. Dá para soltar mais depois."}
       ] }

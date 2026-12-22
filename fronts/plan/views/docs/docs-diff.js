@@ -13,12 +13,15 @@
 
   // past this many token pairs a section is shown as removed then added (no word diff)
   const MAX_PAIRS = 250000;
+  const model = () => (typeof module === 'object' && module.exports ? require('@craftorio/shared/doc-model') : root.DocModel);
 
   // [{ op: '=' | '+' | '-', text }]: the words (and the spaces between them) of a and b, longest
   // common subsequence, neighbouring parts of the same op joined
   function words(a, b) {
-    const x = String(a || '').split(/(\s+)/).filter(Boolean);
-    const y = String(b || '').split(/(\s+)/).filter(Boolean);
+    // Keep punctuation separate so adding a period does not mark the entire word.
+    const tokens = /[\p{L}\p{M}\p{N}_]+|\s+|[^\s\p{L}\p{M}\p{N}_]/gu;
+    const x = String(a || '').match(tokens) || [];
+    const y = String(b || '').match(tokens) || [];
     const out = [];
     const push = (op, text) => {
       const last = out[out.length - 1];
@@ -32,10 +35,7 @@
     }
     const n = x.length;
     const m = y.length;
-    const lcs = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-    for (let i = n - 1; i >= 0; i -= 1) {
-      for (let j = m - 1; j >= 0; j -= 1) lcs[i][j] = x[i] === y[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-    }
+    const lcs = model().lcsTable(x, y); // #858 the same table as the writer's selection answer (DocModel.alignRows)
     let i = 0;
     let j = 0;
     while (i < n && j < m) {

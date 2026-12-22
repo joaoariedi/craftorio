@@ -27,5 +27,6 @@ Feature: Installing a repository's dependencies without running their scripts
     Given the app is open
     When I start a simulated run with the task "Add a /health endpoint"
     Then the run is running
-    When I open the run's "Events" tab
+    When I open the run's "Diagnostics" tab
+    And I expand "Technical events" in Diagnostics
     Then the run's events name the commands it runs from the repository, including "npm"

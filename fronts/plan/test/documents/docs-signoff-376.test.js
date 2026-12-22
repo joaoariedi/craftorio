@@ -11,8 +11,6 @@
 //
 // preview({ issues, language, epic, stage, roadmap, repo? }) keeps #331's fields and gains:
 //   - heading: "Ao aceitar, estas issues serão criadas" (en "When you accept, these issues will be created");
-//   - languages: [{ id, label, on }] the issues' language toggle, Portuguese FIRST: [{ id: 'pt-BR', label:
-//     'Português' }, { id: 'en', label: 'Inglês' }] (en UI: 'Portuguese', 'English'), `on` the one equal to `language`;
 //   - repo: the project's repository as "owner/name" from its URL (https://github.com/o/r, …/r.git,
 //     git@github.com:o/r.git → "o/r"); '' without one;
 //   - each row gains `status`: "será criada" (en "will be created"), a skipped one "não será criada: <skip>" (en "will
@@ -45,16 +43,9 @@
 //   single PR") stays 'together'. (Review of #376, round 6, after the rebase on main e32ccd72d.)
 //
 // Page part (create(ctx), as docs-signoff-page-331.test.js drives it), in a pt-BR interface:
-//   (the testids follow the #376 E2E steps already in fronts/plan/features/steps/docs.steps.js: the heading a role
-//   heading, each row's state in data-testid="signoff-row-state", its repository in "signoff-row-repo", the creating
-//   line's role="progressbar" with aria-valuemax = the issues' count)
-//   - html(o) of the plan's approval gate: the preview (data-testid="signoff-preview") holds the heading, each row's
-//     status (the repository shown there is asserted on the whole page, renderer-docs-signoff-376) and the language group
-//     (data-testid="signoff-language") whose FIRST button is data-docs-signoff-lang="pt-BR", aria-pressed="true", when
-//     the UI is pt-BR (window.I18n.getLanguage()) and no setting says otherwise;
-//   - o.score (the review's score docs.js keeps on the open document) → an element data-testid="signoff-score" in the
-//     preview whose text is scoreBand's label ("nota 9,7 · Pronto para aceitar");
-//   - after choose(o) and until the record has its result: html(o) is the creating state (data-testid=
+//   - Only an approved plan has a preview. Its label, epic and numbered rows identify the proposed issues.
+//   - The score belongs to the review, not the issue list.
+//   - After createIssues(o) and until the record has its result: html(o) is the creating state (data-testid=
 //     "signoff-creating") with "Criando as issues…", the progress ("0 de 2" while the record reports none) and the
 //     rows' statuses ("criando…" first, "na vez" after), never '';
 //   - choose(o) sends choices { epic, stage, language, execution }: execution = executionMode of the plan's source and
@@ -117,12 +108,12 @@ const base = (lang, over = {}) => ({ issues: stepsIn(lang), language: lang, epic
 
 // ---- 1. the preview's heading ----------------------------------------------------------------------
 
-test('#376 preview: the heading reads "Ao aceitar, estas issues serão criadas"', () => {
-  assert.equal(load('pt-BR').preview(base('pt-BR')).heading, 'Ao aprovar, estas issues serão criadas'); // #566: "aceitar" became "aprovar"
+test('#376 preview: the heading reads "Estas issues serão criadas"', () => {
+  assert.equal(load('pt-BR').preview(base('pt-BR')).heading, 'Estas issues serão criadas'); // #746: the preview comes after the approve
 });
 
-test('#376 preview (en): the heading reads "When you accept, these issues will be created"', () => {
-  assert.equal(load('en').preview(base('en')).heading, 'When you approve, these issues will be created'); // #566: "accept" became "approve"
+test('#376 preview (en): the heading reads "These issues will be created"', () => {
+  assert.equal(load('en').preview(base('en')).heading, 'These issues will be created'); // #746: the preview comes after the approve
 });
 
 // ---- 5. each row says whether it will be created, and the repository -------------------------------
@@ -149,21 +140,10 @@ test('#376 preview: the repository the issues go to, as owner/name', () => {
   assert.equal(S.preview(base('pt-BR')).repo, '');
 });
 
-// ---- 4. the language toggle: Português first --------------------------------------------------------
-
-test('#376 preview: the language toggle lists Português first, then Inglês, the chosen one on', () => {
-  const S = load('pt-BR');
-  const v = S.preview(base('pt-BR'));
-  assert.equal((v.languages || []).length, 2, 'preview has no `languages` (two options)');
-  assert.deepEqual(Array.from(v.languages, (l) => l.id), ['pt-BR', 'en']);
-  assert.deepEqual(Array.from(v.languages, (l) => l.label), ['Português', 'Inglês']);
-  assert.deepEqual(Array.from(v.languages, (l) => !!l.on), [true, false]);
-  assert.deepEqual(Array.from(S.preview(base('pt-BR', { language: 'en' })).languages, (l) => !!l.on), [false, true]);
-});
-
-test('#376 preview (en): Portuguese first, then English', () => {
-  const v = load('en').preview(base('en'));
-  assert.deepEqual(Array.from(v.languages || [], (l) => l.label), ['Portuguese', 'English']);
+// ---- 4. Issue titles follow the project language regardless of UI language.
+test('#376 preview: the configured language selects the titles in either interface', () => {
+  assert.equal(load('pt-BR').preview(base('pt-BR', { language: 'en' })).rows[1].title, 'Summary calculations');
+  assert.equal(load('en').preview(base('en', { language: 'pt-BR' })).rows[1].title, 'Contas do resumo');
 });
 
 test('#376 defaultLanguage: Português for a pt-BR interface, English otherwise', () => {
@@ -323,35 +303,42 @@ async function shown(o, api = API) {
   return { p, html: String(p.view.html(o)) };
 }
 
-test('#376 page: the preview carries the heading and each row\'s state (signoff-row-state) "será criada"', async () => {
+// #746 the preview is the approved plan's (no gate: approving only saved it), "Criar issues" its main button
+const approved = (over = {}) => ({ doc: 'plan', item: ITEM, runId: null, gate: null, data: { status: 'accepted', source: { file: `docs/work/${ITEM}/plan.md`, markdown: PLAN } }, ...over });
+
+test('#746 page: the plan\'s gate shows no preview (approving only saves the plan)', async () => {
   const { html } = await shown(gate());
+  assert.equal(/data-testid="signoff-preview"/.test(html), false, `preview at the gate: ${textOf(html)}`);
+});
+
+test('#376 #746 the approved plan previews both pending issues in order under their epic', async () => {
+  const { html } = await shown(approved());
+  assert.match(html, /data-testid="signoff-preview"[^>]*aria-label="Issues do plano"/);
+  assert.match(html, /data-testid="signoff-epic"[^>]*>Resumo do mês</);
+  // #797 each row's closed "What the issue says" (its body) left out: the row's own words
+  const rows = Array.from(html.matchAll(/<li[^>]*data-testid="signoff-issue"[^>]*>([\s\S]*?)<\/li>/g), (m) => textOf(m[1].replace(/<details[\s\S]*?<\/details>/g, '')));
+  assert.deepEqual(rows, ['01 Summary calculations', '02 Docs and version']);
+  assert.doesNotMatch(html, /signoff-done|signoff-issue-label/);
+});
+
+test('#376 page: the preview asks no language question and omits the step hint', async () => {
+  const { html } = await shown(approved());
+  assert.match(html, /data-testid="signoff-issue-title"/);
+  assert.doesNotMatch(html, /signoff-language|data-docs-signoff-lang|Uma issue por passo|Escrever as issues em/);
+});
+
+test('#376 page: the issue preview keeps the review score in the review only', async () => {
+  const { html } = await shown(approved({ score: 9.7 }));
   assert.match(html, /data-testid="signoff-preview"/);
-  const text = textOf(html);
-  assert.ok(text.includes('Ao aprovar, estas issues serão criadas'), `preview text: ${text}`); // #566: "aceitar" became "aprovar"
-  const states = Array.from(html.matchAll(/<[^>]*data-testid="signoff-row-state"[^>]*>([\s\S]*?)<\/[a-z]+>/g), (m) => textOf(m[1]));
-  assert.deepEqual(states, ['será criada', 'será criada']);
+  assert.doesNotMatch(html, /signoff-score|nota 9,7|Pronto para aprovar/);
 });
 
-test('#376 page: a pt-BR interface opens the toggle on Português, its first button', async () => {
-  const { html } = await shown(gate());
-  const group = /data-testid="signoff-language"[\s\S]*?<\/div>/.exec(html)?.[0] || '';
-  assert.notEqual(group, '', 'no language group (signoff-language)');
-  const buttons = Array.from(group.matchAll(/<button[^>]*>/g), (m) => m[0]);
-  assert.deepEqual(buttons.map((b) => /data-docs-signoff-lang="([^"]*)"/.exec(b)?.[1]), ['pt-BR', 'en']);
-  assert.deepEqual(buttons.map((b) => /aria-pressed="([^"]*)"/.exec(b)?.[1]), ['true', 'false']);
-});
-
-test('#376 page: the review\'s score as "nota 9,7 · Pronto para aceitar" in the sign-off', async () => {
-  const { html } = await shown(gate({ score: 9.7 }));
-  const band = /<[^>]*data-testid="signoff-score"[^>]*>([\s\S]*?)<\/[a-z]+>/.exec(html)?.[1] || '';
-  assert.notEqual(band, '', 'no signoff-score element');
-  assert.equal(textOf(band), 'nota 9,7 · Pronto para aprovar'); // #566: "aceitar" became "aprovar"
-});
-
-test('#376 page: between the accept and the issues, "Criando as issues…" with the progress, never empty', async () => {
-  const { p } = await shown(gate());
-  await p.view.choose(gate());
-  const html = String(p.view.html(gate()));
+test('#376 page: between "Criar issues" and the issues, "Criando as issues…" with the progress, never empty', async () => {
+  const api = { ...API, createBacklogIssue: () => new Promise(() => {}) }; // the epic's call still on its way
+  const { p } = await shown(approved(), api);
+  p.view.createIssues(approved());
+  await flush();
+  const html = String(p.view.html(approved()));
   assert.notEqual(html.trim(), '', 'the sign-off area is empty while the issues are created');
   assert.match(html, /data-testid="signoff-creating"/);
   const text = textOf(html);
@@ -390,30 +377,60 @@ test('#376 page: a plan with no issue to create never shows "Criando as issues�
   assert.equal(textOf(html).includes('0 de 0'), false, `creating text: ${textOf(html)}`);
 });
 
-test('#376 page: the run ends without a result (live: false): the page renders again and leaves the creating state', async () => {
-  const api = { ...API, planSignoff: async () => ({ live: false }) };
+test('#746 page: approving the plan only keeps the choices (stage none): no creating state, nothing read again', async () => {
+  const chosen = [];
+  const api = { ...API, choosePlanSignoff: async (runId, choices) => { chosen.push(choices); return {}; } };
   const { p } = await shown(gate(), api);
   await p.view.choose(gate());
-  assert.match(String(p.view.html(gate())), /data-testid="signoff-creating"/, 'no creating state right after the accept');
-  const before = p.renders.count;
-  for (let i = 0; i < 3 && p.timers.length; i += 1) { await p.timers.shift()(); await flush(); }
-  assert.ok(p.renders.count > before, 'the page was not rendered again once the run ended without the issues');
-  assert.equal(/data-testid="signoff-creating"/.test(String(p.view.html(gate()))), false, 'still "Criando as issues…" after the run ended');
+  assert.equal(chosen.length, 1);
+  assert.equal(chosen[0].stage, 'none');
+  assert.equal(/data-testid="signoff-creating"/.test(String(p.view.html(gate()))), false, 'creating state after the approve');
+  assert.equal(p.timers.length, 0, 'the record is polled after the approve');
 });
 
-test('#369/#376 page: the request of an accepted plan with no run carries the plan\'s execution mode', async () => {
-  const accepted = (markdown) => ({ doc: 'plan', item: ITEM, runId: null, gate: null, data: { status: 'accepted', source: { file: `docs/work/${ITEM}/plan.md`, markdown } } });
-  const asked = async (markdown) => {
-    const p = page(API);
-    const o = accepted(markdown);
-    p.view.html(o);
-    await flush();
-    return String(p.view.request(o) || '');
+test('#746 page: a failed "Criar issues" leaves the creating state and says why', async () => {
+  const { p } = await shown(approved(), { ...API, createBacklogIssue: async () => { throw new Error('boom'); } });
+  await p.view.createIssues(approved());
+  assert.equal(/data-testid="signoff-creating"/.test(String(p.view.html(approved()))), false, 'still "Criando as issues…" after the failure');
+  assert.match(String(p.view.html(approved())), /data-testid="signoff-preview"/, 'the preview comes back for another try');
+});
+
+test('#746 page: "Criar issues" calls backlog:create-issue for the epic, then each step with its parent and key', async () => {
+  const calls = [];
+  let n = 0;
+  const createBacklogIssue = async (projectId, title, body, labels, parent, stage, key) => {
+    calls.push({ projectId, title, labels: [...(labels || [])], parent, stage, key });
+    n += 1;
+    return { issues: [{ number: n, title, key, local: true }] };
   };
-  const together = await asked(PLAN_ONE_PR);
-  assert.match(together, /execution: together/, `request: ${together}`);
-  const each = await asked(PLAN_PER_STEP);
-  assert.match(each, /execution: each/, `request: ${each}`);
-  const silent = await asked(PLAN);
-  assert.match(silent, /execution: together/, `request: ${silent}`);
+  const { p } = await shown(approved(), { ...API, createBacklogIssue });
+  await p.view.createIssues(approved());
+  assert.equal(calls[0].title, 'Resumo do mês');
+  assert.deepEqual(calls.map((c) => [c.labels.join(','), c.parent, c.stage, c.key]), [
+    ['epic', null, null, `${ITEM}/epic`],
+    ['enhancement', 1, null, `${ITEM}/1`],
+    ['enhancement', 1, null, `${ITEM}/2`],
+  ]);
+  assert.match(calls[1].title, /^Resumo do mês: /);
+  const done = textOf(p.view.html(approved()));
+  assert.ok(done.includes('L-2') && done.includes('L-3'), `done state: ${done}`);
+});
+
+test('guided plan preview uses the Spec and counts each named file once, then shows saved local numbers', async () => {
+  const markdown = '## Files that change\n- `src/a.js`\n- `src/b.js`\n## Order of work\n1. **Summary (R1).** Edit `src/a.js` and test `src/a.js`.';
+  const o = approved({ showPlanIssues: true });
+  o.data.source.markdown = markdown;
+  const api = { ...API, readDoc: async () => ({ source: { markdown: '## Requirements\n- **R1.** Show the summary.' } }),
+    getBacklog: async () => ({ projectId: PROJECT, local: true, issues: [] }) };
+  const { html } = await shown(o, api);
+  assert.match(html, /R1 · Show the summary/);
+  assert.match(html, /1 arquivo previsto</);
+  assert.match(html, /2 arquivos previstos no plano/);
+  assert.doesNotMatch(html, /docs-issue-po/);
+  const result = { created: [{ number: 31, local: true, title: 'Summary' }], epic: { number: 30, local: true, title: 'Resumo do mês' }, stage: null };
+  const saved = await shown(o, { ...api, planSignoff: async () => ({ live: false, result }) });
+  assert.match(saved.html, /data-testid="signoff-done"/);
+  assert.match(saved.html, /L-31/);
+  assert.match(saved.html, /data-testid="docs-put-in-stage"/);
+  assert.match(saved.html, /data-testid="docs-roadmap-later"/);
 });

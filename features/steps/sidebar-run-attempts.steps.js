@@ -5,14 +5,12 @@
 // display-names.steps.js, fronts/build/features/steps/run.steps.js and roadmap.steps.js.
 // Locators are the sidebar's existing ids, classes and data-testid only (skills/ui-conventions).
 //
-// What the sidebar exposes (the renderer's contract for these steps, NEW in #199):
-// - a card: `.nav-run-item` in #nav-runs with data-run = the latest attempt's run id; its class
-//   st-<state> says that attempt's state (st-active: running, st-failed, st-waiting…);
+// The card's data-rq carries the latest attempt's run ID. Its data-kind identifies the queue group.
 // - data-testid="nav-run-attempt": the card's attempt chip, only from attempt 2, reading "attempt N"
 //   (pt-BR "tentativa N");
 // - data-testid="nav-run-attempts": the card's fold / unfold control (a <summary> or a button);
-// - each earlier attempt: class `nav-run-attempt`, data-testid="nav-run-earlier", data-run = its run
-//   id, showing its state ("Failed"), when, and why it failed; a click opens that run.
+// - data-testid="nav-run-earlier" shows the state, time and reason for the attempt in data-rq-earlier.
+//   Clicking it opens that run.
 // The chip, the control and the earlier attempts are inside the card element or inside its wrapper
 // (the direct child of #nav-runs that holds the card).
 //
@@ -42,9 +40,9 @@ const roadmapFile = (e2e) => path.join(e2e.scratch, 'workspace', 'backlog', `${e
 const titleOf = (x) => x.issues?.[0]?.title || x.title || '';
 
 // the sidebar's card of a run (exact id), and the card with what belongs to it
-const card = (page, runId) => page.locator(`#nav-runs .nav-run-item[data-run="${runId}"]`);
-const cardGroup = (page, runId) => page.locator(`#nav-runs > :is(.nav-run-item[data-run="${runId}"], :has(.nav-run-item[data-run="${runId}"]))`).first();
-const earlier = (page, runId, fragment) => cardGroup(page, runId).locator(`[data-testid="nav-run-earlier"].nav-run-attempt[data-run$="${fragment}"]`);
+const card = (page, runId) => page.getByTestId('run-queue-sidebar-item').and(page.locator(`[data-rq="${runId}"]`));
+const cardGroup = (page, runId) => page.locator(`#nav-runs > :is([data-rq="${runId}"], .nav-run-group:has([data-rq="${runId}"]))`);
+const earlier = (page, runId, fragment) => cardGroup(page, runId).getByTestId('nav-run-earlier').and(page.locator(`[data-rq-earlier$="${fragment}"]`));
 
 function editRoadmap(e2e, fn) {
   const file = roadmapFile(e2e);
@@ -130,7 +128,7 @@ Then('the sidebar lists the roadmap item {string} as one card, the card of its n
   const latest = runIdOf(e2e, title);
   await expect(card(page, latest)).toHaveCount(1, { timeout: LOAD_TIMEOUT });
   await expect(card(page, latest)).toBeVisible();
-  await expect(page.locator(`#nav-runs .nav-run-item[data-run="${e2e.attemptsItem.failed}"]`)).toHaveCount(0);
+  await expect(card(page, e2e.attemptsItem.failed)).toHaveCount(0);
 });
 
 Then('the sidebar card of {string} shows the attempt chip {string}', async ({ e2e }, name, text) => {
@@ -140,7 +138,7 @@ Then('the sidebar card of {string} shows the attempt chip {string}', async ({ e2
 });
 
 Then('the sidebar card of {string} shows that its run is running', async ({ e2e }, name) => {
-  await expect(card(e2e.window, runIdOf(e2e, name))).toHaveClass(/\bst-active\b/, { timeout: LOAD_TIMEOUT });
+  await expect(card(e2e.window, runIdOf(e2e, name))).toHaveAttribute('data-kind', 'live', { timeout: LOAD_TIMEOUT });
 });
 
 When('I unfold the sidebar card of {string}', async ({ e2e }, name) => {
@@ -165,8 +163,8 @@ Then('the sidebar lists the run {string} as its own card, reading {string}', asy
   const id = runIdOf(e2e, fragment);
   await expect(card(page, id)).toHaveCount(1, { timeout: LOAD_TIMEOUT });
   await expect(card(page, id)).toBeVisible();
-  await expect(card(page, id)).toHaveClass(/\bst-failed\b/);
-  await expect(card(page, id).locator('.nav-run-at')).toHaveText(label);
+  await expect(card(page, id)).toHaveAttribute('data-kind', 'failure');
+  await expect(card(page, id)).toContainText(label);
 });
 
 Then('the sidebar card of {string} shows no attempt chip and nothing to unfold', async ({ e2e }, name) => {

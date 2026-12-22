@@ -128,11 +128,12 @@ for (const mode of ['remote', 'fork']) {
   });
 }
 
+// #690: then push_main, which pushes when the project's push_after_merge is on
 test('#130 refactor.yaml (local): an approved review and review_blocked\'s Approve still merge locally', () => {
   const wf = refactorWf();
   const review = landing(stepOf(wf, 'review'), scope('local', { output: APPROVED_REVIEW }));
   const blocked = landing(stepOf(wf, 'review_blocked'), scope('local', { approved: true, rejected: false }));
-  assert.deepEqual([review.merge, review.goto, blocked.merge, blocked.goto], ['local', 'end', 'local', 'end']);
+  assert.deepEqual([review.merge, review.goto, blocked.merge, blocked.goto], ['local', 'push_main', 'local', 'push_main']);
 });
 
 test('#130 refactor.yaml: review_blocked is a human_approval gate in every mode', () => {

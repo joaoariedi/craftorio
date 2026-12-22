@@ -55,10 +55,10 @@ const EXAMPLES = [
     options: {
       changes: 'remote', test_environment: 'none', work_branch: 'main', when_release: 'decide', promote: 'direct',
       release_candidate: 'off', release: 'milestone', publisher: 'automation', test_order: 'after', ask_first: 'none',
-      push: 'yes', ai_merge: 'ask_when_unsure',
+      push: 'yes', ai_merge: 'see_first',
     },
     hidden: ['ask_first', 'delivery', 'promote', 'push', 'source'],
-    settings: { mode: 'remote', releaseBranch: 'main', baseBranch: 'main', release: 'milestone', auto_merge: { enabled: true } },
+    settings: { mode: 'remote', releaseBranch: 'main', baseBranch: 'main', release: 'milestone', auto_merge: { enabled: false } },
   },
   {
     id: 'time-previa',
@@ -69,10 +69,10 @@ const EXAMPLES = [
     options: {
       changes: 'remote', test_environment: 'preview', work_branch: 'main', when_release: 'each', promote: 'direct',
       release_candidate: 'off', release: 'per-merge', publisher: 'ai', test_order: 'after', ask_first: 'none',
-      push: 'no', ai_merge: 'ask_when_unsure',
+      push: 'no', ai_merge: 'see_first',
     },
     hidden: ['ask_first', 'delivery', 'promote', 'publisher', 'push', 'release_candidate', 'source'],
-    settings: { mode: 'remote', releaseBranch: 'main', baseBranch: 'main', release: 'per-merge', auto_merge: { enabled: true } },
+    settings: { mode: 'remote', releaseBranch: 'main', baseBranch: 'main', release: 'per-merge', auto_merge: { enabled: false } },
   },
   {
     id: 'ambiente',
@@ -84,10 +84,10 @@ const EXAMPLES = [
     options: {
       changes: 'remote', test_environment: 'branch', work_branch: 'stage', when_release: 'decide', promote: 'direct',
       release_candidate: 'off', release: 'milestone', publisher: 'automation', test_order: 'after', ask_first: 'marked',
-      push: 'yes', ai_merge: 'ask_when_unsure',
+      push: 'yes', ai_merge: 'see_first',
     },
     hidden: ['delivery', 'push', 'source'],
-    settings: { mode: 'remote', releaseBranch: 'main', baseBranch: 'stage', release: 'milestone', auto_merge: { enabled: true }, ask_first: 'marked' },
+    settings: { mode: 'remote', releaseBranch: 'main', baseBranch: 'stage', release: 'milestone', auto_merge: { enabled: false }, ask_first: 'marked' },
   },
   {
     id: 'git-flow',
@@ -99,10 +99,10 @@ const EXAMPLES = [
     options: {
       changes: 'remote', test_environment: 'local', work_branch: 'develop', when_release: 'decide', promote: 'release-branch',
       release_candidate: 'on', release: 'rc-stable', publisher: 'automation', test_order: 'after', ask_first: 'none',
-      push: 'yes', ai_merge: 'ask_when_unsure',
+      push: 'yes', ai_merge: 'see_first',
     },
     hidden: ['ask_first', 'delivery', 'push', 'source'],
-    settings: { mode: 'remote', releaseBranch: 'main', baseBranch: 'develop', release: 'rc-stable', auto_merge: { enabled: true } },
+    settings: { mode: 'remote', releaseBranch: 'main', baseBranch: 'develop', release: 'rc-stable', auto_merge: { enabled: false } },
   },
   {
     id: 'fork',
@@ -113,7 +113,8 @@ const EXAMPLES = [
     options: {
       changes: 'fork', test_environment: 'none', work_branch: 'main', when_release: 'milestone', promote: 'direct',
       release_candidate: 'on', release: 'rc-stable', publisher: 'automation', test_order: 'before', ask_first: 'none',
-      push: 'yes', ai_merge: 'see_first',
+      // #865: no push access, never a push after the merge (hidden here, its recommended option still reads it)
+      push: 'no', ai_merge: 'see_first',
     },
     hidden: ['ask_first', 'delivery', 'promote', 'publisher', 'push', 'release_candidate', 'source', 'test_environment', 'when_release'],
     settings: { mode: 'fork', releaseBranch: 'main', baseBranch: 'main', release: 'rc-stable', auto_merge: { enabled: false } },

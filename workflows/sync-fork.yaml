@@ -17,6 +17,8 @@
 #   - approve_sync (you): the commits brought in, the release tags crossed, the conflicts and the test result.
 #     Approve lands it: Local merges into the local <base> and pushes the fork's <base> (push_main pushes to
 #     origin, the fork); Remote opens a pull request on the fork. Reject lands nothing: the branch is kept.
+#     A local merge that conflicts goes to resolve_merge; its resolution runs the suite again and comes back to
+#     approve_sync (#671), never merged as it is.
 #   - The merge commit is never rebased: the suite step and every `merge: local` have keep_merges (a local
 #     <base> that moved meanwhile is merged into the branch); the suite's base check stays on.
 #   - Never pushes to upstream: the original is only fetched.
@@ -89,7 +91,7 @@ providers:
     skill_args: ["--add-dir", "{{ skill_dir }}"]
 
 x-tools:
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:go, bash:mvn, bash:gradle, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   vcs: &vcs [bash:git, bash:gh, bash:glab]
 
 defaults:
@@ -266,7 +268,7 @@ steps:
       {% if vars.push_rejected and (vars.push_rejected_after or '') == (action_error.at if action_error else '') %}Branch `{{ steps.develop.output.branch }}` was merged into the local `{{ inputs.base_branch }}`, but pushing it to
       the fork was rejected: origin/{{ inputs.base_branch }} moved during the sync (#370). The engine fetched it and put the
       local {{ inputs.base_branch }} back on origin/{{ inputs.base_branch }} (`{{ vars.push_rejected }}`); your branch still has every commit.
-      Bring the sync onto it as below (`git merge {{ inputs.base_branch }}`): the engine merges and pushes again.
+      Bring the sync onto it as below (`git merge {{ inputs.base_branch }}`): the suite runs on it, then the owner approves it again.
       {% else %}Merging branch `{{ steps.develop.output.branch }}` (it carries the merge of the original's
       `{{ inputs.base_branch }}`) into the local `{{ inputs.base_branch }}` failed:
       {{ action_error.message if action_error else 'unknown error' }}
@@ -278,14 +280,15 @@ steps:
       If it is anything you cannot fix on your branch (e.g. uncommitted changes where
       {{ inputs.base_branch }} is checked out: the owner's work, do not touch it), change nothing and
       answer blocked: true with the reason.
+    # #671: the resolved merge is never landed as it is: the suite runs on it, then you approve it again with
+    # its result (approve_sync merges, keep_merges)
     transitions:
       - when: "output.blocked"
         goto: merge_blocked
       - when: "output.resolved"
-        merge: local
-        keep_merges: true
-        goto: push_main
-        on_error: merge_blocked
+        goto: suite
+        max_visits: 3
+        on_exhausted: merge_blocked
       - when: "true"
         goto: merge_blocked
   - id: merge_blocked
@@ -306,7 +309,8 @@ steps:
   # ============================ REMOTE MODE ==================================
   # the pull request on the fork (origin), with no CI wait; a conflict goes to the developer. Its own prompt:
   # the fragment's targets the original in Fork + PR and the default repository otherwise (often the original
-  # in a fork's clone)
+  # in a fork's clone). #621: not a draft, the one exception: the suite ran whole here (suite) and the run ends at this
+  # step, so nothing would mark it ready
   - id: pr_open
     fragment: pr-pipeline
     agent: ci_pusher
