@@ -24,7 +24,8 @@ wait:
   grace: 10m                               # no check registered this long after the agent's last turn: ask it
 ```
 
-- `pr_checks`: running checks → poll again; a failed check, a conflict with the base, a merged or
+- `pr_checks`: running checks → poll again, with no time limit (#646: `loop.max_duration` counts only
+  while the checks cannot be read, or a failure handed to the agent gets no push); a failed check, a conflict with the base, a merged or
   closed PR/MR, an unknown state → the agent; all passed → `output` (or the agent without it).
 - `pr_changes`: the agent is called again only when the PR/MR changed since its last turn (head
   commit, comments, reviews, review decision, checks, mergeability).

@@ -57,6 +57,11 @@ a browser, the machine stops responding. The rules of this section come first:
 - Read the task, the issue and its acceptance criteria. Cover each verifiable behaviour with a
   check, extending first (section 1): the main path first, then the failure and edge cases the
   issue names (an empty list, an invalid value, a missing permission, an error message).
+- When writing scenarios for a changed user journey, check whether a failure between
+  steps changes what the user sees next. For example, after a failed save and a retry,
+  verify the final value after reopening the page. Pair it with the successful path
+  when relevant. Use an existing scenario first, within the suite budget. Leave internal
+  edge cases to focused tests. Keep release runs read-only with respect to scenarios.
 - Plain language, from the user's side: `Given` the state the user starts from, `When` what they
   do, `Then` what they see or get. No function names, selectors or file paths in the steps.
 - Every scenario you extend or add carries the issue's `@issue-<n>` tag (the E2E step and the
@@ -103,7 +108,8 @@ In the step output's `scenarios`, one entry per scenario:
   (`Given`, `When`, `Then`, `And`, `But`);
 - `status`:
   - development run: `pending` (written and parsed, run at release), or `skipped` when it could
-    not be written or parsed here (no E2E framework can be added, a parse error you could not fix);
+    not be written or parsed here (the project has no E2E suite: nothing is installed, #577; a
+    parse error you could not fix);
   - release run: `passed`, `failed` or `skipped`;
 - `reason`: required for `failed` and `skipped`: what failed (the step and the error, one line) or
   why it did not run;

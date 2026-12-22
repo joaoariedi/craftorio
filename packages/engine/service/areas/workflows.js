@@ -15,6 +15,7 @@ const {
   loadWorkflow,
   render,
 } = require('../../engine/workflow');
+const { workflowVersion } = require('../../engine/run/load');
 const capabilities = require('../../engine/capabilities');
 const workflows = require('../../domains/workflow/workflows');
 const builder = require('../../domains/workflow/workflow-builder');
@@ -39,6 +40,9 @@ const IMPORT_MAX_BYTES = 1024 * 1024;
 const fingerprint = (text) => crypto.createHash('sha256').update(String(text)).digest('hex').slice(0, 16);
 const trustKey = (file) => `workflows/${file}`;
 
+// #657: what the screen shows of a workflow, worked out once for its text and the orchestrator AI it is shown on
+const described = new WeakMap(); // workflowVersion → Map('<provider>|<bundled>' → its fields)
+
 module.exports = (ctx) => {
   const { host } = ctx;
 
@@ -62,6 +66,7 @@ module.exports = (ctx) => {
     const status = workflows.workflowStatus(BUNDLED_WORKFLOWS_DIR, ws.workflows);
     const bundledVersion = (file) => { try { return loadWorkflow(path.join(BUNDLED_WORKFLOWS_DIR, file)).metadata?.version || null; } catch { return null; } };
     const trusted = trustedFiles();
+    const provider = orchestratorProvider();
     const own = fs.readdirSync(ws.workflows)
       .filter(workflows.isWorkflowFile)
       .map((file) => {
@@ -71,7 +76,7 @@ module.exports = (ctx) => {
           origin: st.origin, updateAvailable: st.updateAvailable, restorable: st.restorable, bundledVersion: st.updateAvailable ? bundledVersion(file) : null,
           // #474: false for a custom file whose text the owner never confirmed (the builder warns once)
           trusted: st.origin !== 'custom' || isTrusted(file, trusted),
-        });
+        }, provider);
       });
     if (!projectId) return own;
     // a workflow the manifest names without a file sits in the manifest's category for this project;
@@ -119,94 +124,102 @@ module.exports = (ctx) => {
   }
 
   // One workflow file as the Workflows screen lists it; origin: where it comes from and its state
-  function describe(src, file, origin) {
+  function describe(src, file, origin, provider = orchestratorProvider()) {
     try {
-      const written = loadWorkflow(src);
-      // the visual builder opens it only when it draws everything the workflow uses
-      const drawn = builder.fromWorkflow(written).problems;
-      // #97: a bundled default (default or modified copy) shown on the chosen orchestrator AI's provider and
-      // models (agents, inputs, requirements), as its run will take it
-      const wf = OrchestratorModels.applyOrchestrator(written, orchestratorProvider(), { bundled: workflows.isBundledOrigin(origin.origin) });
-      // #262: an agent's provider / model / effort with the inputs' defaults (they can be templates over them)
-      const defaults = Object.fromEntries(Object.entries(wf.inputs || {}).filter(([, d]) => d?.default !== undefined).map(([k, d]) => [k, d.default]));
-      const resolve = (v) => {
-        if (typeof v !== 'string' || !v.includes('{{')) return v ?? null;
-        try { return render(v, { inputs: defaults }).trim(); } catch { return null; }
-      };
-      return {
-        file,
-        ...origin,
-        builder: !drawn.length,
-        builderProblems: drawn,
-        name: wf.metadata?.name || file,
-        version: wf.metadata?.version,
-        description: wf.metadata?.description,
-        // #41: the description's catalog key (a repository's own workflow), as an input's label_key
-        ...(wf.metadata?.description_key ? { description_key: String(wf.metadata.description_key) } : {}),
-        category: wf.metadata?.category || 'build',
-        tags: wf.metadata?.tags || [],
-        // #286: what does not stop a run but does not work as written (an effort never passed)
-        warnings: wf.warnings || [],
-        inputs: wf.inputs || {},
-        // the result contract a chain maps from (#134)
-        outputs: wf.outputs || {},
-        // how its work lands (#195): local (no push), remote (a branch and a PR/MR) or none
-        merge: mergeOf(wf),
-        // #162: the run's context budget ('60M'), the Product Owner's size warning threshold
-        ...(wf.orchestrator?.limits?.max_total_context != null ? { max_total_context: resolve(wf.orchestrator.limits.max_total_context) } : {}),
-        // #147: its scaled allowance (a base per complexity point, a floor and a ceiling) when it sets no fixed one
-        ...Object.fromEntries(['context_per_point', 'context_floor', 'context_ceiling']
-          .filter((k) => wf.orchestrator?.limits?.[k] != null).map((k) => [k, resolve(wf.orchestrator.limits[k])])),
-        // #319: the CLIs it needs with its default inputs ({ clis, forge }), for Setup and Start
-        requirements: workflowRequirements(wf),
-        // #282: the stations of the roadmap card's pipeline (RunProgress.workflowStations)
-        groups: (wf.groups || []).map((g) => ({ name: g.name, steps: g.steps || [] })),
-        agents: Object.fromEntries(Object.entries(wf.agents).map(([k, a]) => {
-          const d = { ...(wf.defaults || {}), ...a };
-          return [k, {
-            provider: a.provider, model: a.model, session: d.session || 'persistent', max_context: d.max_context || null, skills: a.skills || [],
-            capabilities: capabilities.describe(a.capabilities), isolated: d.isolation !== false,
-            // #224: the agent's colour in the run chat and the runs list (wins over its role's)
-            ...(a.color ? { color: String(a.color) } : {}),
-            // #245: the name the screens show instead of its key
-            ...(a.display ? { display: a.display } : {}),
-            // #262: what it runs on by default (templates resolved with the inputs' defaults), the
-            // Start drawer's Agents section; fallbacks: its own or `defaults`' chain
-            runs_on: { provider: resolve(a.provider), model: resolve(a.model), effort: resolve(a.effort) || '' },
-            ...(Array.isArray(d.fallbacks) ? { fallbacks: d.fallbacks } : {}),
-          }];
-        })),
-        // #262: the providers an agent can be moved to for one run (name → CLI type)
-        providers: Object.fromEntries(Object.entries(wf.providers || {}).map(([k, p]) => [k, p?.type || null])),
-        steps: wf.steps.map((s) => ({
-          id: s.id,
-          ...(s.display ? { display: s.display } : {}), // #245
-          ...(s.display_key ? { display_key: String(s.display_key) } : {}), // #41: its catalog key
-          type: s.type || 'agent',
-          agent: s.agents ? s.agents.join(' · ') : s.agent || null,
-          agents: s.agents || null,
-          skills: s.skills || [],
-          goal: !!s.goal,
-          loop: !!s.loop,
-          // `type: workflow` (#174): the child workflow, once or for each item
-          ...(s.type === 'workflow' ? { workflow: s.workflow, foreach: s.foreach !== undefined, max_parallel: s.max_parallel ?? null } : {}),
-          next: [...new Set((s.transitions || []).map((t) => t.goto).filter(Boolean))],
-          // #282: which transitions a mode turns on (the pipeline's human gate station); #168: every
-          // transition with its routes, and the step's own routes, so a station's entries are complete
-          transitions: (s.transitions || []).map((t) => ({
-            ...(t.goto ? { goto: t.goto } : {}),
-            ...(t.when != null ? { when: String(t.when) } : {}),
-            ...(t.on_error ? { on_error: t.on_error } : {}),
-            ...(t.on_exhausted || t.loop?.on_exhausted ? { on_exhausted: t.on_exhausted || t.loop.on_exhausted } : {}),
-          })),
-          routes: [s.on_error, s.goal?.on_exhausted, s.loop?.on_exhausted, s.check?.on_fail].filter((r) => typeof r === 'string'),
-        })),
-      };
+      const version = workflowVersion(src);
+      const bundled = workflows.isBundledOrigin(origin.origin);
+      const byOrchestrator = described.get(version) || new Map();
+      const key = `${JSON.stringify(provider ?? null)}|${bundled}`;
+      if (!byOrchestrator.has(key)) byOrchestrator.set(key, workflowFields(loadWorkflow(src), provider, bundled));
+      described.set(version, byOrchestrator);
+      const fields = structuredClone(byOrchestrator.get(key));
+      return { file, ...origin, ...fields, name: fields.name || file };
     } catch (e) {
       return { file, ...origin, name: file, error: e.message, steps: [] };
     }
   }
 
+  // what describe shows of a checked workflow, whatever its file's name and origin
+  function workflowFields(written, provider, bundled) {
+    // the visual builder opens it only when it draws everything the workflow uses
+    const drawn = builder.fromWorkflow(written).problems;
+    // #97: a bundled default (default or modified copy) shown on the chosen orchestrator AI's provider and
+    // models (agents, inputs, requirements), as its run will take it
+    const wf = OrchestratorModels.applyOrchestrator(written, provider, { bundled });
+    // #262: an agent's provider / model / effort with the inputs' defaults (they can be templates over them)
+    const defaults = Object.fromEntries(Object.entries(wf.inputs || {}).filter(([, d]) => d?.default !== undefined).map(([k, d]) => [k, d.default]));
+    const resolve = (v) => {
+      if (typeof v !== 'string' || !v.includes('{{')) return v ?? null;
+      try { return render(v, { inputs: defaults }).trim(); } catch { return null; }
+    };
+    return {
+      builder: !drawn.length,
+      builderProblems: drawn,
+      name: wf.metadata?.name,
+      version: wf.metadata?.version,
+      description: wf.metadata?.description,
+      // #41: the description's catalog key (a repository's own workflow), as an input's label_key
+      ...(wf.metadata?.description_key ? { description_key: String(wf.metadata.description_key) } : {}),
+      category: wf.metadata?.category || 'build',
+      tags: wf.metadata?.tags || [],
+      // #286: what does not stop a run but does not work as written (an effort never passed)
+      warnings: wf.warnings || [],
+      inputs: wf.inputs || {},
+      // the result contract a chain maps from (#134)
+      outputs: wf.outputs || {},
+      // how its work lands (#195): local (no push), remote (a branch and a PR/MR) or none
+      merge: mergeOf(wf),
+      // #162: the run's context budget ('60M'), the Product Owner's size warning threshold
+      ...(wf.orchestrator?.limits?.max_total_context != null ? { max_total_context: resolve(wf.orchestrator.limits.max_total_context) } : {}),
+      // #147: its scaled allowance (a base per complexity point, a floor and a ceiling) when it sets no fixed one
+      ...Object.fromEntries(['context_per_point', 'context_floor', 'context_ceiling']
+        .filter((k) => wf.orchestrator?.limits?.[k] != null).map((k) => [k, resolve(wf.orchestrator.limits[k])])),
+      // #319: the CLIs it needs with its default inputs ({ clis, forge }), for Setup and Start
+      requirements: workflowRequirements(wf),
+      // #282: the stations of the roadmap card's pipeline (RunProgress.workflowStations)
+      groups: (wf.groups || []).map((g) => ({ name: g.name, steps: g.steps || [] })),
+      agents: Object.fromEntries(Object.entries(wf.agents).map(([k, a]) => {
+        const d = { ...(wf.defaults || {}), ...a };
+        return [k, {
+          provider: a.provider, model: a.model, session: d.session || 'persistent', max_context: d.max_context || null, skills: a.skills || [],
+          capabilities: capabilities.describe(a.capabilities), isolated: d.isolation !== false,
+          // #224: the agent's colour in the run chat and the runs list (wins over its role's)
+          ...(a.color ? { color: String(a.color) } : {}),
+          // #245: the name the screens show instead of its key
+          ...(a.display ? { display: a.display } : {}),
+          // #262: what it runs on by default (templates resolved with the inputs' defaults), the
+          // Start drawer's Agents section; fallbacks: its own or `defaults`' chain
+          runs_on: { provider: resolve(a.provider), model: resolve(a.model), effort: resolve(a.effort) || '' },
+          ...(Array.isArray(d.fallbacks) ? { fallbacks: d.fallbacks } : {}),
+        }];
+      })),
+      // #262: the providers an agent can be moved to for one run (name → CLI type)
+      providers: Object.fromEntries(Object.entries(wf.providers || {}).map(([k, p]) => [k, p?.type || null])),
+      steps: wf.steps.map((s) => ({
+        id: s.id,
+        ...(s.display ? { display: s.display } : {}), // #245
+        ...(s.display_key ? { display_key: String(s.display_key) } : {}), // #41: its catalog key
+        type: s.type || 'agent',
+        agent: s.agents ? s.agents.join(' · ') : s.agent || null,
+        agents: s.agents || null,
+        skills: s.skills || [],
+        goal: !!s.goal,
+        loop: !!s.loop,
+        // `type: workflow` (#174): the child workflow, once or for each item
+        ...(s.type === 'workflow' ? { workflow: s.workflow, foreach: s.foreach !== undefined, max_parallel: s.max_parallel ?? null } : {}),
+        next: [...new Set((s.transitions || []).map((t) => t.goto).filter(Boolean))],
+        // #282: which transitions a mode turns on (the pipeline's human gate station); #168: every
+        // transition with its routes, and the step's own routes, so a station's entries are complete
+        transitions: (s.transitions || []).map((t) => ({
+          ...(t.goto ? { goto: t.goto } : {}),
+          ...(t.when != null ? { when: String(t.when) } : {}),
+          ...(t.on_error ? { on_error: t.on_error } : {}),
+          ...(t.on_exhausted || t.loop?.on_exhausted ? { on_exhausted: t.on_exhausted || t.loop.on_exhausted } : {}),
+        })),
+        routes: [s.on_error, s.goal?.on_exhausted, s.loop?.on_exhausted, s.check?.on_fail].filter((r) => typeof r === 'string'),
+      })),
+    };
+  }
 
   // Visual builder (Workflows > Builder): a workflow as the builder's spec, and back to YAML.
   // mode: 'full' (drawn by the builder: everything editable), 'fixed' (uses what the builder doesn't

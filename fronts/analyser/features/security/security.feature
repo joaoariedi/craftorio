@@ -115,7 +115,7 @@ Feature: The Security tab runs security tools on a project and turns their findi
     And I create and prioritize an issue for the finding "lodash 4.17.20"
     Then 2 findings of "lodash 4.17.20" show the same issue
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     Then the roadmap has 1 item on the workflow "Security"
     And the roadmap item of the finding "lodash 4.17.20" is on the workflow "Security"
@@ -139,7 +139,7 @@ Feature: The Security tab runs security tools on a project and turns their findi
     Then the findings "minimist 1.2.5", "axios 0.21.1" and "lodash 4.17.20" show the same issue on a roadmap stage
     And the finding "cookie 0.4.0" has no issue
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     Then the roadmap has 1 item on the workflow "Security"
     And the roadmap item of the finding "minimist 1.2.5" lists 3 finding lines
@@ -150,7 +150,7 @@ Feature: The Security tab runs security tools on a project and turns their findi
     And I open the "Security" project tab
     Then the package of the finding "minimist 1.2.5" is shown as fixed, with nothing left to do
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     And I switch the roadmap to "All"
     Then the roadmap item of the finding "minimist 1.2.5" is shown as already fixed, not started
@@ -176,7 +176,7 @@ Feature: The Security tab runs security tools on a project and turns their findi
     When I make a package of the findings "axios 0.21.1" and "cookie 0.4.0" selected in the list
     Then the package of the finding "axios 0.21.1" holds the findings "axios 0.21.1" and "cookie 0.4.0"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     Then the roadmap item of the finding "minimist 1.2.5" lists 2 finding lines
     And the roadmap item of the finding "minimist 1.2.5" does not list the finding "axios 0.21.1"

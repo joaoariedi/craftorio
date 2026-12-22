@@ -243,6 +243,19 @@ test('#591 screen reader: the options are a radio group named by the title, the 
   assert.equal(p.one('question-oracle').getAttribute('aria-hidden'), 'true', "the Oracle's face is decoration");
 });
 
+test('opening the Oracle focuses typing before suggestions, with a fallback for offline use', () => {
+  const p = load();
+  p.mount(spec({ ask: async () => 'ok' }));
+  p.click(p.one('question-open'));
+  const input = p.one('question-ask-input');
+  assert.equal(p.doc.activeElement, input);
+  assert.equal(p.key(input, 'a'), false);
+  assert.equal(p.key(p.one('question-ready'), ' '), true);
+  p.mount(spec({ ask: undefined }), 'b');
+  p.click(p.one('question-open', p.within('b')));
+  assert.equal(p.doc.activeElement, p.one('question-ready', p.within('b')));
+});
+
 test('#591 keyboard: arrows move between the options, Enter chooses the focused one', () => {
   const p = load();
   const chosen = [];

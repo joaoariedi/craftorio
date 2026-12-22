@@ -85,13 +85,13 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     And a finished run of "billing-service" for the issue "Round the export totals" changed "src/billing.js"
     And a finished run of "billing-service" for the issue "Change the discount rule" changed "src/billing.js"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Board as a list
     And I click "Show on the map" on the Backlog issue "Round the export totals"
     Then the city impact card shows the hit rate of the run
     When I close the city modal
     And I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Board as a list
     And I click "Show on the map" on the Backlog issue "Change the discount rule"
     Then the city impact card credits the hit "src/billing.js" to "Expected files"
@@ -105,7 +105,7 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     And the workspace has a git project "billing-service" with a JavaScript and a Python file and a city plan
     And the backlog of "billing-service" has the open issue "Change the discount rule" whose body cites "src/billing.js"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Board as a list
     And I click "Show on the map" on the Backlog issue "Change the discount rule"
     Then the city is in the "Issue impact" mode titled "Issue #1"
@@ -130,7 +130,7 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     Given the app is open
     And the workspace has a git project "shop" tagged "1.1.0", "1.1.1" and "1.1.2" that shipped the release "1.1.2" with the issues "#12" and "#13"
     When I open "Releases" in the sidebar
-    And I choose the project "shop" in the header
+    And I choose the project "shop" beside the menu
     And I click "Show on the map" on the release "1.1.2"
     And I pick the issue "#12" in the release's issue filter
     Then the city release header counts 1 added, 0 changed and 0 removed
@@ -147,7 +147,7 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     Given the app is open
     And the workspace has a git project "shop" tagged "1.1.0", "1.1.1" and "1.1.2" that shipped the release "1.1.2" with the issues "#12" and "#13"
     When I open "Releases" in the sidebar
-    And I choose the project "shop" in the header
+    And I choose the project "shop" beside the menu
     And I click "Show on the map" on the release "1.1.2"
     And I minimize the city's "Release" panel
     And I close the city's mode
@@ -158,7 +158,7 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     Then the city is in the "Explore" mode titled "shop"
     And the city's "Most connected" panel is expanded
     When I open "Releases" in the sidebar
-    And I choose the project "shop" in the header
+    And I choose the project "shop" beside the menu
     And I click "Show on the map" on the release "1.1.2"
     Then the city is in the "Release" mode titled "Release 1.1.1 → 1.1.2"
     And the city's "Release" panel shows only its title row
@@ -261,7 +261,7 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     When I move the pointer off the city
     Then the city shows no building or district labels
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Board as a list
     And I click "Show on the map" on the Backlog issue "Change the discount rule"
     Then the city opens in a modal over the "Backlog" screen
@@ -355,7 +355,7 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     And the backlog of "shop" has the open issue "Add the new module" whose body cites "src/new.js"
     And a run in progress of "shop" where the "developer" agent of step "implement" edits "src/edit.js"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Board as a list
     And I click "Show on the map" on the Backlog issue "Change the discount rule"
     Then the city opens in a modal over the "Backlog" screen
@@ -371,14 +371,14 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     And the city impact header counts 2 files, in the districts "Billing" and "Export" and the zones "Backend" and "Tooling"
     And the city lists no new file for the issue
     When I close the city modal
-    And I choose the project "shop" in the header
+    And I choose the project "shop" beside the menu
     And I open the Board as a list
     And I click "Show on the map" on the Backlog issue "Add the new module"
     Then the city is in the "Issue impact" mode titled "Issue #1"
     And the city legend has the "Cited in the issue" row
     When I close the city modal
     And I open "Releases" in the sidebar
-    And I choose the project "shop" in the header
+    And I choose the project "shop" beside the menu
     And I click "Show on the map" on the release "1.1.2"
     Then the city opens in a modal over the "Releases" screen
     And the city is in the "Release" mode titled "Release 1.1.1 → 1.1.2"
@@ -399,7 +399,7 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     And the backlog of "billing-service" has the open issue "Round the export totals" whose body cites "src/billing.js:40–52" and "tools/export.py"
     And the roadmap of "billing-service" has the planned stage "Billing fixes" with the items "Change the discount rule" and "Round the export totals"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     And I click "Show the stage on the map" on the roadmap stage "Billing fixes"
     Then the city opens in a modal over the "Roadmap" screen
@@ -434,27 +434,25 @@ Feature: A project's City draws its code as a city, with its analysis, its modes
     Then the city says the analysis failed with "O projeto não tem pasta nesta máquina", to clone the project again or to point its folder from the "Configurações" tab
     And the city's retry shows no cost estimate in US$
 
-  # #732: "Analyze this project" on the City reads the project's own folder, not the window's cached
-  # project list. A project the wizard just imported (a local git repository with some code, its file://
-  # URL; the clone done, the analysis skipped, no reload) analyses at once instead of failing with "The
-  # project has no folder". The steps of the wizard are features/steps/onboarding.steps.js's.
-  @webgl @issue-732
-  Scenario: A project the wizard just imported is analysed from its City without a "no folder" error
+  # #732: "Analyze" on the City reads the project's own folder, not the window's cached project list. A project
+  # the import just activated (#607: a local git repository, its file:// URL, no reload) analyses at once instead
+  # of failing with "The project has no folder".
+  @webgl @issue-732 @issue-607
+  Scenario: A project just imported is analysed from its City without a "no folder" error
     Given the app is open
-    And a local git repository with some code is ready to import
-    When I open the project wizard
-    And I choose to import a repository in the wizard
-    And I enter the local repository and the project name "city-732"
-    And I go to the next step of the wizard
-    Then the progress tray shows the project "city-732" as ready
-    When I define the workflows manually and continue, leaving the analysis for later
-    Then the wizard is on its "review" step
-    When I finish the wizard
-    Then the project page of "city-732" is open
+    And a local git repository of "one person with a develop branch" is ready to import
+    When I open the new project import
+    And I import the local repository by its address
+    And I go on to what the import understood
+    And I confirm what the import understood
+    And I go on with every answer already marked in the import
+    And I activate the project in the import
+    Then the project page of "Calendar App" is open
     When I open the "City" project tab
     Then the City tab shows the project city
+    # Activate drew the map in the import's own background job, not as a run; the click below is the first run
     And no project map run has started
-    When I click "Analyze this project" on the city
+    When I click "Analyze again" on the city
     Then the city shows no analysis error
     And a project map run has started
 

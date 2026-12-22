@@ -66,14 +66,14 @@ async function feed(t, lang) {
   await settle(20);
   const drawer = page.$('#oracle-drawer');
   assert.equal(drawer === null, false, 'the Oracle\'s drawer is on the page');
-  return { drawer, notice: textOf(page.$('#oracle-drawer [data-testid="oracle-run-notice"]')), all: textOf(drawer) };
+  return { drawer, notice: page.$('#oracle-drawer [data-testid="oracle-run-notice"]'), all: textOf(drawer) };
 }
 
 test('#121 pt-BR: the Oracle\'s feed does not say a run "finished … cost" in English', { timeout: 60000 }, async (t) => {
   const { notice } = await feed(t, 'pt-BR');
-  assert.notEqual(notice, '', 'the feed shows the run notice');
-  assert.equal(firstMatch(/\bfinished\b|\bcost \$/, notice), '', notice);
-  assert.equal(notice.includes(RUN), true, `the notice names its run: ${notice}`);
+  assert.ok(notice, 'Updates shows the run notice');
+  assert.equal(firstMatch(/\bSucceeded\b|\bView run\b/, textOf(notice)), '', textOf(notice));
+  assert.equal(notice.querySelector("a").getAttribute("data-oracle-open-run"), RUN);
 });
 
 test('#121 pt-BR: the Oracle\'s feed does not say "Woken by … run event"', { timeout: 60000 }, async (t) => {
@@ -99,7 +99,7 @@ test('#121 pt-BR: an Oracle answer\'s meta does not say "simulated"', { timeout:
 
 test('#121 guard: in English the Oracle\'s feed says the run finished and what woke it', { timeout: 60000 }, async (t) => {
   const { notice, all } = await feed(t, 'en');
-  assert.match(notice, /finished/);
+  assert.match(textOf(notice), /Succeeded.*View run/);
   assert.match(all, /Woken by 1 run event/);
   assert.match(all, /Asked the Product Owner/);
 });

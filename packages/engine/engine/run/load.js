@@ -139,11 +139,34 @@ function commitTestsSingleAgent(s, ctx) {
 function askHumanShape(s, ctx) {
   if (s.ask_human === true && isAgentStep(s) && (s.agents || !s.output_schema)) fail(ctx, 'ask_human needs a single agent and an output_schema (needs_human is a field of its JSON answer).');
 }
+// #1128 `delegation: { test_writer, then, blocked?, when? }` (run/delegation.js): on an ask_human step; test_writer
+// names another single-agent step of another agent (the one that writes the tests), then a step, blocked a gate
+function delegationShape(s, ctx) {
+  const d = s.delegation;
+  if (d === undefined) return;
+  if (!d || typeof d !== 'object' || Array.isArray(d)) fail(ctx, 'delegation must be a map: { test_writer: <step>, then: <step>, blocked: <gate>, when: <expression> }.');
+  const unknown = Object.keys(d).filter((k) => !['test_writer', 'then', 'blocked', 'when'].includes(k));
+  if (unknown.length) fail(ctx, `delegation has unknown fields (${unknown.join(', ')}); only test_writer, then, blocked and when.`);
+  if (s.ask_human !== true) fail(ctx, 'delegation needs ask_human: true (the hand-off is an answer to the agent\'s question).');
+  const byId = (id) => ctx.wf.steps.find((x) => x.id === id);
+  const target = byId(d.test_writer);
+  if (!target) fail(ctx, `delegation.test_writer names the step "${d.test_writer}", which does not exist.`);
+  if (target.id === s.id || !isAgentStep(target) || isGate(target) || target.agents || !target.agent || target.agent === s.agent) fail(ctx, `delegation.test_writer must be another single-agent step of another agent (the test writer's), not "${d.test_writer}".`);
+  if (!d.then || !byId(d.then)) fail(ctx, `delegation.then names the step "${d.then}", which does not exist (where the run goes after the test writer's commit).`);
+  if (d.blocked !== undefined && !GATE.includes(byId(d.blocked)?.type)) fail(ctx, `delegation.blocked must name a gate step, not "${d.blocked}".`);
+  if (d.when !== undefined && typeof d.when !== 'string') fail(ctx, 'delegation.when must be an expression (a string).');
+}
 function baseWorktreeNeedsWorktree(s, ctx) {
   if (s.base_worktree !== undefined && !ctx.wf.orchestrator?.worktree) fail(ctx, messageOf('steps[].base_worktree'));
 }
 function saveToIssueChoice(s, ctx) {
   if (s.save_to_issue !== undefined && !(s.choices || []).some((c) => c.id === s.save_to_issue)) fail(ctx, messageOf('steps[].save_to_issue'));
+}
+// #729: lands_red names one of the gate's answers (a choice, else approve)
+function landsRedAnswer(s, ctx) {
+  if (s.lands_red === undefined) return;
+  const ids = s.choices ? s.choices.map((c) => c.id) : ['approve'];
+  if (!ids.includes(s.lands_red)) fail(ctx, messageOf('steps[].lands_red'));
 }
 function feedbackField(s, ctx) {
   if ((s.choices || []).some((c) => c.feedback_required) && !s.feedback) fail(ctx, 'a choice with feedback_required needs the step\'s feedback field.');
@@ -253,7 +276,7 @@ function delegateAgent(t, ctx) {
 }
 function knownTargets(t, ctx) {
   const s = ctx.step;
-  for (const target of [t.goto, t.on_exhausted, t.on_error, t.loop?.on_exhausted, s.goal?.on_exhausted, s.loop?.on_exhausted, s.on_error].filter(Boolean)) {
+  for (const target of [t.goto, t.on_exhausted, t.on_error, t.loop?.on_exhausted, s.goal?.on_exhausted, s.loop?.on_exhausted, s.on_error, t.reset_visits].filter(Boolean)) {
     if (!ctx.ids.has(target) && target !== 'end' && target !== 'fail') throw new Error(`Step "${s.id}" points to unknown step "${target}".`);
   }
 }
@@ -263,9 +286,12 @@ function statusEndsRun(t, ctx) {
 function mergeNeedsWorktree(t, ctx) {
   if (t.merge !== undefined && !ctx.wf.orchestrator?.worktree) fail(ctx, 'merge: local needs orchestrator.worktree (the run\'s branch lives in its worktree).');
 }
-// `ship` (#260): only the answer a person gives at a decision gate ships a release
+// `ship` (#260): only the answer a person gives at a decision gate ships a release. #613: or a pr_monitor watching the
+// version's pull request that the owner's Ship opened (the team's merge only puts the tag; shipGuard refuses it
+// when no pull request of the run is waiting)
 function shipOnHumanGate(t, ctx) {
   const s = ctx.step;
+  if (s.type === 'pr_monitor') return;
   if (t.ship !== undefined && (s.type !== 'human_approval' || s.kind === 'escalation' || s.timeout !== undefined)) fail(ctx, 'ship belongs to a human gate nobody else answers (type: human_approval, no kind: escalation, no timeout).');
 }
 function shipNeedsWorktree(t, ctx) {
@@ -279,6 +305,7 @@ function shipNeedsWorktree(t, ctx) {
 // (`{{ steps.ci.output.pr_url | pr_url }}`). A `{% if %}` reads values without printing them; a
 // `{% set %}` or a `{% for %}` is checked like an interpolation, and the names it binds are then safe.
 const SHELL_INTERPOLATION = /\{\{([\s\S]*?)\}\}|\{%-?\s*((?:set|for)\b[\s\S]*?)%\}/g;
+const UNTRUSTED_FILTER_BLOCK = /\{%-?\s*filter\s+untrusted(?=\s|\(|-?%\})/;
 const SHELL_SAFE_NAMES = [
   'choice',
   'inputs',
@@ -306,12 +333,15 @@ function typedOutput(expr, at, ctx) {
   return SHELL_SAFE_TYPES.includes(step?.output_schema?.properties?.[m[2]]?.type);
 }
 function shellUnsafeReference(text, ctx) {
+  if (UNTRUSTED_FILTER_BLOCK.test(text)) return 'untrusted';
   const bound = new Set([...String(text).matchAll(BOUND_NAMES)].flatMap((m) => m[1].split(',').map((n) => n.trim())));
   for (const m of String(text).matchAll(SHELL_INTERPOLATION)) {
     const expr = m[1] ?? m[2];
-    if (FILTERED_VALUE.test(expr)) continue;
     const code = expr.replace(STRING_LITERAL, "''");
-    for (const t of code.matchAll(NAME_TOKEN)) {
+    const tokens = [...code.matchAll(NAME_TOKEN)];
+    if (tokens.some(([, prefix, name]) => prefix?.startsWith('|') && name === 'untrusted')) return 'untrusted';
+    if (FILTERED_VALUE.test(expr)) continue;
+    for (const t of tokens) {
       const [, prefix, name] = t;
       if (prefix || TEMPLATE_KEYWORDS.includes(name) || SHELL_SAFE_NAMES.includes(name) || bound.has(name)) continue;
       if ((name === 'steps' || name === 'output') && typedOutput(code, t.index, ctx)) continue;
@@ -373,19 +403,19 @@ const AGENT_CHECKS = resolveChecks('agents.*.', [
   'protect_files', 'read_dirs', agentCapabilities, 'display',
 ]);
 const TRANSITION_CHECKS = resolveChecks('steps[].transitions[].', [
-  precheck, transitionRecover, 'set', knownTargets, delegateAgent, 'status', statusEndsRun, 'message', 'missing_tasks', 'merge', 'keep_merges', mergeNeedsWorktree,
+  precheck, transitionRecover, 'set', 'reset_visits', knownTargets, delegateAgent, 'status', statusEndsRun, 'message', 'missing_tasks', 'merge', 'keep_merges', mergeNeedsWorktree,
   'ship.tag', 'ship.production', 'ship.landing', shipOnHumanGate, shipNeedsWorktree, shellSafeTemplates,
 ]);
 const STEP_CHECKS = resolveChecks('steps[].', [
   stepCapabilities, namedSchema, 'display', 'edits_tests', 'edits_code', 'protect_files', 'test_map', 'ask_human', 'agent', 'agents',
-  askHumanShape,
+  askHumanShape, delegationShape,
   // the step types without an agent, then the agent steps (one applies to a step)
-  screenshotsFrom, 'folder', 'derive_views', 'push', 'bring_to', 'command', 'timeout', 'scope', 'files', filesWithoutScope, 'same_test_files', 'scenario_selection', 'expect', expectWithFiles, 'runs', runsWithFiles, 'checkout', 'compare',
-  childWorkflow, 'steps', 'renderer', 'issues', 'version', 'product', 'dir', 'guards', 'branch', 'titles', 'item', 'stage', 'stage_summary', 'enabled', 'since', 'sends', 'scanners', 'target', 'base', 'action', projectMapFrom, fanOutGoal, knownAgents, editAgent,
+  screenshotsFrom, 'folder', 'derive_views', 'push', 'bring_to', 'command', 'timeout', 'scope', 'full_fallback', 'files', filesWithoutScope, 'same_test_files', 'scenario_selection', 'expect', expectWithFiles, 'runs', runsWithFiles, 'checkout', 'compare',
+  childWorkflow, 'steps', 'renderer', 'issues', 'version', 'product', 'dir', 'guards', 'branch', 'titles', 'owner_notes', 'item', 'stage', 'stage_summary', 'enabled', 'since', 'sends', 'scanners', 'target', 'auto_merge', 'base', 'action', projectMapFrom, fanOutGoal, knownAgents, editAgent,
   'goal.until', 'wait', waitOnLoop, 'wait.probe', 'wait.target', 'wait.output', outputNeedsProbe('output'),
   'wait.infra_output', outputNeedsProbe('infra_output'), 'wait.no_trigger_output', outputNeedsProbe('no_trigger_output'), 'wait.grace', 'wait.parent',
   'choices', 'full_suite', 'keep_merges', 'commit_tests', commitTestsSingleAgent, 'human_text', 'squash_history', 'wip_guard', 'base_worktree', baseWorktreeNeedsWorktree,
-  'local_preview', 'diff_base', 'ship_target', 'goes_up', 'save_to_issue', saveToIssueChoice, 'environment', 'dependencies', feedbackField,
+  'local_preview', 'diff_base', 'ship_target', 'goes_up', 'remote_moved', 'ci_run', 'save_to_issue', saveToIssueChoice, 'lands_red', landsRedAnswer, 'environment', 'dependencies', feedbackField,
   'summary', 'recommend', 'approve_label', notWithChoices('approve_label'), 'reject_label', notWithChoices('reject_label'),
   'approve_help', notWithChoices('approve_help'), 'reject_help', notWithChoices('reject_help'), choiceHelp, choiceThen,
   'kind', escalationWithCheck, escalationOnEdit, 'check', checkProbe, checkOnFail, checkRecover,
@@ -409,22 +439,25 @@ const WORKFLOW_CHECKS = resolveChecks('', [
 // file is older than that (git's "racy clean" rule)
 const RACY_MS = 2000; // above the coarsest mtime resolution we meet (FAT: 2 s)
 const parsedCache = new Map(); // file → { key, readAt, text, wf }
-function parseWorkflowFile(file) {
+// #657: the file's entry of that cache, the same object while the file's text does not change (its `wf` is shared:
+// parseWorkflowFile hands out copies)
+function parsedEntry(file) {
   let st = null;
   try { st = fs.statSync(file); } catch { /* readFileSync says why */ }
   const key = st && `${st.mtimeMs}:${st.size}`;
   const hit = key && parsedCache.get(path.resolve(file));
-  if (st && hit && hit.key === key && hit.readAt - st.mtimeMs > RACY_MS) return structuredClone(hit.wf);
+  if (st && hit && hit.key === key && hit.readAt - st.mtimeMs > RACY_MS) return hit;
   const readAt = Date.now();
   const text = fs.readFileSync(file, 'utf8');
   if (hit && hit.key === key && hit.text === text) {
     hit.readAt = readAt;
-    return structuredClone(hit.wf);
+    return hit;
   }
-  const wf = yaml.load(text);
-  if (key) parsedCache.set(path.resolve(file), { key, readAt, text, wf: structuredClone(wf) });
-  return wf;
+  const entry = { key, readAt, text, wf: yaml.load(text) };
+  if (key) parsedCache.set(path.resolve(file), entry);
+  return entry;
 }
+const parseWorkflowFile = (file) => structuredClone(parsedEntry(file).wf);
 
 // #434: step bodies several workflows share (fragments/<name>.yaml, `steps: { <id>: body }`). A step
 // `{ id, fragment: <name>, ...keys }` becomes the fragment's body for its id under the step's own keys,
@@ -510,15 +543,46 @@ function unsafeTemplates(v, where = '', expression = false) {
   }
 }
 
+// #657: the checks hold the engine some milliseconds for each workflow, and the screens load all of them on every
+// list: a file that passed is not checked again while its text and its fragments' stay the same. The value is the
+// checked workflow (its own copy) and the fragments it was expanded with.
+const checkedCache = new WeakMap(); // parsedEntry → { wf, warnings, fragments: [[name, parsedEntry]] }
+function checkedEntry(file) {
+  const entry = parsedEntry(file);
+  const hit = checkedCache.get(entry);
+  if (hit && hit.fragments.every(([name, parsed]) => { try { return parsedEntry(fragmentFile(name)) === parsed; } catch { return false; } })) return hit;
+  const includes = [...new Set((Array.isArray(entry.wf?.steps) ? entry.wf.steps : []).filter(includesFragment).map(fragmentName))];
+  const wf = checkWorkflow(structuredClone(entry.wf), file);
+  const checked = { wf, warnings: wf.warnings, fragments: includes.map((name) => [name, parsedEntry(fragmentFile(name))]) };
+  checkedCache.set(entry, checked);
+  return checked;
+}
+
+/**
+ * What identifies a workflow file as loadWorkflow gives it: the same object while its text and its fragments' do not
+ * change (#657: the key of what a screen works out from a workflow). Throws what loadWorkflow throws.
+ * @param {string} file @returns {object}
+ */
+const workflowVersion = (file) => checkedEntry(file);
+
+// the workflow of a file, checked: every call gets its own copy
 function loadWorkflow(file) {
-  const wf = parseWorkflowFile(file);
+  const { wf, warnings } = checkedEntry(file);
+  return withWorkflowNotes(structuredClone(wf), [...warnings]);
+}
+
+function checkWorkflow(wf, file) {
   expandFragments(wf);
   unsafeTemplates(wf);
   const root = wf || {};
   runChecks(WORKFLOW_CHECKS, root, { prefix: '', wf: root, file, mcpServers: root.mcp_servers || {} });
+  return withWorkflowNotes(wf, [...silentEfforts(wf), ...outputsWithoutToJson(wf), ...groupSplits(wf)]);
+}
+
+function withWorkflowNotes(wf, warnings) {
   // #286: problems that do not stop a run, shown on the workflow's screen (not enumerable, so
   // nothing that walks the workflow's keys sees it); a templated provider is checked per run
-  Object.defineProperty(wf, 'warnings', { value: [...silentEfforts(wf), ...outputsWithoutToJson(wf), ...groupSplits(wf)], enumerable: false, writable: true });
+  Object.defineProperty(wf, 'warnings', { value: warnings, enumerable: false, writable: true });
   // #631: the workflow's name (metadata.name) at the top too, not enumerable like warnings
   if (!Object.hasOwn(wf, 'name')) Object.defineProperty(wf, 'name', { value: wf.metadata?.name, enumerable: false, writable: true });
   return wf;
@@ -688,6 +752,7 @@ const loopConfig = (step) => step.loop || step.poll || {};
 module.exports = {
   FALLBACK_ENTRY,
   fragmentSources,
+  isAgentStep,
   isLooping,
   loadRepositoryWorkflow,
   loadWorkflow,
@@ -701,4 +766,5 @@ module.exports = {
   silentEfforts,
   toBoolean,
   validateModels,
+  workflowVersion,
 };

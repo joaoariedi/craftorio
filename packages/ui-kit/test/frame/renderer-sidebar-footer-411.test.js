@@ -1,6 +1,6 @@
 // #411 Sidebar: the runs stay open and pinned at the bottom; only the menu scrolls. `nav.sidebar`
-// (apps/desktop/renderer/index.html) has two parts: the menu (`data-testid="sidebar-menu"`: Home, the groups,
-// Night watch, Settings, placed by view-registry.js), the only part that scrolls, and after it a footer
+// (apps/desktop/renderer/index.html) has two parts: the menu (`data-testid="sidebar-menu"`: the chosen area's
+// list, #622, placed by view-registry.js), the only part that scrolls, and after it a footer
 // pinned at the bottom (`data-testid="sidebar-footer"`: Keeping awake, the Run item and the runs list,
 // always visible). The footer has a ceiling (about half the window); past it only the runs list scrolls.
 // The markup is read from index.html (a small tag reader, no DOM); the menu entries from the real page
@@ -20,8 +20,8 @@ const read = (name) => fs.readFileSync(pageFile(path.join(RENDERER, '..', '..', 
 // ---- a tiny HTML reader: the elements inside `<nav class="sidebar">`, each with its attributes
 // and its ancestors' attributes (outermost first) ---------------------------------------------
 const VOID = new Set(['br', 'hr', 'img', 'input', 'meta', 'link', 'path', 'line', 'circle', 'rect', 'polyline', 'polygon']);
-function sidebarElements() {
-  const html = read('index.html').replace(/<!--[\s\S]*?-->/g, '');
+function sidebarElements(markup = read('index.html')) {
+  const html = markup.replace(/<!--[\s\S]*?-->/g, '');
   const start = html.search(/<nav\b[^>]*class="[^"]*\bsidebar\b[^"]*"[^>]*>/);
   assert.ok(start >= 0, 'index.html has no <nav class="sidebar">');
   const out = [];
@@ -111,48 +111,39 @@ test('#411 index.html: the sidebar has a menu part, then a footer part after it'
   assert.ok(ids.indexOf('sidebar-menu') < ids.indexOf('sidebar-footer'), 'the footer comes before the menu');
 });
 
-test('#411 index.html: Keeping awake, the Run item and the runs list are in the footer, none in the menu', () => {
-  const els = sidebarElements();
-  for (const id of ['nav-keep-awake', 'nav-run', 'nav-runs']) {
-    const around = testidsAround(els, id);
-    assert.ok(around.includes('sidebar-footer'), `#${id} is not inside the sidebar footer`);
-    assert.ok(!around.includes('sidebar-menu'), `#${id} is inside the sidebar menu`);
+test('#411 desktop and web keep the run queue and list in the footer, outside the menu', () => {
+  const web = fs.readFileSync(path.join(RENDERER, '..', '..', '..', 'apps', 'web', 'renderer', 'index.html'), 'utf8');
+  for (const markup of [read('index.html'), web]) {
+    const els = sidebarElements(markup);
+    for (const id of ['nav-keep-awake', 'nav-run-queue', 'nav-runs', 'run-queue-panel']) {
+      const around = testidsAround(els, id);
+      assert.ok(around.includes('sidebar-footer'), '#' + id + ' is not inside the sidebar footer');
+      assert.ok(!around.includes('sidebar-menu'), '#' + id + ' is inside the sidebar menu');
+    }
   }
 });
 
 // ---- 2. the menu entries the page places -------------------------------------------------------
 
-// #634: Night watch moved into the Monitor group (mock-8), so the entries standing alone are Home and Settings
-test('#411 the page puts every menu entry (Home, the groups, Settings) in the menu part, not on the sidebar itself, in the same order', () => {
+// #622 the menu is the chosen area's list: every area's list (Home, Plan, …, Settings) is in the menu part, each
+// holding its own screens (Night watch in Automation's), in the order of nav-groups.js AREAS
+test('#411 #622 the page puts every area\'s list in the menu part, not on the sidebar itself, in the areas\' order', () => {
   const app = loadApp();
   const nodes = [...app.elements.values(), ...app.created];
   const containerOf = (node) => nodes.find((n) => (n.appended || []).includes(node));
-  const label = (n) => text(n.innerHTML);
-  const entry = (name) => {
-    const btn = app.created.find((n) => n.classList.contains('nav-item') && label(n) === name);
-    assert.ok(btn, `no "${name}" menu entry was created`);
-    return btn;
-  };
-  const top = ['Home', 'Settings'].map(entry);
-  const groups = app.created.filter((n) => n.classList.contains('nav-group'));
-  assert.ok(groups.length >= 5, `only ${groups.length} menu groups`);
-  const holders = [...new Set([...top, ...groups].map(containerOf))];
-  assert.equal(holders.length, 1, 'the menu entries and groups are not all in one container');
+  const lists = app.created.filter((n) => n.classList.contains('area-list'));
+  const areas = app.run('window.NavGroups.AREAS.map((a) => a.id)');
+  assert.deepEqual(lists.map((l) => l.dataset.area), [...areas], 'one list per area, in the areas\' order');
+  const holders = [...new Set(lists.map(containerOf))];
+  assert.equal(holders.length, 1, 'the area lists are not all in one container');
   const holder = holders[0];
-  assert.ok(holder, 'the menu entries were placed nowhere');
-  assert.notEqual(String(holder.key), 'nav.sidebar', 'the menu entries are placed on nav.sidebar itself, not in its menu part');
-  // Night watch sits in the Monitor group's entries
-  const nightBox = containerOf(entry('Night watch'));
-  assert.equal(containerOf(nightBox)?.dataset?.group, 'monitor', 'Night watch is not in the Monitor group');
-  // the order is the entries' own (data-order): Home first, then the groups (Monitor last), Settings last
-  const order = (n) => Number(n.dataset.order);
-  const [home, settings] = top;
-  assert.ok(groups.every((g) => order(home) < order(g) && order(g) < order(settings)), 'Home, the groups, Settings: order changed');
-  const monitor = groups.find((g) => g.dataset.group === 'monitor');
-  assert.ok(monitor, 'no Monitor group');
-  assert.ok(groups.every((g) => g === monitor || order(g) < order(monitor)), 'Monitor is not the last group');
+  assert.ok(holder, 'the area lists were placed nowhere');
+  assert.notEqual(String(holder.key), 'nav.sidebar', 'the area lists are placed on nav.sidebar itself, not in its menu part');
+  const night = app.created.find((n) => n.classList.contains('nav-item') && n.dataset.view === 'nightwatch');
+  assert.ok(night, 'no Night watch menu entry was created');
+  assert.equal(containerOf(night)?.dataset?.area, 'automation', 'Night watch is not in the Automation area');
   const footerNames = ['sidebar-footer', ...selectorsFor('sidebar-footer')];
-  assert.ok(!footerNames.some((n) => String(holder.key).includes(n)), 'the menu entries are placed in the footer');
+  assert.ok(!footerNames.some((n) => String(holder.key).includes(n)), 'the area lists are placed in the footer');
 });
 
 // ---- 3. the scroll rules (style.css) -----------------------------------------------------------
@@ -175,5 +166,5 @@ test('#411 style.css: the footer has a ceiling of about half the window, and pas
   assert.ok(ceilings.length, 'the sidebar footer has no max-height');
   const near = ceilings.some((v) => [...v.matchAll(/(\d+(?:\.\d+)?)(vh|%)/g)].some((m) => Number(m[1]) >= 40 && Number(m[1]) <= 60));
   assert.ok(near, `the footer's max-height is not about half the window: ${ceilings.join(', ')}`);
-  assert.equal(scrolls(declsFor(rules, ['.nav-runs', '#nav-runs'])), true, 'the runs list does not scroll (overflow auto)');
+  assert.equal(scrolls(declsFor(cssRules(read('run-queue.css')), ['#nav-runs'])), true, 'the runs list scrolls inside the footer');
 });

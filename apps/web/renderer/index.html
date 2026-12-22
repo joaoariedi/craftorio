@@ -21,13 +21,16 @@
   <link rel="stylesheet" href="../../../packages/ui-kit/occupancy-chip.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/paste-image.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/po-calibration.css" />
+  <link rel="stylesheet" href="../../../packages/ui-kit/probe-start.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/question.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/run-queue.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/run3d.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/setup.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/voice.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/workflow-inputs.css" />
+  <link rel="stylesheet" href="../../../packages/ui-kit/workflow-tiles.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/views/dashboard/dashboard.css" />
+  <link rel="stylesheet" href="../../../packages/ui-kit/views/settings/settings-accounts-v2.css" />
   <link rel="stylesheet" href="../../../packages/ui-kit/views/settings/settings.css" />
   <link rel="stylesheet" href="../../../fronts/ai/views/agents/agents.css" />
   <link rel="stylesheet" href="../../../fronts/ai/views/errors/errors.css" />
@@ -41,14 +44,22 @@
   <link rel="stylesheet" href="../../../fronts/analyser/views/project/project-city-impact.css" />
   <link rel="stylesheet" href="../../../fronts/analyser/views/project/project-city-release.css" />
   <link rel="stylesheet" href="../../../fronts/analyser/views/project/project-city.css" />
+  <link rel="stylesheet" href="../../../fronts/analyser/views/project/project-probe.css" />
   <link rel="stylesheet" href="../../../fronts/analyser/views/project/project-settings.css" />
   <link rel="stylesheet" href="../../../fronts/analyser/views/project/project.css" />
   <link rel="stylesheet" href="../../../fronts/build/views/artifacts/artifacts.css" />
   <link rel="stylesheet" href="../../../fronts/build/views/backlog/backlog.css" />
-  <link rel="stylesheet" href="../../../fronts/build/views/projects/project-wizard.css" />
+  <link rel="stylesheet" href="../../../fronts/build/views/projects/project-import.css" />
+  <link rel="stylesheet" href="../../../fronts/build/views/projects/project-probe-offer.css" />
   <link rel="stylesheet" href="../../../fronts/build/views/pulls/pulls-preview.css" />
   <link rel="stylesheet" href="../../../fronts/build/views/pulls/pulls.css" />
   <link rel="stylesheet" href="../../../fronts/build/views/releases/releases.css" />
+  <link rel="stylesheet" href="../../../fronts/build/views/run/run-activity.css" />
+  <link rel="stylesheet" href="../../../fronts/build/views/run/run-deliveries.css" />
+  <link rel="stylesheet" href="../../../fronts/build/views/run/run-diagnostics.css" />
+  <link rel="stylesheet" href="../../../fronts/build/views/run/run-metrics.css" />
+  <link rel="stylesheet" href="../../../fronts/build/views/run/run-overview.css" />
+  <link rel="stylesheet" href="../../../fronts/build/views/run/run-timeline.css" />
   <link rel="stylesheet" href="../../../fronts/build/views/run/run.css" />
   <link rel="stylesheet" href="../../../fronts/build/views/runchat/runchat.css" />
   <link rel="stylesheet" href="../../../fronts/build/views/sessions/sessions.css" />
@@ -68,7 +79,7 @@
   <header class="topbar">
     <!-- #254: the bar's own content (it wraps, #208; its children keep their indentation), then the top right corner -->
     <div class="topbar-main">
-    <div class="brand"><img class="brand-logo" src="../../../packages/ui-kit/logo.png" alt="" />Craft<span>orio</span></div>
+    <div class="brand"><img class="brand-logo" src="../../../packages/ui-kit/brand/craftorio-n2.svg" width="145" height="30" alt="Craftorio" /></div>
     <!-- #329: data-i18n (the text), data-i18n-title and data-i18n-aria-label name catalog keys; interface-language.js paints them in the interface language -->
     <span id="sim-only-badge" class="sim-only-badge hidden" title="CRAFTORIO_SIMULATION_ONLY is set: real runs and CLI terminals are refused, only simulations run." data-i18n="shell.sim_only" data-i18n-title="shell.sim_only_title">Simulation only</span>
     <!-- #603: the pushed channel (WebSocket) is down; app.js initNotifications shows it -->
@@ -137,10 +148,36 @@
   <div id="release-banner"></div>
 
   <div class="shell">
-    <!-- ================= Sidebar ================= -->
-    <nav class="sidebar">
+    <div id="area-project" class="area-project">
+      <button id="project-selector" class="project-selector" type="button" data-testid="project-selector" aria-haspopup="dialog" aria-expanded="false" aria-controls="nav-project-panel">
+        <span data-icon="folder"></span><span class="project-selector-name"></span><span data-icon="chevron-right"></span>
+      </button>
+      <div id="nav-project-panel" class="nav-project-panel hidden" role="dialog" aria-labelledby="nav-project-title">
+        <div class="nav-project-heading">
+          <strong id="nav-project-title" data-i18n="nav.choose_project">Choose project</strong>
+          <button type="button" id="nav-projects-link" data-testid="nav-projects-link"><span data-i18n="nav.area.projects">Projects</span><span data-icon="arrow-right"></span></button>
+          <button type="button" id="nav-project-close" data-testid="nav-project-close" aria-label="Close" data-i18n-aria-label="common.close"><span data-icon="close"></span></button>
+        </div>
+        <div id="project-listbox" class="project-listbox" role="listbox" aria-label="Projects" data-i18n-aria-label="nav.area.projects"></div>
+        <button type="button" id="nav-project-add" data-testid="nav-project-add"><span data-icon="plus"></span><span data-i18n="nav.add_project">Add project</span></button>
+      </div>
+    </div>
+    <!-- ================= The bar of areas (#622, view-registry.js draws the areas from nav-groups.js) ================= -->
+    <nav id="nav-rail" class="nav-rail" data-testid="nav-rail" aria-label="Areas" data-i18n-aria-label="nav.areas">
+      <div id="nav-rail-areas" class="nav-rail-areas"></div>
+      <div class="nav-rail-foot">
+        <span id="rail-slot-terminals"></span>
+        <span id="rail-slot-settings"></span>
+      </div>
+    </nav>
+    <!-- ================= The chosen area's menu ================= -->
+    <nav class="sidebar" data-testid="area-menu" aria-label="Home" data-i18n-aria-label="nav.area.home">
+      <div class="area-menu-head">
+        <h2 id="area-menu-title" class="area-menu-title"></h2>
+
+      </div>
       <!-- #411 the menu (view-registry.js fills it) is the only part that scrolls -->
-      <div class="sidebar-menu" data-testid="sidebar-menu"></div>
+      <div id="sidebar-menu" class="sidebar-menu" data-testid="sidebar-menu"></div>
       <!-- #411 the footer, pinned to the bottom: Keeping awake, the Run item and the runs -->
       <div class="sidebar-footer" data-testid="sidebar-footer">
         <!-- Keep awake (#162, keep-awake.js): shown while the computer is kept from sleeping -->
@@ -148,19 +185,11 @@
           <span data-icon="coffee"></span>
           <span data-i18n="shell.keeping_awake">Keeping awake</span>
         </button>
-        <button id="nav-run" class="nav-item nav-run st-idle hidden" data-view="run" title="No run in progress" data-i18n-title="shell.no_run_in_progress">
-          <span id="nav-run-dot" class="status-dot"></span>
-          <span data-i18n="shell.run">Run</span>
-          <span id="nav-run-count" class="nav-run-count hidden"></span>
-          <span id="nav-run-gates" class="nav-gates hidden" role="button" data-testid="nav-run-gates"></span>
-        </button>
-        <!-- the run queue (#424, run-queue.js): "2 queued · 3 waiting", hidden at zero; a click opens the panel -->
-        <button id="nav-run-queue" class="nav-item nav-run-queue hidden" type="button" data-testid="sidebar-queue-indicator" aria-expanded="false" aria-controls="run-queue-panel">
-          <span data-icon="list"></span>
-          <span class="nrq-text"></span>
-        </button>
-        <div id="run-queue-panel" class="run-queue-panel hidden" data-testid="run-queue-panel" role="dialog" aria-label="Run queue" data-i18n-aria-label="run_queue.panel_title"></div>
-        <div id="nav-runs" class="nav-runs hidden" aria-label="Runs in progress" data-i18n-aria-label="shell.runs_in_progress"></div>
+        <div class="rq-hub">
+          <button id="nav-run-queue" type="button" data-testid="sidebar-queue-indicator" aria-haspopup="dialog" aria-expanded="false" aria-controls="run-queue-panel"></button>
+          <div id="nav-runs"></div>
+          <div id="run-queue-panel" class="run-queue-panel hidden" data-testid="run-queue-panel" role="dialog" aria-label="Run queue" data-i18n-aria-label="run_queue.panel_title"></div>
+        </div>
       </div>
     </nav>
 
@@ -200,6 +229,7 @@
         <form id="inputs-form"></form>
         <!-- #611: an urgent fix of a two-branch project: where it starts, lands and is brought (start-drawer.js renderHotfixBranches) -->
         <p id="start-hotfix-branches" class="hint start-checks hidden" data-testid="start-hotfix-branches" aria-live="polite"></p>
+        <div id="start-hotfix-rollback" class="hint start-checks hidden" data-testid="start-hotfix-rollback" aria-live="polite"></div>
         <p id="start-checks" class="hint start-checks hidden" data-testid="start-check-commands" aria-live="polite"></p>
 
         <!-- When it finishes (#134): chain-picker.js; a saved pipeline's stages instead (#135) -->
@@ -291,7 +321,7 @@
   <!-- ================= Sign-in ================= -->
   <div id="login-screen" class="login-screen hidden" data-testid="login-screen">
     <div class="login-card">
-      <div class="brand"><img class="brand-logo" src="../../../packages/ui-kit/logo.png" alt="" />Craft<span>orio</span></div>
+      <div class="brand"><img class="brand-logo" src="../../../packages/ui-kit/brand/craftorio-n2.svg" width="145" height="30" alt="Craftorio" /></div>
       <h3 data-i18n="shell.sign_in">Sign in</h3>
       <p class="muted" data-i18n="shell.sign_in_lead">Create a free account. It only tells us how many people use the app.</p>
       <div id="login-providers" class="login-providers"></div>
@@ -368,8 +398,10 @@
   <script src="../../../packages/shared/code-complexity.js"></script>
   <script src="../../../packages/shared/default-workflow.js"></script>
   <script src="../../../packages/shared/display-name.js"></script>
+  <script src="../../../packages/shared/doc-automatic-review.js"></script>
   <script src="../../../packages/shared/doc-item-state.js"></script>
   <script src="../../../packages/shared/doc-model.js"></script>
+  <script src="../../../packages/shared/event-record.js"></script>
   <script src="../../../packages/shared/findings-model.js"></script>
   <script src="../../../packages/shared/gate-facts.js"></script>
   <script src="../../../packages/shared/globs.js"></script>
@@ -378,6 +410,7 @@
   <script src="../../../packages/shared/import-rules.js"></script>
   <script src="../../../packages/shared/issue-complexity.js"></script>
   <script src="../../../packages/shared/issue-links.js"></script>
+  <script src="../../../packages/shared/issue-model.js"></script>
   <script src="../../../packages/shared/issue-refs.js"></script>
   <script src="../../../packages/shared/issue-types.js"></script>
   <script src="../../../packages/shared/json-schema.js"></script>
@@ -386,14 +419,17 @@
   <script src="../../../packages/shared/legacy-storage.js"></script>
   <script src="../../../packages/shared/mockup-model.js"></script>
   <script src="../../../packages/shared/onboarding-model.js"></script>
+  <script src="../../../packages/shared/oracle-advice-contract.js"></script>
   <script src="../../../packages/shared/oracle-ready-answers.js"></script>
   <script src="../../../packages/shared/orchestrator-models.js"></script>
+  <script src="../../../packages/shared/plan-step-size.js"></script>
   <script src="../../../packages/shared/po-calibration.js"></script>
   <script src="../../../packages/shared/pr-auto-merge.js"></script>
   <script src="../../../packages/shared/pr-card.js"></script>
   <script src="../../../packages/shared/project-branches.js"></script>
   <script src="../../../packages/shared/project-dir.js"></script>
   <script src="../../../packages/shared/release-version.js"></script>
+  <script src="../../../packages/shared/review-step.js"></script>
   <script src="../../../packages/shared/roadmap-model.js"></script>
   <script src="../../../packages/shared/roadmap-summary.js"></script>
   <script src="../../../packages/shared/run-attempts.js"></script>
@@ -407,17 +443,20 @@
   <script src="../../../packages/shared/session-cache.js"></script>
   <script src="../../../packages/shared/session-cost.js"></script>
   <script src="../../../packages/shared/setup-model.js"></script>
+  <script src="../../../packages/shared/suite-result.js"></script>
   <script src="../../../packages/shared/time-zone.js"></script>
   <script src="../../../packages/shared/tool-labels.js"></script>
   <script src="../../../packages/shared/types.js"></script>
   <script src="../../../packages/shared/ui-files.js"></script>
   <script src="../../../packages/shared/unified-patch.js"></script>
+  <script src="../../../packages/shared/untrusted-text.js"></script>
   <script src="../../../packages/shared/workflow-compose.js"></script>
   <script src="../../../packages/ui-kit/actions.js"></script>
   <script src="../../../packages/ui-kit/date-range.js"></script>
   <script src="../../../packages/ui-kit/dom.js"></script>
   <script src="../../../packages/ui-kit/home-cards.js"></script>
   <script src="../../../packages/ui-kit/icons.js"></script>
+  <script src="../../../packages/ui-kit/last-state.js"></script>
   <script src="../../../packages/ui-kit/menu.js"></script>
   <script src="../../../packages/ui-kit/nav-groups.js"></script>
   <script src="../../../packages/ui-kit/page-boot.js"></script>
@@ -464,6 +503,7 @@
   <script src="../../../packages/ui-kit/live-turn.js"></script>
   <script src="../../../packages/ui-kit/notification-center.js"></script>
   <script src="../../../packages/ui-kit/occupancy-chip.js"></script>
+  <script src="../../../packages/ui-kit/probe-start.js"></script>
   <script src="../../../packages/ui-kit/question.js"></script>
   <script src="../../../packages/ui-kit/release-banner.js"></script>
   <script src="../../../packages/ui-kit/release-name.js"></script>
@@ -489,9 +529,17 @@
   <script src="../../../packages/ui-kit/workflow-tiles.js"></script>
   <script src="../../../packages/ui-kit/workflows-acceptance.js"></script>
   <script src="../../../packages/ui-kit/views/dashboard/dashboard.js"></script>
+  <script src="../../../packages/ui-kit/views/settings/settings-accounts-add.js"></script>
+  <script src="../../../packages/ui-kit/views/settings/settings-accounts-distribution.js"></script>
+  <script src="../../../packages/ui-kit/views/settings/settings-accounts-exclusive-banner.js"></script>
+  <script src="../../../packages/ui-kit/views/settings/settings-accounts-exclusive.js"></script>
+  <script src="../../../packages/ui-kit/views/settings/settings-accounts-actions.js"></script>
+  <script src="../../../packages/ui-kit/views/settings/settings-accounts-usage.js"></script>
+  <script src="../../../packages/ui-kit/views/settings/settings-accounts-v2.js"></script>
   <script src="../../../packages/ui-kit/views/settings/settings-accounts.js"></script>
   <script src="../../../packages/ui-kit/views/settings/settings-clis.js"></script>
   <script src="../../../packages/ui-kit/views/settings/settings-engine.js"></script>
+  <script src="../../../packages/ui-kit/views/settings/settings-experimental.js"></script>
   <script src="../../../packages/ui-kit/views/settings/settings-language.js"></script>
   <script src="../../../packages/ui-kit/views/settings/settings-markup.js"></script>
   <script src="../../../packages/ui-kit/views/settings/settings-phone.js"></script>
@@ -523,10 +571,12 @@
   <script src="../../../fronts/analyser/views/project/project-city.js"></script>
   <script src="../../../fronts/analyser/views/project/project-conflict-map.js"></script>
   <script src="../../../fronts/analyser/views/project/project-health.js"></script>
+  <script src="../../../fronts/analyser/views/project/project-probe.js"></script>
   <script src="../../../fronts/analyser/views/project/project-security-file.js"></script>
   <script src="../../../fronts/analyser/views/project/project-security-view.js"></script>
   <script src="../../../fronts/analyser/views/project/project-security.js"></script>
   <script src="../../../fronts/analyser/views/project/project-seeds.js"></script>
+  <script src="../../../fronts/analyser/views/project/project-settings-how.js"></script>
   <script src="../../../fronts/analyser/views/project/project-settings-types.js"></script>
   <script src="../../../fronts/analyser/views/project/project-settings.js"></script>
   <script src="../../../fronts/analyser/views/project/project-summary.js"></script>
@@ -546,6 +596,7 @@
   <script src="../../../fronts/build/views/backlog/backlog-po-proposals.js"></script>
   <script src="../../../fronts/build/views/backlog/backlog-po-reorganize.js"></script>
   <script src="../../../fronts/build/views/backlog/backlog-po-settings-panel.js"></script>
+  <script src="../../../fronts/build/views/backlog/backlog-roadmap-base-files.js"></script>
   <script src="../../../fronts/build/views/backlog/backlog-roadmap-base.js"></script>
   <script src="../../../fronts/build/views/backlog/backlog-roadmap-merge-wait.js"></script>
   <script src="../../../fronts/build/views/backlog/backlog-roadmap-meters.js"></script>
@@ -556,23 +607,23 @@
   <script src="../../../fronts/build/views/backlog/backlog.js"></script>
   <script src="../../../fronts/build/views/backlog/backlog-po-settings.js"></script>
   <script src="../../../fronts/build/views/backlog/backlog-po.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-answers.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-costs.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-diagrams.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-docs.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-folder.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-new-folder.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-questions.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-repos.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-screens.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-summary.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-terminal.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-tray.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import-workflows.js"></script>
+  <script src="../../../fronts/build/views/projects/project-import.js"></script>
+  <script src="../../../fronts/build/views/projects/project-probe-offer.js"></script>
   <script src="../../../fronts/build/views/projects/project-remove.js"></script>
   <script src="../../../fronts/build/views/projects/project-triggers.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-activity.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-cli.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-costs.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-docs.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-folder.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-new-folder.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-repos.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-resume.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-review.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-terminal.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-tray.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-work-model.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-workflows-types.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard-workflows.js"></script>
-  <script src="../../../fronts/build/views/projects/project-wizard.js"></script>
   <script src="../../../fronts/build/views/projects/project-workflows.js"></script>
   <script src="../../../fronts/build/views/projects/projects.js"></script>
   <script src="../../../fronts/build/views/pulls/pulls-actions.js"></script>
@@ -583,9 +634,21 @@
   <script src="../../../fronts/build/views/pulls/pulls.js"></script>
   <script src="../../../fronts/build/views/releases/releases-source.js"></script>
   <script src="../../../fronts/build/views/releases/releases.js"></script>
+  <script src="../../../fronts/build/views/run/run-accounts.js"></script>
+  <script src="../../../fronts/build/views/run/run-activity-model.js"></script>
+  <script src="../../../fronts/build/views/run/run-activity.js"></script>
+  <script src="../../../fronts/build/views/run/run-deliveries.js"></script>
+  <script src="../../../fronts/build/views/run/run-diagnostics.js"></script>
   <script src="../../../fronts/build/views/run/run-events.js"></script>
+  <script src="../../../fronts/build/views/run/run-flaky-tests.js"></script>
+  <script src="../../../fronts/build/views/run/run-full-text-popover.js"></script>
   <script src="../../../fronts/build/views/run/run-header.js"></script>
+  <script src="../../../fronts/build/views/run/run-hotfix-banner.js"></script>
+  <script src="../../../fronts/build/views/run/run-metrics.js"></script>
+  <script src="../../../fronts/build/views/run/run-overview.js"></script>
   <script src="../../../fronts/build/views/run/run-security-notes.js"></script>
+  <script src="../../../fronts/build/views/run/run-session-dialog.js"></script>
+  <script src="../../../fronts/build/views/run/run-timeline.js"></script>
   <script src="../../../fronts/build/views/run/run.js"></script>
   <script src="../../../fronts/build/views/runchat/pr-monitor-card.js"></script>
   <script src="../../../fronts/build/views/runchat/run-chat-model.js"></script>
@@ -603,10 +666,13 @@
   <script src="../../../fronts/plan/views/discovery/discovery-commit.js"></script>
   <script src="../../../fronts/plan/views/discovery/discovery.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-add-repo.js"></script>
+  <script src="../../../fronts/plan/views/docs/docs-answers.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-card-actions.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-changes.js"></script>
+  <script src="../../../fronts/plan/views/docs/docs-conflict.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-decisions.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-diff.js"></script>
+  <script src="../../../fronts/plan/views/docs/docs-draft-refused.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-interview.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-language.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-list.js"></script>
@@ -615,6 +681,8 @@
   <script src="../../../fronts/plan/views/docs/docs-page.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-panels.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-primary.js"></script>
+  <script src="../../../fronts/plan/views/docs/docs-remote.js"></script>
+  <script src="../../../fronts/plan/views/docs/docs-requests.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-review.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-run.js"></script>
   <script src="../../../fronts/plan/views/docs/docs-section-view.js"></script>

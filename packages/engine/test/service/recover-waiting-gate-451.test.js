@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { readRun } = require('../../domains/run/runs');
 const { setupWorkspace } = require('../../domains/workspace/workspace');
 const { createService } = require('../../service');
 const { RESUME_WORKFLOW } = require('./helpers');
@@ -83,7 +84,7 @@ function crash(ws, runDir, cutIndex) {
 
 const gatesOf = (s, runId) => s.api['runs:active']().find((r) => r.runId === runId)?.gates || [];
 
-test('#451 a run recovered while waiting at a gate keeps the same gate (id, message) and emits no new approval.requested', async (t) => {
+async function crashAtGate(t) {
   const sc = scratch(t);
   const a = boot(sc);
   const { runId } = await a.api['run:start']({ file: 'fixture-resume.yaml', inputs: {}, mock: true });
@@ -98,7 +99,11 @@ test('#451 a run recovered while waiting at a gate keeps the same gate (id, mess
   assert.ok(askedAt >= 0, 'the run asked its gate');
   const original = before[askedAt];
   const kept = crash(ws, runDir, askedAt);
+  return { sc, runId, runDir, original, kept };
+}
 
+test('#451 a run recovered while waiting at a gate keeps the same gate (id, message) and emits no new approval.requested', async (t) => {
+  const { sc, runId, runDir, original, kept } = await crashAtGate(t);
   const b = boot(sc, { autoApprove: false });
   await waitFor(() => gatesOf(b, runId).length > 0, 'the recovered run to wait at its gate');
   await sleep(300);
@@ -117,4 +122,50 @@ test('#451 a run recovered while waiting at a gate keeps the same gate (id, mess
   // the owner answers the gate they already saw: its id still works and the run ends
   assert.equal(b.api['approval:resolve']({ runId, id: original.approval_id, answer: true }), true);
   await waitFor(() => fs.existsSync(path.join(runDir, 'summary.json')), 'the recovered run to end');
+});
+
+test('#729 a run recovered at its gate shows the gate with the last Oracle advice recorded before the restart', async (t) => {
+  const { sc, runId, runDir, original } = await crashAtGate(t);
+  const advice = (state, extra = {}) => JSON.stringify({
+    type: 'oracle.advice', ts: new Date().toISOString(), run_id: runId, approval_id: original.approval_id,
+    oracleAdvice: { state, level: 2, confidence: 'high', evidence: [], at: '2026-12-12T15:02:11Z', ...extra },
+  });
+  // analysed before the restart (oracle.gate_analysis): the Oracle does not analyse it again
+  const analysis = JSON.stringify({ type: 'oracle.gate_analysis', ts: new Date().toISOString(), run_id: runId, approvalId: original.approval_id, text: 'Analysed.' });
+  fs.appendFileSync(path.join(runDir, 'events.jsonl'), [analysis, advice('thinking'), advice('ready', { option: 'approve', reason: 'The change matches the issue.' })].join('\n') + '\n');
+
+  const b = boot(sc, { autoApprove: false });
+  await waitFor(() => gatesOf(b, runId).length > 0, 'the recovered run to wait at its gate');
+  const [gate] = gatesOf(b, runId);
+  assert.equal(gate.approval_id, original.approval_id);
+  assert.equal(gate.oracleAdvice?.state, 'ready', 'the latest recorded advice, not the thinking before it');
+  assert.equal(gate.oracleAdvice?.option, 'approve');
+  assert.equal(gate.oracleAdvice?.reason, 'The change matches the issue.');
+});
+
+test('#714 recovery keeps the gate and returns intact issue metadata from a large legacy startup event', async (t) => {
+  const { sc, runId, runDir, original } = await crashAtGate(t);
+  const [first, ...rest] = readLines(runDir);
+  const started = JSON.parse(first);
+  assert.equal(started.type, 'workflow.started');
+  const issue = {
+    number: 714,
+    url: 'https://github.com/eduardogalbiati/craftorio/issues/714',
+    title: 'Legacy gate 🧪',
+    labels: ['type:fix'],
+  };
+  const legacyIssue = { body: '', ...issue };
+  started.issues = [legacyIssue];
+  const emojiOffset = Buffer.from(JSON.stringify(started)).indexOf('🧪');
+  assert.ok(emojiOffset >= 0);
+  // Put the first byte of the emoji at the end of the first 64 KiB read.
+  legacyIssue.body = 'x'.repeat(64 * 1024 - 1 - emojiOffset);
+  fs.writeFileSync(path.join(runDir, 'events.jsonl'), [JSON.stringify(started), ...rest, ''].join('\n'));
+  assert.equal(readRun(path.dirname(runDir), runId)?.issues?.[0]?.title, issue.title);
+
+  const b = boot(sc, { autoApprove: false });
+  await waitFor(() => gatesOf(b, runId).length > 0, 'the run with a large startup event to recover its gate');
+  const active = b.api['runs:active']().find((r) => r.runId === runId);
+  assert.deepEqual(active.gates.map((gate) => gate.approval_id), [original.approval_id]);
+  assert.deepEqual(active.issues, [issue]);
 });

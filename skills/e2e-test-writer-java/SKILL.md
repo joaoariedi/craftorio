@@ -1,6 +1,6 @@
 ---
 name: e2e-test-writer-java
-description: Writes end-to-end BDD scenarios (Given/When/Then) for Java/Kotlin projects with the framework the project already uses (Cucumber-JVM, JBehave, Serenity BDD); default Cucumber-JVM with JUnit 5 (+ Playwright for Java or Selenium for a web UI). Development runs write them and check that they parse (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
+description: Writes end-to-end BDD scenarios (Given/When/Then) for Java/Kotlin projects with the framework the project already uses (Cucumber-JVM, JBehave, Serenity BDD); a project with no E2E suite gets none (nothing installed). Development runs write them and check that they parse (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
 uses: [e2e-scenarios, long-commands]
 summary: "E2E/BDD framework detection, feature folder, the parse check of a development run and the release run's commands"
 used_by: "test writer, E2E runner"
@@ -23,11 +23,10 @@ Unset: leave the runner's default.
 
 - **Development run**: write the scenarios and check that they parse, never run them (no app,
   no browser): Cucumber-JVM `mvn -q test -Dcucumber.execution.dry-run=true -Dcucumber.filter.tags="@issue-<n>"` (Gradle: the same system properties). Each is reported `pending`; the E2E release workflow runs the suite.
-- **No E2E framework yet**: default to **Cucumber-JVM** on the JUnit 5 Platform
-  (`cucumber-java`, `cucumber-junit-platform-engine`), features in
-  `src/test/resources/features/`, steps in `src/test/java/.../e2e/`. A web UI: Playwright for Java
-  (or Selenium when the project has it). Record the assumption in `e2e_note`; add the dependencies
-  to the build file in the test scope.
+- **No E2E suite in the project** (none of the frameworks above, #577): add no dependency and
+  write no scenarios. Say so in `e2e_note` ("no E2E suite: none written"); each criterion is
+  `skipped` with that reason. Adding a framework is the owner's choice (an issue of its own), never a side effect of
+  a test.
 - Use the wrapper when present (`./mvnw`, `./gradlew`), batch mode (`-B`) for Maven.
 - When no browser can run, the UI scenarios are `skipped` (environment).
 

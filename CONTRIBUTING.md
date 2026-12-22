@@ -44,6 +44,7 @@ Read when running from source; the packaged app ignores the ones marked "source 
 | `CRAFTORIO_USER_DATA` | Electron's `userData` folder (settings, account session). Source only. |
 | `CRAFTORIO_SIMULATION_ONLY` | `1` refuses every real run: only the mock provider (`npm test` sets it). |
 | `CRAFTORIO_SERVER_TOKEN` | The `npm run serve` token; unset, a random one at every start. Full control of the machine: keep it secret. |
+| `CRAFTORIO_INSTANCE_ID` | The identity of this `npm run serve` (letters, digits, `-`, `_`); unset, one made on the first start and kept in the data folder. |
 | `CRAFTORIO_E2E_WORKERS` | Parallel workers of `npm run test:e2e`; unset, sized from the machine. |
 
 ## Running the app on this repository

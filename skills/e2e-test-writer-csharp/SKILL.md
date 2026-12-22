@@ -1,6 +1,6 @@
 ---
 name: e2e-test-writer-csharp
-description: Writes end-to-end BDD scenarios (Given/When/Then) for C#/.NET projects with the framework the project already uses (Reqnroll, SpecFlow, LightBDD); default Reqnroll with xUnit (+ Microsoft.Playwright for a web UI). Development runs write them and check that they parse (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
+description: Writes end-to-end BDD scenarios (Given/When/Then) for C#/.NET projects with the framework the project already uses (Reqnroll, SpecFlow, LightBDD); a project with no E2E suite gets none (nothing installed). Development runs write them and check that they parse (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
 uses: [e2e-scenarios, long-commands]
 summary: "E2E/BDD framework detection, feature folder, the parse check of a development run and the release run's commands"
 used_by: "test writer, E2E runner"
@@ -23,10 +23,10 @@ Unset: leave the runner's default.
 
 - **Development run**: write the scenarios and check that they parse, never run them (no app,
   no browser): `dotnet build <E2E project>` (the feature files generate code); check that every step phrase of the new scenarios has a binding. Each is reported `pending`; the E2E release workflow runs the suite.
-- **No E2E framework yet**: default to **Reqnroll** with the test framework the solution already
-  uses (xUnit when none), in a separate `<Solution>.E2E` test project with `Features/` and
-  `StepDefinitions/`; a web UI with `Microsoft.Playwright`. Record the assumption in `e2e_note` and
-  commit the project and its reference in the solution.
+- **No E2E suite in the project** (none of the frameworks above, #577): add no package nor test
+  project and write no scenarios. Say so in `e2e_note` ("no E2E suite: none written"); each
+  criterion is `skipped` with that reason. Adding a framework is the owner's choice (an issue of its
+  own), never a side effect of a test.
 - Browsers: `pwsh bin/<config>/<tfm>/playwright.ps1 install chromium` only when the project uses
   Playwright; when it fails, the UI scenarios are `skipped` (environment).
 - `dotnet test` with `--nologo` and a logger the output can be read from (`--logger "console;verbosity=normal"`).

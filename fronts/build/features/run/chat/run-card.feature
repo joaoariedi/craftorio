@@ -55,7 +55,7 @@ Feature: The expanded run card
 
   # #409: the card's actions are only "◆ Send to supervisor" and "Open run", after "Resume from step…"
   # on a resumable run (res00225 is a finished run this window does not follow: resumable, like any
-  # finished one); Open run opens the Run screen on Artifacts (#407: one tab row, a run opens on Artifacts)
+  # finished one); Open run opens the Run screen on Overview
   @issue-409 @issue-407
   Scenario: An expanded run offers only Send to supervisor and Open run, and Open run shows its details
     Given the app is open
@@ -66,7 +66,7 @@ Feature: The expanded run card
     Then the run card's actions are "Resume from step…", "Send to supervisor" and "Open run"
     And the run card offers none of "Open logs", "Ask the supervisor", "Watch with the supervisor", "Open chat", "View run" and "Open in Analytics"
     When I click the run card's "Open run"
-    Then the Run screen shows the run "res00225" on its Artifacts tab
+    Then the Run screen shows the run "res00225" on its Overview tab
 
   # #409: no model call until the person sends: the drawer opens with the run attached, nothing asked
   @issue-409

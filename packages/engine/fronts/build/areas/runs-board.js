@@ -39,6 +39,7 @@ module.exports = (ctx) => {
     const current = !!live && ['running', 'pending'].includes(live.status);
     const sessions = current ? [...live.sessions.values()].map((s) => live.snapshot(s)) : r.sessions || [];
     const cost = runCost(sessions, prices);
+    const [creditWait] = current ? live.creditWaits || [] : []; // #821: the oldest (a Set keeps the order)
     return {
       ...r,
       status: current ? 'running' : r.status,
@@ -50,6 +51,7 @@ module.exports = (ctx) => {
       costUnknown: cost.unknown,
       costPartial: cost.partial,
       gates: current ? gatesOf.get(r.runId) || [] : [],
+      creditsSince: creditWait ? new Date(creditWait.since).toISOString() : null,
       pr: ctx.withPrState(live?.pr || r.pr, r.mock),
       title: r.title || (current && ctx.liveTitle ? ctx.liveTitle(live).title : null),
     };

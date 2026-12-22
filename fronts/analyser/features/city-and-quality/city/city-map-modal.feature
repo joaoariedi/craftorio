@@ -19,7 +19,7 @@ Feature: "Show on the map" opens the project city in a modal over the current sc
     And the backlog of "billing-service" has the open issue "Round the export totals" whose body cites "src/billing.js" and "tools/export.py"
     And the roadmap of "billing-service" has the planned stage "Billing fixes" with the items "Change the discount rule" and "Round the export totals"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     And I click "Show the stage on the map" on the roadmap stage "Billing fixes"
     Then the city modal shows the stage card marking "src/billing.js" as a conflict
@@ -34,7 +34,7 @@ Feature: "Show on the map" opens the project city in a modal over the current sc
     And the backlog of "billing-service" has the open issue "Round the export totals" whose body cites "tools/export.py"
     And the roadmap of "billing-service" has the planned stage "Billing fixes" with the items "Change the discount rule" and "Round the export totals"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     And I click "Show the stage on the map" on the roadmap stage "Billing fixes"
     Then the stage card's conflicts are one muted line listing no building
@@ -51,7 +51,7 @@ Feature: "Show on the map" opens the project city in a modal over the current sc
     And the roadmap of "billing-service" has the planned stage "Billing fixes" with the items "Change the discount rule" and "Round the export totals"
     And the workspace has a git project "shop" tagged "1.1.0", "1.1.1" and "1.1.2" that shipped the release "1.1.2" with the issues "#12" and "#13"
     When I open "Backlog" in the sidebar
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Roadmap
     And I click "Show the stage on the map" on the roadmap stage "Billing fixes"
     Then the city opens in a modal over the "Roadmap" screen
@@ -70,7 +70,7 @@ Feature: "Show on the map" opens the project city in a modal over the current sc
     And the Backlog list still shows the issue "Change the discount rule"
     And the project page is not shown
     When I open "Releases" in the sidebar
-    And I choose the project "shop" in the header
+    And I choose the project "shop" beside the menu
     And I click "Show on the map" on the release "1.1.2"
     Then the city opens in a modal over the "Releases" screen
     And the city modal offers the link "Open in Projects"

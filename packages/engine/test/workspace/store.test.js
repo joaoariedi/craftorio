@@ -90,10 +90,60 @@ test('putRun indexes exactly the fields the run lists and Usage/Analytics read',
   assert.deepEqual(store.runRows(), []);
 });
 
+test('#983 spendRevision grows only when what the finished runs spent may have changed', (t) => {
+  const ws = tempWorkspace();
+  const store = openStore(ws);
+  closeAndRemove(t, ws, store);
+  const grew = (change) => { const before = store.spendRevision(); change(); return store.spendRevision() > before; };
+  const put = (runId, sig, summary, mock = false) => () => store.putRun({ runId, status: 'success', mock }, sig, summary);
+  assert.equal(grew(put('r1', 'a', null)), false, 'a run in progress');
+  assert.equal(grew(put('r1', 'b', '{"run_id":"r1"}')), true, 'it ended');
+  assert.equal(grew(put('r1', 'c', '{"run_id":"r1"}')), false, 'read again, the same summary');
+  assert.equal(grew(put('r1', 'd', '{"run_id":"r1","cost_usd":1}')), true, 'another summary');
+  assert.equal(grew(put('m1', 'a', '{"run_id":"m1"}', true)), false, 'a simulated run');
+  assert.equal(grew(() => store.deleteRuns([])), false);
+  assert.equal(grew(() => store.deleteRuns(['r1'])), true);
+  assert.equal(grew(() => store.clearRuns()), true);
+});
+
 // ---- A run's cached artifact index (packages/engine/domains/run/run-artifacts.js, #200) -------------------------------
 
-test('MIGRATIONS has one entry per schema version; the current schema (usage_files, #389) is 5', () => {
-  assert.equal(MIGRATIONS.length, 5);
+test('MIGRATIONS has one entry per schema version; the current schema (guard_events, #1033) is 6', () => {
+  assert.equal(MIGRATIONS.length, 6);
+});
+
+// ---- The memory guard's events (#1033) ----------------------------------------------------------
+
+test('#1033 an index of schema 5 gains guard_events and keeps what it had', (t) => {
+  const ws = tempWorkspace();
+  const db = new DatabaseSync(ws.index);
+  for (const sql of MIGRATIONS.slice(0, 5)) db.exec(sql);
+  db.exec("PRAGMA user_version = 5; INSERT INTO notifications (type, title, created_at) VALUES ('run.started', 'Kept', '2026-01-01T00:00:00.000Z')");
+  db.close();
+  const store = openStore(ws);
+  closeAndRemove(t, ws, store);
+  assert.deepEqual(store.notifications().map((n) => n.title), ['Kept']);
+  assert.deepEqual(store.guardEvents(0), []);
+  assert.equal(store.guardEventsImported(), false, 'the logs of before are still to be read');
+});
+
+test('#1033 guard events: read since a time, the same one recorded once, kept by a rebuild and deleted with their run', (t) => {
+  const ws = tempWorkspace();
+  const store = openStore(ws);
+  closeAndRemove(t, ws, store);
+  const hold = { type: 'memory.hold', ts: '2026-12-10T10:00:00.000Z' };
+  store.putGuardEvent('r1', hold);
+  store.putGuardEvent('r1', { ...hold, ts: '2026-12-10T10:00:00Z' }); // the same time, written otherwise
+  store.putGuardEvent('r1', { type: 'process.killed', ts: hold.ts });
+  store.putGuardEvent('r2', { ...hold, ts: '2026-12-12T10:00:00.000Z' });
+  store.putGuardEvent('r2', { ...hold, ts: 'not a time' });
+  assert.deepEqual(store.guardEvents(0).map((e) => [e.run_id, e.type]), [['r1', 'memory.hold'], ['r1', 'process.killed'], ['r2', 'memory.hold']]);
+  assert.deepEqual(store.guardEvents(Date.parse('2026-12-11T00:00:00Z')), [{ run_id: 'r2', ts: '2026-12-12T10:00:00.000Z', type: 'memory.hold' }]);
+
+  store.clearRuns();
+  assert.equal(store.guardEvents(0).length, 3, 'not part of the runs cache');
+  store.deleteRuns(['r1']);
+  assert.deepEqual(store.guardEvents(0).map((e) => e.run_id), ['r2']);
 });
 
 test('putRunArtifacts writes run_artifacts and, for each external file, artifact_paths; artifactRunIds finds the run; deleteRuns and clearRuns remove both tables\' rows', (t) => {

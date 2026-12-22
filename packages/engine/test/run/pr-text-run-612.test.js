@@ -130,3 +130,33 @@ test('#612 a template with no heading for the care points gets them under the la
   assert.equal(at > text.indexOf('## Testes'), true, `the care heading after the template's own: ${text}`);
   assert.equal(text.indexOf('O cupom diferencia maiúsculas') > at, true, text);
 });
+
+for (const [ci, state, applicable] of [
+  ['pr+release', 'pending', true],
+  ['pr+release', 'untested', false],
+  ['release', 'pending', false],
+  ['none', 'pending', false],
+]) {
+  for (const template of [false, true]) {
+    test('#846 CI text reflects ' + ci + '/' + state + (template ? ' in the project template' : ' in the default'), async (t) => {
+      const { s, asked } = runState(t);
+      s.ctx.inputs = { ci };
+      if (template) {
+        fs.mkdirSync(s.worktree.dir);
+        fs.writeFileSync(path.join(s.worktree.dir, 'pull_request_template.md'), '## Description\n\n## Project tests\n');
+      }
+      await ensure(s, { ...answer, ci_status: state, pr_text: { ...PARTS, tests: 'CI pending. 33 local tests passed.' } });
+      const [{ body }] = asked;
+      assert.match(body, /33 local tests passed/);
+      assert.doesNotMatch(body, /CI pending/);
+      if (template) assert.match(body, /^## Project tests$/m);
+      if (applicable) {
+        assert.match(body, /See this request’s checks/);
+        assert.doesNotMatch(body, /does not run CI/);
+      } else {
+        assert.match(body, /The repository does not run CI on pull or merge requests\./);
+        assert.doesNotMatch(body, /See this request’s checks|## CI checks/);
+      }
+    });
+  }
+}

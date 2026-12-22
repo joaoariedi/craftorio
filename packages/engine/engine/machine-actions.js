@@ -33,13 +33,8 @@ const { runsOnPullRequests } = require('./ci-triggers');
 const { captureScreenshots } = require('./screenshot-step');
 const { capturePreview } = require('./preview-capture');
 const suiteStep = require('./suite-step');
-const {
-  affectedTests,
-  changedFiles,
-  guardFiles,
-  isTest,
-  relatedTests,
-} = require('./affected-tests');
+const { guardFiles, isTest } = require('./affected-tests');
+const { affectedTests, changedFiles, relatedTests } = require('./import-graph'); // #657: off the engine's thread
 const {
   affectedCargoCommand,
   affectedCrates,
@@ -47,6 +42,11 @@ const {
 } = require('./cargo-affected');
 const { rewindToOrigin } = require('./base-update'); // #370
 const { ensurePrCloses } = require('./pr-closing'); // #467
+const {
+  evidenceBodyEdit,
+  prRepoVisibility,
+  publishPrEvidence,
+} = require('./run/pr-evidence'); // #616
 const {
   confirmedFailures,
   readStore,
@@ -124,7 +124,21 @@ function real() {
     // no shell) → { exit_code, output }; the platform tokens pass, as for runAction (probes.js runText)
     prCommand: ({ cli, args }) => runText(cli, args, { timeout: 120000, keep: 4000 }).then((r) => ({ skipped: false, ...r })),
     // #467: the run's PR/MR description gets a `Closes #<n>` line per issue it does not close (pr-closing.js)
-    ensurePrCloses: ({ url, issues, dir, body }) => ensurePrCloses({ url, issues, dir, body, exec: (cli, args) => runCli(cli, args) }),
+    // #616 `evidence`: the run's evidence section, replaced in the description read (run/pr-evidence.js)
+    ensurePrCloses: ({ url, issues, dir, body, evidence }) => ensurePrCloses({
+      url,
+      issues,
+      dir,
+      body,
+      ...(typeof evidence === 'string' ? { evidence: evidenceBodyEdit(evidence) } : {}),
+      exec: (cli, args) => runCli(cli, args),
+    }),
+    // #616: the run's evidence for the PR/MR body (run/pr-evidence.js): the images published where the adapter keeps
+    // them, the section written; the repository's visibility read first (unknown = public: text only)
+    async publishPrEvidence(o) {
+      const visibility = await prRepoVisibility(o.prUrl, (cli, args) => runCli(cli, args));
+      return publishPrEvidence({ ...o, visibility, cli: ({ cli, args }) => runCli(cli, args) });
+    },
     // #402: the PR watcher re-runs an infrastructure failure's jobs once (probes.js rerunCommands) → { ok } or { error }
     async rerunJobs({ target, jobs = [] }) {
       const cmds = rerunCommands(target, jobs);
@@ -153,9 +167,9 @@ function real() {
     // #736: plus the repository-wide guards (test/guards.json), in every affected selection;
     // #444 remote: the run's worktree.remote, how a branch base resolves (origin/<base> first)
     // #175 scope: 'module', the module selection (a file list, as an affected one)
-    affectedTests({ root, base, failed = [], remote = true, scope = 'affected' }) {
+    async affectedTests({ root, base, failed = [], remote = true, scope = 'affected' }) {
       if (!root || !base) return { mode: 'all', files: [], reasons: {}, changed: [], slow: [], why: 'the run has no worktree or base branch: the whole suite' };
-      const sel = affectedTests({ root, base, remote, scope });
+      const sel = await affectedTests({ root, base, remote, scope });
       const listed = sel.mode !== 'all';
       for (const f of failed) {
         if (!listed || !isTest(f) || sel.files.includes(f) || !fs.existsSync(path.join(root, f))) continue;
@@ -172,9 +186,9 @@ function real() {
     },
     // #614 `scope: changed` (tests on the project's CI): only the test files the run wrote or changed since the
     // base (deleted ones left out) plus the repository-wide guards; never the whole suite, never an E2E scenario
-    changedTests({ root, base, remote = true }) {
+    async changedTests({ root, base, remote = true }) {
       if (!root || !base) return { mode: 'changed', files: [], reasons: {}, changed: [], why: 'the run has no worktree or base branch: no test file of the run to run' };
-      const changed = changedFiles(root, base, { remote });
+      const changed = await changedFiles(root, base, { remote });
       const reasons = {};
       for (const f of changed) if (isTest(f) && fs.existsSync(path.join(root, f))) reasons[f] = 'written or changed by the run';
       const own = Object.keys(reasons).length;
@@ -189,7 +203,7 @@ function real() {
       const cmd = command || suiteStep.detectTestCommand(root) || '';
       if (!affectedCargoCommand(cmd, ['_'])) return null;
       let changed;
-      try { changed = changedFiles(root, base, { remote }); } catch { return null; }
+      try { changed = await changedFiles(root, base, { remote }); } catch { return null; }
       const metadata = await cargoMetadata(root, { env });
       const crates = metadata ? affectedCrates({ metadata, changedFiles: changed }) : null;
       // every member affected (a change in the base crate): the whole run decides, no round twice as long
@@ -217,6 +231,11 @@ function simulated({ sequences = null } = {}) {
   const probeCalls = {}; // step -> probes answered
   const transitionCalls = {}; // step -> transition actions/merges run (sequences.action_errors)
   let acted = null; // #810: the simulated PR merged or closed from the app
+  // #787: the pr_monitor step that read the PR last: a merge or close only answers that step's reads (a hotfix's
+  // pr_monitor merges its PR itself; the second PR's bring_monitor keeps its own scripted states)
+  let actedStep = null;
+  let monitorStep = null;
+  let ready = false; // #621: the simulated PR opens as a draft, until the run marks it ready
   return {
     simulated: true,
     // no git runs: an empty answer, whatever the folder
@@ -239,25 +258,35 @@ function simulated({ sequences = null } = {}) {
     runAction: () => Promise.resolve({ skipped: true, output: '[mock] action not executed' }),
     // #810: nothing reaches the platform; the simulated PR monitor then reads the PR merged or closed
     // (#397: only after a PR command; a CI re-run, `gh run rerun`, changes nothing). #422: a native auto-merge
-    // request (--auto / --auto-merge) or its cancel (--disable-auto, the GitLab api call) changes nothing either
+    // request (--auto / --auto-merge) or its cancel (--disable-auto, the GitLab api call) changes nothing either;
+    // #621: marking a draft ready (gh pr ready, glab mr update --ready) only ends the draft
     prCommand({ args }) {
-      const later = (args || []).some((a) => ['--auto', '--auto-merge', '--disable-auto'].includes(a)) || args?.[0] === 'api';
-      if (['pr', 'mr'].includes(args?.[0]) && !later) acted = args?.[1] === 'close' ? 'closed' : 'merged';
+      const later = (args || []).some((a) => ['--auto', '--auto-merge', '--disable-auto', '--ready'].includes(a))
+        || args?.[0] === 'api' || ['ready', 'update'].includes(args?.[1]);
+      if (args?.[1] === 'ready' || (args || []).includes('--ready')) ready = true;
+      if (['pr', 'mr'].includes(args?.[0]) && !later) {
+        acted = args?.[1] === 'close' ? 'closed' : 'merged';
+        actedStep = monitorStep;
+      }
       return Promise.resolve({ skipped: true, exit_code: 0, output: `[mock] ${(args || []).slice(0, 2).join(' ')} not executed` });
     },
     probe({ probe, stepId, baseline }) {
       if (baseline) return Promise.resolve({});
+      if (probe === 'pr_monitor' && acted && actedStep && actedStep !== stepId) acted = null;
+      if (probe === 'pr_monitor') monitorStep = stepId;
       if (probe === 'pr_monitor' && acted) return Promise.resolve({ state: acted, detail: `(simulated) ${probe}: ${acted} from the app` });
       const seq = sequences?.probes?.[stepId] || MOCK_PROBES[probe];
       const n = (probeCalls[stepId] = (probeCalls[stepId] || 0) + 1);
       const state = seq[Math.min(n - 1, seq.length - 1)];
       // #402: an object item is the probe's whole result ({ state, detail, snapshot }: a seeded PR watcher snapshot)
       if (state && typeof state === 'object') return Promise.resolve(JSON.parse(JSON.stringify(state)));
-      return Promise.resolve({ state, detail: `(simulated) ${probe}: ${state}`, ...(probe === 'pr_monitor' ? simulatedMonitor(state) : {}) });
+      return Promise.resolve({ state, detail: `(simulated) ${probe}: ${state}`, ...(probe === 'pr_monitor' ? simulatedMonitor(state) : {}), ...(probe === 'pr_checks' && !ready ? { draft: true } : {}) });
     },
     // #402: nothing reaches the platform (never prCommand here: it reads the PR merged)
     rerunJobs: () => Promise.resolve({ skipped: true, output: '[mock] failed jobs not re-run' }),
     ensurePrCloses: () => Promise.resolve({ added: [], skipped: '[mock] PR description not read' }),
+    // #616: nothing is published nor pushed
+    publishPrEvidence: () => Promise.resolve({ section: '', published: [], warnings: [], skipped: '[mock] PR evidence not published' }),
     // #184: the probes are scripted (mockSequences.probes): a PR always gets checks, the grace stays
     ciRunsOnPrs: () => true,
     // nothing runs: the log says so and the result is `mockResult` (mockSequences.suite)

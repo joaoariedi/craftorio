@@ -6,14 +6,16 @@
 // open-intent, open-spec, open-plan and edit open the document, whose next step (the plan's sign-off, #331) is in
 // front there.
 (() => {
-  const VIEW_OF = { merge: 'pulls', 'view-pr': 'pulls', roadmap: 'roadmap', 'open-roadmap': 'roadmap', 'view-issues': 'backlog', 'create-release': 'releases' };
+  const VIEW_OF = { merge: 'pulls', 'view-pr': 'pulls', 'open-roadmap': 'roadmap', 'view-issues': 'backlog', 'create-release': 'releases' };
   const GATE_OF = { accept: 'accept', signoff: 'accept', back: 'revise', 'back-to-edit': 'revise' };
   const RUN_ACTIONS = ['open-run', 'answer', 'retry', 'view-error'];
 
-  // id: the action; it: the listed item; steps { openDoc(item, doc, runId) }
+  // id: the action; it: the listed item; steps { openDoc(item, doc, runId), openStep(id, { item }) }
+  // #568 a plan's issues off the Roadmap (`roadmap`): the editor at the plan's Roadmap step, as the editor's own step
   function run(id, it, steps) {
     if (!it) return undefined;
     const { item } = it;
+    if (id === 'roadmap' && steps.openStep) return steps.openStep('roadmap', { item });
     if (VIEW_OF[id]) return showView(VIEW_OF[id]);
     if (id === 'open-site') return it.release?.url ? window.open(it.release.url, '_blank', 'noopener') : undefined;
     const runId = RUN_ACTIONS.includes(id) ? it.build?.runId : id === 'resume' ? it.runId : null;

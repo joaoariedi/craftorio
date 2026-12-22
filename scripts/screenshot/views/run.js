@@ -8,6 +8,8 @@
 // (mockSequences.probes: every pr_checks poll of the step ci answers none), captured once its Merge
 // station says "waiting for the PR's checks (none yet)"; started with api.startRun, as the E2E steps do,
 // since the Start panel has no probe scenario.
+// --mode accounts (#926): a renderer-only run on Accounts v2 (two providers, a switch and a wait in progress) for the
+// Overview's accounts block and, with --click '[data-tab="activity"]', the switch and wait rows; no engine run starts.
 // --workflow release.yaml (#224): the project is a repository with one product tagged v1.0.0 and three
 // merged issues since, so --stop-at ship shows the Ship gate with the drafted release notes.
 
@@ -99,14 +101,19 @@ async function openCiWait(page) {
       mockSequences: { probes: { ci: ['none'] } },
     });
     if (!out?.runId) throw new Error('the run did not start: ' + JSON.stringify(out));
+    // The start reply can arrive before the renderer receives the first run event.
+    const end = Date.now() + 10000;
+    while (!state.runs.has(out.runId) && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!state.runs.has(out.runId)) throw new Error('the simulated run never appeared in the renderer');
     window.showRun(out.runId, { running: true });`);
   const approve = setInterval(() => js(`
-    document.querySelector('#run-gates:not(.hidden) .run-gate .run-gate-actions button[data-choice]:not(:disabled), #run-gates:not(.hidden) .run-gate .run-gate-actions button[data-answer="true"]:not(:disabled)')?.click();`).catch(() => {}), 1000);
+    document.querySelector('#run-gates:not(.hidden) .run-gate button[data-gate-confirm]:not(:disabled), #run-gates:not(.hidden) .run-gate .run-gate-actions button[data-choice]:not(:disabled), #run-gates:not(.hidden) .run-gate .run-gate-actions button[data-answer="true"]:not(:disabled)')?.click();`).catch(() => {}), 1000);
   try {
     let shown = false;
     for (const end = Date.now() + Math.max(args.wait, 60000); !shown && Date.now() < end;) {
       await pause(1000);
-      shown = await js(`return [...document.querySelectorAll('[data-testid="run-station"]')].some((s) => s.textContent.includes(${JSON.stringify(CI_WAIT_TEXT)}))`);
+      // A hidden capture window can defer the animation frame that paints the latest CI event.
+      shown = await js(`window.renderRunScreen(); return [...document.querySelectorAll('[data-testid="run-station"]')].some((s) => s.textContent.includes(${JSON.stringify(CI_WAIT_TEXT)}))`);
     }
     if (!shown) throw new Error('the run never waited for its PR\'s checks');
     await pause(1000);
@@ -115,8 +122,51 @@ async function openCiWait(page) {
   }
 }
 
+// #926: --mode accounts shows a run on Accounts v2 in the renderer only (no engine run, nothing spent): the developer
+// on Claude moved from "Work" to "Home (personal, the long name)" after a usage limit, then waits for an account of its
+// provider with a next attempt; the reviewer fell back to Codex. Its events go through reduceEvent as replayed ones
+// (live false), so the engine's list of active runs never marks the run interrupted.
+function accountEvents(runId, projectId) {
+  const start = Date.now() - 40 * 60e3;
+  const at = (m) => new Date(start + m * 60e3).toISOString();
+  const session = (id, agent, provider, account, accountId, choice) => ({
+    id, agent, provider, model: provider === 'claude' ? 'claude-opus-5-5' : 'gpt-6-luna', step_id: `${agent}_turn`, turns: 1,
+    tokens: { input: 1200, output: 3400, cache_read: 0, cache_write: 0 }, cost_usd: 0, status: 'running', mode: 'ephemeral',
+    account, account_id: accountId, choice_reason: choice,
+  });
+  const work = session('s1', 'developer', 'claude', 'Work', 'acc-work', 'below-threshold');
+  const home = session('s2', 'developer', 'claude', 'Home (personal subscription, shared with the family laptop)', 'acc-home', 'next-in-turn');
+  const codex = session('s3', 'reviewer', 'codex', 'Team Codex', 'acc-codex', 'within-limits');
+  const events = [
+    { ts: at(0), type: 'workflow.started', workflow: 'feature', file: 'feature.yaml', project_id: projectId, mock: true, accounts_v2: true,
+      inputs: { task: 'Add a /health endpoint' }, steps: [{ id: 'reviewer_turn', type: 'agent', agent: 'reviewer' }, { id: 'developer_turn', type: 'agent', agent: 'developer' }] },
+    { ts: at(1), type: 'step.started', step_id: 'reviewer_turn', step_type: 'agent', agent: 'reviewer', visit: 1 },
+    { ts: at(1), type: 'session.opened', session_id: 's3', session: codex },
+    { ts: at(6), type: 'step.finished', step_id: 'reviewer_turn', duration_ms: 5 * 60e3, output: { summary: 'Reviewed.' } },
+    { ts: at(7), type: 'step.started', step_id: 'developer_turn', step_type: 'agent', agent: 'developer', visit: 1 },
+    { ts: at(7), type: 'session.opened', session_id: 's1', session: work },
+    { ts: at(20), type: 'agent.account_switch', agent: 'developer', step_id: 'developer_turn', provider: 'claude', from: 'Work', to: home.account,
+      from_id: 'acc-work', to_id: 'acc-home', choice_reason: 'next-in-turn', reason: 'usage limit reached' },
+    { ts: at(20), type: 'session.opened', session_id: 's2', session: home },
+    { ts: at(35), type: 'run.waiting_credits', agent: 'developer', step_id: 'developer_turn', provider: 'claude', reason: 'usage-limit',
+      next_attempt: new Date(Date.now() + 50 * 60e3).toISOString() },
+  ];
+  return events.map((e, i) => ({ seq: i + 1, run_id: runId, ...e }));
+}
+
+async function openAccounts(page) {
+  const { js, pause, project } = page;
+  const runId = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-120000-accounts`;
+  await js(`
+    for (const ev of ${JSON.stringify(accountEvents(runId, project.id))}) reduceEvent(ev, false);
+    window.showRun(${JSON.stringify(runId)}, { running: true });
+    window.renderRunScreen();`);
+  await pause(1500);
+}
+
 async function open(page) {
   if (page.args.mode === 'ci-wait') return openCiWait(page);
+  if (page.args.mode === 'accounts') return openAccounts(page);
   const { args, js, pause, project, runDirs } = page;
   // a live simulated run started from the Start panel; gates are approved as they come
   await js(`
@@ -141,7 +191,7 @@ async function open(page) {
   const approve = setInterval(() => js(`
     for (const card of document.querySelectorAll('#run-gates:not(.hidden) .run-gate')) {
       if (${JSON.stringify(args.stopAt || '')} && card.querySelector('.run-gate-head')?.textContent.includes(${JSON.stringify(`step: ${args.stopAt}`)})) continue;
-      card.querySelector('.run-gate-actions button[data-choice]:not(:disabled), .run-gate-actions button[data-answer="true"]:not(:disabled)')?.click();
+      card.querySelector('button[data-gate-confirm]:not(:disabled), .run-gate-actions button[data-choice]:not(:disabled), .run-gate-actions button[data-answer="true"]:not(:disabled)')?.click();
       break;
     }`).catch(() => {}), 1000);
   try {
@@ -176,7 +226,10 @@ async function open(page) {
 
 module.exports = {
   live: true,
-  modes: ['ci-wait'],
+  modes: [
+    'accounts',
+    'ci-wait',
+  ],
   open,
   seed,
 };

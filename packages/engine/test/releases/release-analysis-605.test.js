@@ -116,7 +116,7 @@ test('#605 how versions are cut is its own fact, apart from what reaches the cli
   assert.equal(scheduled.pieces.versions, 'schedule');
   const tool = await analyzeReleaseProcess(folderWith(t, { [DEPLOY]: DEPLOY_MAIN, '.releaserc.json': '{}\n' }), { tags: [] });
   assert.equal(tool.pieces.versions, 'each-change');
-  const candidates = await analyzeReleaseProcess(folderWith(t, { [DEPLOY]: DEPLOY_MAIN }), { tags: ['v1.0.0-rc.1', 'v1.0.0'] });
+  const candidates = await analyzeReleaseProcess(folderWith(t, { [DEPLOY]: DEPLOY_MAIN }), { tags: ['v1.0.0-rc.1', 'v1.0.0-rc.2', 'v1.0.0'] });
   assert.equal(candidates.pieces.versions, 'candidates');
   assert.equal(candidates.flow, 'rc-stable');
 });

@@ -29,14 +29,25 @@ answer the parts as data, in the step's `pr_text` output:
 - `changes`: a short list of what was done, one line each, in the team's words (modules,
   behaviours), at most about six lines.
 - `tests`: how it was tested, with the numbers you saw ("12 of 12 tests pass in
-  `cart.test.js`; build not run"). What you ran, not what should work.
+  `cart.test.js`; build not run"). Use measured results from the run, including tests executed to
+  collect evidence or to verify the change. Leave the live CI state to the platform's checks.
+- `coverage`: when an issue asks for a requirements table, give one row per required criterion.
+  Keep the original ID in `criterion` and use `evidence` for the recorded test, result or
+  observation. Add `gap` when a result is missing or a check remains manual, including when
+  the criterion already has partial evidence.
 - `care`: what a reviewer should look at with care (a data migration, a changed public API or
   event format, a removed behaviour, an external side effect). An empty list when there is
   nothing: the engine leaves the section out.
 
 The engine fills the repository's own PR/MR template when it has one (its headings, in their
-order), adds one `Closes #n` line per issue of the run, and saves the body through the
-platform's REST API.
+order) or uses an in-memory template. It points to current checks when the repository runs CI
+on the request and otherwise states that CI does not run on requests. It adds one `Closes #n` line per issue of the run, and saves the body through the platform's REST API.
+
+The engine also writes the run's evidence section (#616) from the evidence step's manifest:
+the screens before and after, the commands and requests with their output. Never paste an
+image, a screenshot link or the evidence's output into the body or the parts yourself. Refer
+to the recorded result in `tests` or `coverage`. A requested but unavailable image remains a
+manual check, recorded in the evidence rather than inferred from tests.
 
 ## Rules
 

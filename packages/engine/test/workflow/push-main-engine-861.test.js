@@ -25,7 +25,11 @@ function assertEngineStep(wf, label) {
   assert.equal(step.agents === undefined, true, `${label}: push_main has no agents`);
   assert.equal(typeof step.prompt === 'string' && step.prompt.length > 0, false, `${label}: push_main sends no prompt`);
   // #370: a push rejected because origin moved goes back to resolve_merge; every other way ends the run
-  assert.deepEqual((step.transitions || []).map((t) => t.goto), ['resolve_merge', 'end', 'end'], `${label}: push_main ends the run (or retries after origin moved)`);
+  // #787: a pushed hotfix goes on to hotfix_verify (the whole suite after the merge) when the workflow has it
+  const transitions = step.transitions || [];
+  const hotfix = transitions.filter((t) => t.when === 'inputs.hotfix');
+  assert.deepEqual(hotfix.map((t) => t.goto), hotfix.length ? ['hotfix_verify'] : [], `${label}: a hotfix goes on to hotfix_verify`);
+  assert.deepEqual(transitions.filter((t) => t.when !== 'inputs.hotfix').map((t) => t.goto), ['resolve_merge', 'end', 'end'], `${label}: push_main ends the run (or retries after origin moved)`);
 }
 
 for (const name of ['feature', 'fix']) {

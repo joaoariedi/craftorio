@@ -167,6 +167,37 @@ test('#402 a new review comment wakes the agent once; a change request on a late
   assert.equal(rs[3].event?.kind, 'review');
 });
 
+test('#819 postedComments: the link a post printed; none from a command that only reads, or that listed more than it posted', () => {
+  const { postedComments } = load();
+  const link = (n) => `https://github.com/acme/shop/pull/88#issuecomment-${n}`;
+  const note = 'https://gitlab.com/acme/shop/-/merge_requests/7#note_42';
+  assert.deepEqual(postedComments('gh pr comment 88 --body-file note.md', `${link(1)}\n`), ['issuecomment-1']);
+  assert.deepEqual(postedComments('glab mr note 7 -m "Done."', `${note}\n`), ['note_42']);
+  assert.deepEqual(postedComments('gh pr view 88 --json comments -q ".comments[].url"', link(2)), [], 'a read posts nothing');
+  assert.deepEqual(postedComments('glab mr note list 7', note), [], 'a list posts nothing');
+  assert.deepEqual(postedComments('gh pr comment 88 -b ok && gh pr view 88 --json comments -q ".comments[].url"', `${link(3)}\n${link(2)}\n${link(3)}`), [],
+    'whose links they are is not known: the person\'s comment still counts');
+  assert.deepEqual(postedComments(undefined, undefined), []);
+});
+
+test('#819 GitLab: the run\'s own note does not wake the agent, a person\'s does, quoted', () => {
+  const { gitlabSnapshot, observe } = load();
+  const note = (id, body) => ({ id: `d${id}`, notes: [{ id, body, author: { username: 'owner' }, system: false }] });
+  const read = (...discussions) => observe(null, gitlabSnapshot({ mr: glMr(), jobs: [{ id: 11, name: 'test', status: 'success' }], discussions, logs: {} }), { ownComments: new Set(['note_42']) });
+  assert.equal(read(note(42, 'History tidied.')).wake, false);
+  const r = read(note(42, 'History tidied.'), note(43, '\nPlease rename the helper\nIt hides what it does.'));
+  assert.equal(r.reason, 'woke the agent: 1 new review comment by owner: "Please rename the helper"');
+});
+
+test('#819 the reason quotes the change request before a comment, cut when long; no quote without text', () => {
+  const comment = { id: 'c1', author: 'alice', body: 'Nice', kind: 'comment' };
+  const changes = { id: 'r1', author: 'bob', body: 'x'.repeat(300), kind: 'changes_requested' };
+  const [both] = pollAll([snap({ comments: [comment, changes] })]);
+  assert.equal(both.reason, `woke the agent: changes requested by alice, bob: "${'x'.repeat(119)}…"`);
+  const [empty] = pollAll([snap({ comments: [{ ...comment, body: '', kind: 'review' }] })]);
+  assert.equal(empty.reason, 'woke the agent: 1 new review comment by alice');
+});
+
 test('#402 the base moved and the PR is behind: wakes the agent once; a base move with the PR not behind does not', () => {
   const green = [job('test', 'completed', 'success')];
   const rs = pollAll([

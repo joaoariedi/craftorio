@@ -69,12 +69,12 @@ test('#179 a group loads the groups it declares, transitively, in the groups\' o
 test('#179 groupFiles names the area and channel files of the closure', () => {
   const ws = groupFiles(['workspace']);
   assert.deepEqual(ws.groups, ['workspace']);
-  assert.deepEqual([...ws.areas].sort(), ['cli-setup.js', 'findings.js', 'index-db.js', 'interface-language.js', 'notifications.js', 'settings.js', 'workspace.js']);
+  assert.deepEqual([...ws.areas].sort(), ['cli-setup.js', 'engine-load.js', 'engine-stalls.js', 'findings.js', 'index-db.js', 'interface-language.js', 'notifications.js', 'settings.js', 'workspace.js']);
   assert.deepEqual([...ws.channels].sort(), ['agents.js', 'cli-setup.js', 'findings.js', 'notify.js', 'pasted-images.js', 'skills.js', 'storage.js', 'voice.js']);
   const runs = groupFiles(['runs']);
   assert.deepEqual(runs.groups, ['workspace', 'runs']);
-  assert.equal(runs.areas.size, 27);
-  assert.equal(runs.channels.size, 17);
+  assert.equal(runs.areas.size, new Set([...GROUPS.workspace.areas, ...GROUPS.runs.areas]).size, 'the closure\'s areas, derived from the groups (#661)');
+  assert.equal(runs.channels.size, new Set([...GROUPS.workspace.channels, ...GROUPS.runs.channels]).size, 'the closure\'s channels, derived from the groups (#661)');
   assert.equal(runs.areas.has('runs.js'), true);
   assert.equal(runs.areas.has('settings.js'), true, 'runs declares workspace');
   assert.equal(runs.areas.has('backlog.js'), false, 'backlog is only an optional call of runs');

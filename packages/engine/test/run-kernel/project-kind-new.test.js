@@ -25,6 +25,7 @@ const path = require('path');
 const yaml = require('js-yaml');
 const { projectFacts, runDefaultsWith, resolveRunInputs } = require('../../domains/project/project-run-defaults');
 const { evalExpr } = require('../../engine/run/templates');
+const { afterCapture } = require('../helpers/after-capture');
 
 const REPO = path.join(__dirname, '..', '..', '..', '..');
 const model = () => require('@craftorio/shared/onboarding-model');
@@ -68,9 +69,9 @@ function developScope(inputs, filesChanged, screenshots = [], extra = {}) {
     steps: { develop: { output: out }, acceptance_tests: { output: { e2e_scope: 'none' } } }, ...extra,
   };
 }
-// whether develop goes on to developer_screenshots, and whether code_review would start the ui_reviewer
+// whether develop goes on to developer_screenshots, and whether code_review would start the ui_reviewer even if it did
 const goesToScreenshots = (scope) => whensTo(stepOf('develop'), 'developer_screenshots').some((w) => Boolean(evalExpr(w, scope)));
-const startsUiReviewer = (scope) => Boolean(evalExpr(stepOf('code_review').agent_when.ui_reviewer, { ...scope, previous_step: 'developer_screenshots' }));
+const startsUiReviewer = (scope) => Boolean(evalExpr(stepOf('code_review').agent_when.ui_reviewer, afterCapture(FEATURE, scope)));
 
 // ---- asked: "Create new project" asks the project's kind -------------------------------------------------
 

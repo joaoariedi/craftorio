@@ -1,14 +1,10 @@
 // Steps of features/app.feature, features/settings.feature and features/navigation.feature (#222,
-// #254, #264): open the app, move through the sidebar's menu (grouped by the flow: Home, Plan &
-// Design, Code & Build, Workflows, AI, Night watch, Settings; a group's title collapses it), the
-// header (project selector, Oracle, notifications bell), the Workflows screen's tabs, Settings
+// #254, #264): open the app, move through the menu (#622: the bar of areas and the menu beside it,
+// features/support/area-menu.js), the header and the Oracle updates, the Workflows screen's tabs, Settings
 // (#276: Execution's Memory guard group), the failed app update banner (#279), the Pipelines tab's
 // cards (fronts/build/features/pipelines.feature, #378), the window kept on the app's page (#466), Settings ›
 // About's warning when the app was started without Chromium's sandbox (#476), the app's log (#76).
 // Locators are roles and data-testid only (skills/ui-conventions).
-// #254: a menu group is a role="group" named by its title, holding its title's toggle button
-// (aria-expanded, named like the group) and its items' buttons; the header's project selector is a
-// <select> with data-testid="header-project" (accessible name "Project").
 
 const fs = require('fs');
 const path = require('path');
@@ -16,20 +12,20 @@ const { expect } = require('@playwright/test');
 const { VISUAL_NOW } = require('../support/fixed-clock');
 const { Given, When, Then } = require('./fixtures');
 const { LOAD_TIMEOUT, runScreenStatus, demoProjectStart } = require('../support/run-screen');
+const { openSettingsSection } = require('../support/settings-sections');
 const { FEATURE } = require('../support/workflows');
 
 const root = path.join(__dirname, '..', '..');
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const sidebar = (page) => page.getByTestId('sidebar-menu');
+const {
+  SIDEBAR_ALIASES, areaIds, areaItem, areaMenu, eachScreen, entryName, escapeRe, findScreen, openScreen, rail, railArea,
+} = require('../support/area-menu');
+
 const header = (page) => page.getByRole('banner');
-// a sidebar entry by its label; a count badge may follow it ("Backlog 2", or "Night watch ☾ 0" while a watch is on),
-// and a lab screen's LAB flag (#215, Developer mode on: "Errors LAB")
-const entryName = (name) => new RegExp(`^${escapeRe(name)}(\\s+LAB)?(\\s+(☾\\s+)?\\d+)?(\\s+LAB)?$`);
-const navItem = (page, name) => sidebar(page).getByRole('button', { name: entryName(name) });
-const menuGroup = (page, name) => sidebar(page).getByRole('group', { name, exact: true });
-// a collapsed group's title may carry a count too (#794: "Workflows 1"), so the toggle matches like an entry
-const groupToggle = (page, name) => menuGroup(page, name).getByRole('button', { name: entryName(name) });
 const workflowsTabs = (page) => page.getByRole('tablist', { name: 'Workflows', exact: true });
+const list = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+// The project selector above the navigation opens a dialog with the projects and their actions.
+const projectSelector = (page) => page.getByTestId('project-selector').filter({ visible: true });
 
 Given('the app is open', async ({ e2e }) => {
   await e2e.open();
@@ -40,8 +36,9 @@ Given('the app is open in the {word} theme', async ({ e2e }, theme) => {
   await e2e.open({ theme, now: VISUAL_NOW });
 });
 
+// #622: opens the area that holds the screen, then the screen (SIDEBAR_ALIASES for the old menu's names)
 When('I open {string} in the sidebar', async ({ e2e }, name) => {
-  await navItem(e2e.window, name).click();
+  await openScreen(e2e.window, name);
 });
 
 When('I reload the app', async ({ e2e }) => {
@@ -78,14 +75,23 @@ Given('the workspace never saved its {string}', async ({ e2e }, what) => {
 });
 
 // #220: a soft assertion: a journey's independent checks (the "app opens" journey lists the entries in
-// turn) all show in the report, not only the first that fails
+// turn) all show in the report, not only the first that fails. #622: a screen of some area's menu (Home,
+// Projects and Settings: their area's button in the bar, SIDEBAR_ALIASES)
 Then('the sidebar offers {string}', async ({ e2e }, name) => {
-  await expect.soft(navItem(e2e.window, name)).toBeVisible();
+  const page = e2e.window;
+  const alias = SIDEBAR_ALIASES[name] || {};
+  if (alias.area) {
+    await areaIds(page);
+    await expect.soft(rail(page).getByTestId(`rail-${alias.area}`), `the area "${name}" in the bar`).toBeVisible();
+    return;
+  }
+  expect.soft(await findScreen(page, alias.item || name), `a screen "${name}" in an area of the bar`).not.toBeNull();
 });
 
+// #622: no area's menu holds a screen by that name (the bar's own buttons, the Oracle and the notices, are
+// panels, not screens)
 Then('the sidebar does not offer {string}', async ({ e2e }, name) => {
-  await expect(navItem(e2e.window, 'Home')).toBeVisible();
-  await expect(navItem(e2e.window, name)).toHaveCount(0);
+  expect(await findScreen(e2e.window, name), `no area of the bar holds a screen "${name}"`).toBeNull();
 });
 
 // #412: the run's status is on the Run screen's tab row (run-screen-status), no longer in the header.
@@ -93,7 +99,7 @@ Then('the sidebar does not offer {string}', async ({ e2e }, name) => {
 // run is on screen, or the one shown is idle.
 Then('the run status shows {string}', async ({ e2e }, text) => {
   const page = e2e.window;
-  await expect(navItem(page, 'Home')).toBeVisible();
+  await expect(rail(page)).toBeVisible({ timeout: LOAD_TIMEOUT });
   const shown = page.getByTestId('run-screen-status').filter({ visible: true });
   if (text === 'idle' && !(await shown.count())) return;
   // soft (#220): a journey's later checks still report when the status is wrong
@@ -106,8 +112,8 @@ Then('the Start a workflow button is enabled', async ({ e2e }) => {
 });
 
 When('I open the {string} settings tab', async ({ e2e }, name) => {
-  // a section of Settings' menu (data-testid="settings-tabs"), by its label: the sidebar has a Backlog and the header an Oracle too
-  await e2e.window.getByTestId('settings-tabs').filter({ visible: true }).getByRole('button', { name, exact: true }).click();
+  // a section of Settings, by its label: an item of the sidebar, or of the compact select while it is collapsed (#984)
+  await openSettingsSection(e2e.window, name);
 });
 
 // ---- Settings › Execution › Memory guard (#276) -------------------------------------------------------
@@ -152,47 +158,123 @@ Then("the memory guard's {word} field shows an error", async ({ e2e }, field) =>
     || /\b(error|invalid)\b/.test(el.className) || el.matches(':invalid'))).toBe(true);
 });
 
-// ---- the menu by the flow (#254) ---------------------------------------------------------------------
+// ---- the menu by the flow (#254), in the bar of areas (#622) -------------------------------------------
 
-// | entry | items |: an entry is a group's title (its items comma-separated) or a single item (no
-// items); the entries follow each other top to bottom in the table's order
+// | entry | items |: an entry is an area of the bar (its screens comma-separated, in that order in its menu;
+// others may sit between them) or, with no items, an area's button alone; the entries follow each other
+// top to bottom in the bar in the table's order
 Then('the sidebar reads, top to bottom:', async ({ e2e }, table) => {
   const page = e2e.window;
+  await areaIds(page);
   let lastY = -Infinity;
   for (const row of table.hashes()) {
-    const items = String(row.items || '').split(',').map((s) => s.trim()).filter(Boolean);
-    const entry = items.length ? groupToggle(page, row.entry) : navItem(page, row.entry);
-    await expect(entry, `the sidebar's entry "${row.entry}"`).toBeVisible();
-    const box = await entry.boundingBox();
-    expect(box.y, `"${row.entry}" comes after the entry above it`).toBeGreaterThan(lastY);
+    const button = railArea(page, row.entry);
+    await expect(button, `the area "${row.entry}" in the bar`).toBeVisible();
+    const box = await button.boundingBox();
+    expect(box.y, `"${row.entry}" comes under the area above it`).toBeGreaterThan(lastY);
     lastY = box.y;
+    const items = list(row.items);
+    if (!items.length) continue;
+    await button.click();
+    await expect(areaMenu(page), `the menu of "${row.entry}"`).toHaveAttribute('aria-label', row.entry);
+    let lastItem = -Infinity;
     for (const item of items) {
-      await expect(menuGroup(page, row.entry).getByRole('button', { name: entryName(item) }), `"${item}" in the group "${row.entry}"`).toBeVisible();
+      const entry = areaItem(page, item);
+      await expect(entry, `"${item}" in the menu of "${row.entry}"`).toBeVisible();
+      const at = await entry.boundingBox();
+      expect(at.y, `"${item}" comes after the screen above it in "${row.entry}"`).toBeGreaterThan(lastItem);
+      lastItem = at.y;
     }
   }
 });
 
-Then('{string} is the top entry of the sidebar', async ({ e2e }, name) => {
+// ---- the bar of areas and its menus (#622; locators: see SIDEBAR_ALIASES above) -----------------------
+
+// The rail's buttons top to bottom, each by data-testid and with an accessible name.
+Then('the bar of areas holds, top to bottom, {string}', async ({ e2e }, names) => {
   const page = e2e.window;
-  const top = await navItem(page, name).boundingBox();
-  expect(top, `the sidebar's entry "${name}"`).not.toBeNull();
-  for (const button of await sidebar(page).getByRole('button').filter({ visible: true }).all()) {
+  let lastY = -Infinity;
+  for (const name of list(names)) {
+    const button = rail(page).getByTestId(`rail-${name.toLowerCase()}`);
+    await expect(button, `the bar's "${name}"`).toBeVisible({ timeout: LOAD_TIMEOUT });
+    await expect(button, `the bar's "${name}" has a name`).toHaveAccessibleName(/\S/);
     const box = await button.boundingBox();
-    if (box) expect(box.y).toBeGreaterThanOrEqual(top.y);
+    expect(box.y, `"${name}" comes under the button above it`).toBeGreaterThan(lastY);
+    lastY = box.y;
   }
 });
 
-When('I collapse the {string} menu group', async ({ e2e }, name) => {
-  const toggle = groupToggle(e2e.window, name);
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+// Each area opens its menu, which lists the named screens in order.
+Then('the navigation offers its shared controls and each area opens its menu:', async ({ e2e }, table) => {
+  const page = e2e.window;
+  await expect(rail(page)).toBeVisible({ timeout: LOAD_TIMEOUT });
+  for (const row of table.hashes()) {
+    await railArea(page, row.area).click();
+    const menu = areaMenu(page);
+    await expect(menu, `the menu of "${row.area}"`).toHaveAttribute('aria-label', row.area);
+    await expect(menu.getByRole('heading', { name: row.area, exact: true }), `the menu of "${row.area}" is titled`).toBeVisible();
+    let lastY = -Infinity;
+    for (const screen of list(row.screens)) {
+      const item = areaItem(page, screen);
+      await expect(item, `"${screen}" in the menu of "${row.area}"`).toBeVisible();
+      const box = await item.boundingBox();
+      expect(box.y, `"${screen}" comes after the screen above it in "${row.area}"`).toBeGreaterThan(lastY);
+      lastY = box.y;
+    }
+  }
+  await checkSharedNavigation(page);
 });
 
-Then('the {string} menu group is collapsed, hiding {string}', async ({ e2e }, name, item) => {
+async function checkSharedNavigation(page) {
+  const picker = projectSelector(page);
+  await expect(picker).toHaveCount(1);
+  await expect(areaMenu(page).getByTestId('project-selector')).toHaveCount(0);
+  const project = await picker.boundingBox();
+  const areas = await rail(page).boundingBox();
+  expect(project.y + project.height).toBeLessThanOrEqual(areas.y);
+
+  const menu = areaMenu(page);
+  const trigger = menu.getByTestId('sidebar-oracle');
+  await expect(trigger).toHaveAccessibleName(/Oracle/);
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const oracle = page.getByRole('complementary', { name: 'Oracle', exact: true });
+  await expect(oracle.getByTestId('oracle-activity')).toHaveAttribute('aria-pressed', 'true');
+  await expect(oracle.getByTestId('oracle-conversation')).toBeVisible();
+  await oracle.getByTestId('oracle-close').click();
+  await expect(trigger).toBeFocused();
+  await expect(oracle).toBeHidden();
+}
+
+// keyboard: Up/Down move between the bar's buttons
+Then('the {word} arrow on the {string} area of the bar moves the focus to {string}', async ({ e2e }, key, from, to) => {
   const page = e2e.window;
-  await expect(groupToggle(page, name)).toHaveAttribute('aria-expanded', 'false');
-  await expect(menuGroup(page, name).getByRole('button', { name: entryName(item) })).toBeHidden();
+  await railArea(page, from).focus();
+  await page.keyboard.press(`Arrow${key}`);
+  await expect(railArea(page, to)).toBeFocused();
+});
+
+// the screen is open and its area is the current one: the area's button in the bar (the only one) and the
+// screen in the menu beside it
+Then('the {string} screen is open in the {string} area', async ({ e2e }, screen, area) => {
+  const page = e2e.window;
+  await expect(railArea(page, area), `"${area}" is the current area`).toHaveAttribute('aria-current', 'true', { timeout: LOAD_TIMEOUT });
+  await expect(rail(page).locator('[aria-current="true"]'), 'one current area').toHaveCount(1);
+  await expect(areaMenu(page)).toHaveAttribute('aria-label', area);
+  await expect(areaItem(page, screen), `"${screen}" is the open screen`).toHaveAttribute('aria-current', 'page');
+});
+
+When('I choose the project {string} beside the menu', async ({ e2e }, name) => {
+  const page = e2e.window;
+  await projectSelector(page).click();
+  await page.getByRole('listbox').filter({ visible: true })
+    .getByRole('option', { name, exact: true }).click();
+  await expect(projectSelector(page)).toHaveAttribute('title', name);
+});
+
+// the selector names its project: "Project: <name>. Change project"
+Then('the project beside the menu is {string}', async ({ e2e }, name) => {
+  await expect(projectSelector(e2e.window)).toHaveAttribute('aria-label', new RegExp(`:\\s*${escapeRe(name)}\\.`), { timeout: LOAD_TIMEOUT });
 });
 
 Then('the Workflows screen is on its {string} tab', async ({ e2e }, name) => {
@@ -231,9 +313,7 @@ Then('the description of the pipeline {string} says {string} and gives a cost es
   await expect(description).toContainText(/\$\s?\d|\d(\.\d+)?\s*(USD|dollars?)\b/i);
 });
 
-// ---- the header: project selector, Oracle, notifications (#254) --------------------------------------
-
-const projectSelect = (page) => header(page).getByTestId('header-project');
+// ---- project fixtures and Oracle notifications (#254) --------------------------------------
 
 // A project with its own synced backlog of one open issue, added to the scratch workspace (`patch`: its
 // other settings, `files`: files of its folder); the app reloads to read the project list again
@@ -285,18 +365,14 @@ Given('the workspace has a backend fork project {string} whose backlog has the o
   });
 });
 
-Then('the header shows the project {string}', async ({ e2e }, name) => {
-  const select = projectSelect(e2e.window);
-  await expect(select).toBeVisible();
-  await expect.poll(() => select.evaluate((el) => el.selectedOptions[0]?.textContent.trim())).toBe(name);
-});
-
-When('I choose the project {string} in the header', async ({ e2e }, name) => {
-  await projectSelect(e2e.window).selectOption({ label: name });
-});
-
-When('I open the notifications from the header bell', async ({ e2e }) => {
-  await header(e2e.window).getByRole('button', { name: /^Notifications\b/ }).click();
+When('I open Notifications in the Oracle updates', async ({ e2e }) => {
+  const page = e2e.window;
+  const oracle = page.getByRole('complementary', { name: 'Oracle', exact: true });
+  if (!await oracle.isVisible()) {
+    await page.getByTestId('sidebar-oracle').or(page.getByTestId('rail-oracle')).filter({ visible: true }).click();
+  }
+  await expect(oracle.getByTestId('oracle-activity')).toHaveAttribute('aria-pressed', 'true');
+  await oracle.getByTestId('oracle-notifications').click();
 });
 
 Then('the notification centre is open', async ({ e2e }) => {
@@ -374,22 +450,11 @@ Then('the notification centre\'s item of {string} shows the issue key {string}, 
   await expect(item.getByTestId('notification-destination')).toHaveText(destination);
 });
 
-Then('the header offers {string}', async ({ e2e }, name) => {
-  await expect(header(e2e.window).getByRole('button', { name: entryName(name) })).toBeVisible();
-});
-
 // ---- the header without the run's controls (#412) -----------------------------------------------------
-// The header keeps: the project select (header-project), the 24/7 chip (occupancy-chip) and the usage
-// widget (usage-widget) right after it, the Oracle's button, the notifications bell, and the account chip
-// (account-chip) last at the right end. The run's status and id, its KPIs, Open logs, Start, Stop and
-// "Pause after current step" are gone from it (Stop and Pause are on the Run screen's tab row, #410).
-
+// The header keeps occupancy, usage and the account. Run controls stay on the Run screen.
 const HEADER_ITEMS = {
-  Project: (page) => projectSelect(page),
   '24/7': (page) => header(page).getByTestId('occupancy-chip'),
   Usage: (page) => header(page).getByTestId('usage-widget'),
-  Oracle: (page) => header(page).getByRole('button', { name: /^Oracle\b/ }),
-  Notifications: (page) => header(page).getByRole('button', { name: /^Notifications\b/ }),
   Account: (page) => header(page).getByTestId('account-chip'),
 };
 
@@ -399,7 +464,7 @@ const comesAfter = (a, b) => {
   return sameRow ? b.x >= a.x + a.width - 1 : b.y > a.y;
 };
 
-// | item |: Project, 24/7, Usage, Oracle, Notifications, Account
+// | item |: 24/7, Usage, Account
 Then('the header reads, left to right:', async ({ e2e }, table) => {
   const page = e2e.window;
   let prev = null;
@@ -432,7 +497,9 @@ Then('the account chip is at the right end of the header', async ({ e2e }) => {
 Then('the header shows no run status, no run KPIs, and no Start, Stop, Pause after current step or Open logs button', async ({ e2e }) => {
   const page = e2e.window;
   const bar = header(page);
-  await expect(projectSelect(page)).toBeVisible();
+  await expect(bar.getByTestId('occupancy-chip')).toBeVisible();
+  await expect(bar.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
+  for (const name of [/^Oracle\b/, /^Notifications\b/]) await expect(bar.getByRole('button', { name })).toHaveCount(0);
   for (const id of ['run-status', 'run-id', 'run-total-cost', 'quick-start', 'run-pause', 'run-stop']) {
     await expect(bar.getByTestId(id), `the header's ${id}`).toHaveCount(0);
   }
@@ -484,7 +551,7 @@ When('I dismiss the failed app update banner', async ({ e2e }) => {
 });
 
 Then('no failed app update banner shows', async ({ e2e }) => {
-  await expect(navItem(e2e.window, 'Home')).toBeVisible();
+  await expect(railArea(e2e.window, 'Home')).toBeVisible();
   await expect(failedUpdateBanner(e2e.window)).toHaveCount(0);
 });
 
@@ -499,12 +566,12 @@ Then('the app is still on its own page', async ({ e2e }) => {
   // a navigation, if one was triggered, has had the time to start
   await page.waitForTimeout(1000);
   expect(page.url(), 'the window is on the app\'s page').toMatch(/\/index\.html([?#].*)?$/);
-  await expect(navItem(page, 'Home')).toBeVisible();
+  await expect(railArea(page, 'Home')).toBeVisible();
 });
 
 When('I drop an HTML file onto the Home screen, outside any drop box', async ({ e2e }) => {
   const page = e2e.window;
-  await navItem(page, 'Home').click();
+  await railArea(page, 'Home').click();
   const target = page.getByRole('main').first();
   await expect(target).toBeVisible({ timeout: LOAD_TIMEOUT });
   e2e.lastDrop = await target.evaluate((el) => {
@@ -573,12 +640,6 @@ Then("the app's log has no listener leak warning", async ({ e2e }) => {
   expect.soft(warnings.filter((w) => w.name === 'MaxListenersExceededWarning')).toEqual([]);
 });
 
-// channel: the one whose handler would have failed ("Error occurred in handler for '<channel>': …")
-Then("the app's log has no error from {string}", async ({ e2e }, channel) => {
-  const { errors } = await logOf(e2e);
-  expect.soft(errors.filter((text) => text.includes(`'${channel}'`))).toEqual([]);
-});
-
 When('I note how many listeners follow the runs', async ({ e2e }) => {
   e2e.runListeners = await runListeners(e2e);
 });
@@ -590,20 +651,13 @@ Then('as many listeners follow the runs as I noted', async ({ e2e }) => {
 
 // ---- no Supervisor in the header (#264)---------------------------------------------------------------
 
-// every screen the menu opens (a group's title only collapses its group: skipped)
+// every screen the menu opens (#622: each area of the bar, then each screen of its menu; an area without
+// screens, Home or Terminals, is a screen itself)
 Then('no screen of the menu shows a {string} button in the header', async ({ e2e }, name) => {
   const page = e2e.window;
-  const items = [];
-  for (const button of await sidebar(page).getByRole('button').filter({ visible: true }).all()) {
-    if ((await button.getAttribute('aria-expanded')) !== null) continue;
-    // the label is the first line: a LAB flag (#215) or a count badge may follow it
-    items.push((await button.innerText()).trim().split('\n')[0].replace(/\s+(☾\s+)?\d+$/, '').trim());
-  }
-  expect(items.length, 'the menu has screens').toBeGreaterThan(5);
-  for (const item of items) {
-    await navItem(page, item).click();
-    await expect(header(page).getByRole('button', { name: new RegExp(escapeRe(name)) }), `the header on "${item}"`).toHaveCount(0);
-  }
+  const inHeader = () => header(page).getByRole('button', { name: new RegExp(escapeRe(name)) });
+  const screens = await eachScreen(page, (where) => expect(inHeader(), `the header on ${where}`).toHaveCount(0));
+  expect(screens, 'the menu has screens').toBeGreaterThan(5);
 });
 
 // ---- one icon set (#503) --------------------------------------------------------------------------------

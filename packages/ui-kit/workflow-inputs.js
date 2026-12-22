@@ -461,6 +461,13 @@
     if (slot) slot.innerHTML = text ? ` <span class="badge wi-badge" title="${esc(title)}">${esc(text)}</span>` : '';
   }
 
+  /** A branch input still empty or at the workflow's default takes the project's default branch; #613: not the
+   * production branch, where empty means one branch (only the project's own, runDefaults, fills it). */
+  function takesDefaultBranch(k, def, value) {
+    const cur = String(value || '').trim();
+    return k !== 'production_branch' && (cur === '' || cur === String(def?.default ?? ''));
+  }
+
   /**
    * Prefills the fields under `rootEl` with the project's hints: `language` (when the workflow knows
    * the detected value) marked "detected", the local branches offered in `*branch` inputs and the
@@ -487,8 +494,7 @@
       if (kind(k, def || {}) === 'branch') {
         const list = field.querySelector('datalist');
         if (list) list.innerHTML = (h.branches || []).map((b) => `<option value="${esc(b)}"></option>`).join('');
-        const cur = String(el.value || '').trim();
-        if (h.defaultBranch && !field.dataset.wiTouched && !keep.includes(k) && (cur === '' || cur === String(def?.default ?? ''))) set(rootEl, k, h.defaultBranch, { touched: false });
+        if (h.defaultBranch && !field.dataset.wiTouched && !keep.includes(k) && takesDefaultBranch(k, def, el.value)) set(rootEl, k, h.defaultBranch, { touched: false });
       }
       applyProjectDefault(rootEl, field, el, k, def, h.runDefaults, keep);
     }

@@ -266,7 +266,7 @@ test('#595 the answers become the project settings, and the settings read back a
         const kept = {};
         for (const id of SETTINGS_QUESTIONS) kept[id] = back[id];
         // auto_merge is on or off: "Sim, sempre" reads back as "Sim, e chama na dúvida" (engine-gaps 2.3)
-        const expected = { ...answers, ...(answers.ai_merge === 'always' ? { ai_merge: 'ask_when_unsure' } : {}) };
+        const expected = { ...answers, changes: rules.modeOfChanges(answers.changes), ...(answers.ai_merge === 'always' ? { ai_merge: 'ask_when_unsure' } : {}) };
         assert.deepEqual(kept, expected, `${q.id}=${option} did not survive settings`);
       }
     }

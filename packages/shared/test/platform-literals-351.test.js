@@ -8,38 +8,11 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { sourceFiles } = require('../../../scripts/source-tree');
+// the check command's rule platform-literals (#654) runs the same code
+const { EXCEPTIONS, LITERAL, platformLiterals } = require('../../../scripts/platform-literals');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const ADAPTERS = path.join(__dirname, '..', 'platforms');
-const LITERAL = /(['"`])(github|gitlab|gh|gl)\1/g;
-const EXCEPTIONS = {
-  'packages/engine/domains/account/auth.js': 1, // the GitHub sign-in (OAuth) provider, not a git platform
-  'packages/shared/setup-model.js': 1, // the CLIs the setup describes
-  'packages/engine/domains/usage/actions-usage.js': 2, // the GitHub Actions billing API: a GitHub-only feature run with the gh CLI
-  'packages/engine/domains/workspace/workspace.js': 1, // the gh credential helper for github.com clones
-  'packages/ui-kit/setup.js': 1, // the CLIs the setup checks
-  'packages/engine/service/areas/settings.js': 1, // the CLIs the settings check
-};
-
-const jsFiles = (root) => sourceFiles(root).map((f) => path.join(root, ...f.split('/')));
-
-const rel = (file) => path.relative(ROOT, file).split(path.sep).join('/');
-const isComment = (line) => /^\s*(\/\/|\/\*|\*)/.test(line);
-
-// file (relative to the repository, with /) → the lines with a platform literal, outside comments
-function platformLiterals() {
-  const found = {};
-  for (const file of jsFiles(ROOT)) {
-    if (file.startsWith(`${ADAPTERS}${path.sep}`)) continue;
-    fs.readFileSync(file, 'utf8').split('\n').forEach((line, n) => {
-      if (isComment(line)) return;
-      const hits = line.match(LITERAL) || [];
-      for (const hit of hits) (found[rel(file)] ||= []).push(`${rel(file)}:${n + 1}: ${hit} in ${line.trim().slice(0, 160)}`);
-    });
-  }
-  return found;
-}
 
 test('the platform adapters exist: packages/shared/platforms/github.js and gitlab.js', () => {
   assert.equal(fs.existsSync(path.join(ADAPTERS, 'github.js')), true);
@@ -48,9 +21,9 @@ test('the platform adapters exist: packages/shared/platforms/github.js and gitla
 
 test('no \'github\' / \'gitlab\' / \'gh\' / \'gl\' literal in the sources outside the platform adapters (listed exceptions only)', () => {
   const offenders = [];
-  for (const [file, lines] of Object.entries(platformLiterals())) {
+  for (const [file, lines] of Object.entries(platformLiterals(ROOT))) {
     const allowed = EXCEPTIONS[file] || 0;
-    if (lines.length > allowed) offenders.push(...lines);
+    if (lines.length > allowed) offenders.push(...lines.map((l) => l.text));
   }
   assert.deepEqual(offenders, []);
 });

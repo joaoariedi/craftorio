@@ -37,10 +37,10 @@ test('every bundled workflow needs git and only known CLI ids, sorted, with a bo
   }
 });
 
-test('multi-model workflows need Codex: write-doc (ai-arena, #648), retrospective, feature with the multi-model review', () => {
-  for (const name of ['write-doc', 'retrospective']) {
-    assert.ok(reqsOf(name).clis.includes('codex'), `${name} needs codex`);
-  }
+// #580: write-doc and retrospective left this list: their default provider is one the person has connected
+test('multi-model workflows need Codex: feature with the multi-model review, write-doc with three writers', () => {
+  const doc = loadWorkflow(path.join(WORKFLOWS, 'write-doc.yaml'));
+  assert.ok(load().workflowRequirements(doc, { writers: '3' }).clis.includes('codex'), 'write-doc with three writers needs codex');
   const wf = loadWorkflow(path.join(WORKFLOWS, 'feature.yaml'));
   assert.ok(load().workflowRequirements(wf, { review: 'multi_model' }).clis.includes('codex'), 'feature multi_model needs codex');
 });
@@ -67,10 +67,10 @@ test('local workflows need neither Codex, Grok nor a forge CLI: fix, release, te
   }
 });
 
-test('write-doc (writer-reviewer, #648) needs its default reviewer CLI, and runs on Claude only when the reviewer is switched to Claude', () => {
+test('write-doc (writer-reviewer, #648) needs the CLI of the reviewer chosen, and runs on Claude only with both on Claude', () => {
   const wf = loadWorkflow(path.join(WORKFLOWS, 'write-doc.yaml'));
   const { workflowRequirements } = load();
-  assert.ok(workflowRequirements(wf).clis.includes('codex'), 'the reviewer defaults to Codex');
+  assert.ok(workflowRequirements(wf, { reviewer_provider: 'codex' }).clis.includes('codex'), 'a Codex reviewer needs Codex');
   assert.deepEqual(workflowRequirements(wf, { writer_provider: 'claude', reviewer_provider: 'claude' }).clis, ['claude', 'git']);
 });
 

@@ -300,3 +300,26 @@ test('#602 the oracle:question channel answers a ready question, and a typed one
   assert.equal(typedRes.costUsd || 0, 0, 'simulation costs nothing');
   assert.notEqual(typedRes.error, 'failed', 'simulation answers instead of failing');
 });
+
+test('#722 the simulated import Oracle recommends npm test only for a real test script', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { makeService } = require('../service/helpers');
+  const { api, service } = makeService(t);
+  const { projects } = service.workspace();
+  const folder = fs.mkdtempSync(path.join(path.dirname(projects), 'oracle-import-722-'));
+  fs.writeFileSync(path.join(projects, `${IMPORT.id}.json`), JSON.stringify({ folder, status: 'ready' }));
+  const manifest = path.join(folder, 'package.json');
+  const ask = () => api['oracle:question'](typed({ lang: 'en', question: 'How do I run the tests?' }));
+
+  fs.writeFileSync(manifest, JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }));
+  const placeholder = await ask();
+  assert.equal(placeholder.error, undefined);
+  assert.doesNotMatch(placeholder.text, /\bnpm test\b/);
+
+  fs.writeFileSync(manifest, JSON.stringify({ scripts: { test: 'node --test' } }));
+  const configured = await ask();
+  assert.equal(configured.error, undefined);
+  assert.match(configured.text, /\bnpm test\b/);
+  assert.equal(configured.costUsd, 0);
+});

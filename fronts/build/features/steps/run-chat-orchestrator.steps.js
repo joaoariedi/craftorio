@@ -24,6 +24,7 @@
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
 const { FEATURE } = require('../../../../features/support/workflows');
+const { runScreenStatus } = require('../../../../features/support/run-screen');
 
 const LOAD_TIMEOUT = 30000;
 // a simulated Feature run (Validation Automatic) reaches its suite after Develop, the review and the
@@ -49,7 +50,13 @@ const stepId = (name) => {
 // the step's first orchestrator message (its first visit) in the visible run chat
 const message = (page, name) => page.locator(`[data-testid="runchat-orchestrator-message"][data-step="${stepId(name)}"]`).filter({ visible: true }).first();
 const allMessages = (page, name) => page.locator(`[data-testid="runchat-orchestrator-message"][data-step="${stepId(name)}"]`).filter({ visible: true });
-const logTail = (page, name) => message(page, name).getByTestId('runchat-orchestrator-log-tail');
+const turnDetail = page => page.getByRole('dialog').filter({ has: page.getByTestId('runchat-orchestrator-log-toggle') });
+const logTail = page => turnDetail(page).getByTestId('runchat-orchestrator-log-tail');
+async function expandLog(page, name) {
+  if (!(await turnDetail(page).isVisible())) await message(page, name).getByTestId('run-activity-turn').click();
+  if (!(await logTail(page).isVisible())) await turnDetail(page).getByTestId('runchat-orchestrator-log-toggle').click();
+  await expect(logTail(page)).toBeVisible({ timeout: LOAD_TIMEOUT });
+}
 // an elapsed time as the message may write it: 0:07, 1:02:03, 7s, 7 s, 1m 05s
 const TIME = /\b\d+:\d{2}(?::\d{2})?\b|\b\d+\s?(?:s|sec|min|m)\b/g;
 
@@ -59,9 +66,15 @@ Given('the app is open where the simulated {string} step takes {int} seconds', a
 });
 
 // Started the way the Start panel starts one (window.api.startRun, channel run:start) with the
-// simulation's mockSequences.suite: the step's first round fails (1 failing test), the next ones pass;
-// then shown on the Run screen (window.showRun), as agent-providers.steps.js does
-When('I start a simulated Feature run with the task {string} whose {string} fails once', async ({ e2e, $testInfo }, task, name) => {
+// simulation's mockSequences.suite: the step's first round fails (1 failing test), the next one meets
+// a known flaky test (#697), the ones after pass; then shown on the Run screen (window.showRun), as
+// agent-providers.steps.js does.
+// #697, NEW mock result of the simulation (suite-step.js mockSuite / the mock branch of runSuite):
+// `flaky`: the round fails one test of MOCK_FLAKY_FILE (test/simulated-flaky.test.js), its rerun alone
+// on the same commit passes, and the project already knows that test as flaky: the simulated flaky
+// history counts it 3 times earlier this week, so this is its 4th ("4th time this week"). The round
+// reads as passed (the flaky test is not counted) and the run goes on; the output's `flaky` names it.
+When('I start a simulated Feature run with the task {string} whose {string} fails once, then meets a known flaky test', async ({ e2e, $testInfo }, task, name) => {
   $testInfo.setTimeout($testInfo.timeout + EXTRA_BUDGET);
   const page = e2e.window;
   const project = e2e.project;
@@ -70,7 +83,7 @@ When('I start a simulated Feature run with the task {string} whose {string} fail
       const out = await window.api.startRun({
         file, mock: true, projectId,
         inputs: { task, repo_path: folder },
-        mockSequences: { suite: { [step]: ['fail', 'pass'] } },
+        mockSequences: { suite: { [step]: ['fail', 'flaky', 'pass'] } },
       });
       return { runId: out?.runId || null, answer: out };
     } catch (e) { return { thrown: String(e?.message || e) }; }
@@ -106,21 +119,19 @@ Then('the orchestrator\'s message for {string} shows its elapsed time going up a
 
 When('I expand the orchestrator\'s message for {string}', async ({ e2e }, name) => {
   const page = e2e.window;
-  const toggle = message(page, name).getByTestId('runchat-orchestrator-log-toggle');
-  await expect(toggle).toBeVisible({ timeout: LOAD_TIMEOUT });
-  await toggle.click();
-  await expect(logTail(page, name)).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expandLog(page, name);
 });
 
 // expanded again if the message folded when its state changed
 Then('the orchestrator\'s message for {string} shows the tail of its log with {string}', async ({ e2e }, name, text) => {
   const page = e2e.window;
-  if (!(await logTail(page, name).isVisible())) await message(page, name).getByTestId('runchat-orchestrator-log-toggle').click();
-  await expect(logTail(page, name)).toContainText(text, { timeout: LOAD_TIMEOUT });
+  await expandLog(page, name);
+  await expect(logTail(page)).toContainText(text, { timeout: LOAD_TIMEOUT });
 });
 
 Then('the orchestrator\'s message for {string} links to the step\'s whole log', async ({ e2e }, name) => {
-  const link = message(e2e.window, name).getByTestId('runchat-orchestrator-log-link');
+  await expandLog(e2e.window, name);
+  const link = turnDetail(e2e.window).getByTestId('runchat-orchestrator-log-link');
   await expect(link).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect(link).toBeEnabled();
   const named = `${await link.textContent()} ${(await link.getAttribute('title')) || ''} ${(await link.getAttribute('href')) || ''}`;
@@ -131,6 +142,7 @@ Then('the orchestrator\'s message for {string} links to the step\'s whole log', 
 Then('once it ends, the orchestrator\'s message for {string} shows that it passed', async ({ e2e }, name) => {
   const page = e2e.window;
   const msg = message(page, name);
+  if (await turnDetail(page).isVisible()) await page.keyboard.press('Escape');
   await expect(msg).toHaveAttribute('data-state', 'passed', { timeout: REACH_TIMEOUT });
   await expect(msg).toContainText(/passed/i);
   await expect(allMessages(page, name)).toHaveCount(1);
@@ -152,4 +164,19 @@ Then('once it ends, the orchestrator\'s message for {string} shows that it faile
   await expect(msg).toHaveAttribute('data-state', 'failed', { timeout: REACH_TIMEOUT });
   await expect(msg).toContainText(/fail/i);
   await expect(msg).toContainText(new RegExp(`\\b${count}\\b[^\\d]{0,20}fail|fail[^\\d]{0,20}\\b${count}\\b`, 'i'));
+});
+
+// #697: a known flaky test that failed in the whole round and passed alone no longer stops the run.
+// The renderer's contract (NEW in #697): the Run screen (fronts/build/views/run/) shows the flaky
+// tests the run met in data-testid="run-flaky-tests", one line per test naming its file (or test),
+// that it passed alone and how often the project met it ("4th time this week"). The run did not stop:
+// its status (run-screen-status) is neither "failed" nor "waiting" (a gate, e.g. test_failed).
+Then('the run went on past the flaky test {string}, saying it {string}, {string}', async ({ e2e }, test, alone, often) => {
+  const page = e2e.window;
+  const block = page.getByTestId('run-flaky-tests').filter({ visible: true }).first();
+  await expect(block).toBeVisible({ timeout: REACH_TIMEOUT });
+  await expect.soft(block).toContainText(test);
+  await expect.soft(block).toContainText(new RegExp(escRe(alone), 'i'));
+  await expect.soft(block).toContainText(new RegExp(escRe(often), 'i'));
+  await expect.soft(runScreenStatus(page)).not.toHaveAttribute('data-status', /^(failed|waiting)$/);
 });

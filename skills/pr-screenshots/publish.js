@@ -15,6 +15,8 @@
 // --cleanup (run by the workflow when the PR/MR merges or closes) only removes that PR/MR's folder
 // and those of other PRs/MRs no longer open; it always exits 0.
 // publishFiles (a module function, no CLI) stores an issue's images on the same branch (#361).
+// #616 the engine reuses finalShots, updateBranch, stageImages and pruneFolders to put a run's evidence in its PR
+// body (same branch, same <number>/ folder, folders of PRs no longer open pruned, so --cleanup removes it too).
 
 const fs = require('fs');
 const os = require('os');
@@ -49,21 +51,28 @@ const resolver = (dir) => (p) => {
 // The shots to publish: [{ caption, path, original }] (path: the modified image, or the original
 // alone for a screen the change removes). --dir is <run_dir>/evidence with manifest.json (its final
 // set; paths relative to the run folder), or a legacy folder with screenshots.json.
+// The final set of an evidence manifest (#146) → [{ key, caption, path, original, removed }], each path
+// through resolve (the manifest's own, relative to the run folder, by default). Also the engine's #616
+// evidence in the PR body (packages/engine/engine/run/pr-evidence.js).
+function finalShots(manifest, resolve = (p) => p) {
+  const final = (Array.isArray(manifest?.images) ? manifest.images : []).filter((x) => x && x.final);
+  const pairedOriginals = new Set(final.filter((x) => x.side === 'modified' && x.pair).map((x) => x.pair));
+  // a final original paired with an earlier round's modified (the last round recaptured only the
+  // original) is published with that modified; an original without a pair is a removed screen
+  return final.filter((x) => x.side === 'modified' || !pairedOriginals.has(x.path)).map((x) => {
+    const caption = String(x.caption || x.key || path.basename(x.path));
+    const key = String(x.key || x.path);
+    if (x.side === 'modified') return { key, caption, path: resolve(x.path), original: x.pair ? resolve(x.pair) : null, removed: false };
+    if (x.pair) return { key, caption, path: resolve(x.pair), original: resolve(x.path), removed: false };
+    return { key, caption, path: resolve(x.path), original: null, removed: true };
+  });
+}
+
 function readManifest(dir) {
   const evidence = path.join(dir, 'manifest.json');
   if (fs.existsSync(evidence)) {
     const m = JSON.parse(fs.readFileSync(evidence, 'utf8'));
-    const resolve = resolver(path.dirname(path.resolve(dir)));
-    const final = (m.images || []).filter((x) => x.final);
-    const pairedOriginals = new Set(final.filter((x) => x.side === 'modified' && x.pair).map((x) => x.pair));
-    // a final original paired with an earlier round's modified (the last round recaptured only the
-    // original) is published with that modified; an original without a pair is a removed screen
-    const shots = final.filter((x) => x.side === 'modified' || !pairedOriginals.has(x.path)).map((x) => {
-      const caption = String(x.caption || x.key || path.basename(x.path));
-      if (x.side === 'modified') return { caption, path: resolve(x.path), original: x.pair ? resolve(x.pair) : null, removed: false };
-      if (x.pair) return { caption, path: resolve(x.pair), original: resolve(x.path), removed: false };
-      return { caption, path: resolve(x.path), original: null, removed: true };
-    });
+    const shots = finalShots(m, resolver(path.dirname(path.resolve(dir))));
     if (!shots.length) throw new Error('manifest.json has no final screenshots');
     return shots;
   }
@@ -75,7 +84,7 @@ function readManifest(dir) {
 
 /** The comment body: one section per screenshot, an Original | Modified table for a pair. */
 function commentBody(shots, urlOf) {
-  const img = (file, alt) => `<img src="${urlOf(file)}" alt="${alt.replace(/"/g, '&quot;')}" width="480">`;
+  const img = (file, alt) => `<img src="${urlOf(file)}" alt="${alt.replace(/"/g, '&quot;').replace(/\|/g, '&#124;')}" width="480">`;
   const parts = [MARKER, '### UI screenshots', ''];
   for (const s of shots) {
     parts.push(`**${s.caption}**${s.removed ? ' (original only: the change removes this screen)' : ''}`, '');
@@ -94,10 +103,32 @@ function storedName(file) {
   return `${path.basename(file, path.extname(file)).replace(/[^\w.-]+/g, '-')}-${hash}${ext}`;
 }
 
+/**
+ * Stages images under `<folder>/` with their stored names (git: updateBranch's) → Map(file → path in the
+ * branch); a file listed twice is stored once. Also the engine's #616 evidence (pr-evidence.js).
+ */
+function stageImages(git, folder, files) {
+  const stored = new Map();
+  for (const file of files) {
+    if (stored.has(file)) continue;
+    const rel = `${folder}/${storedName(file)}`;
+    const blob = git(['hash-object', '-w', '--no-filters', '--', file]);
+    git(['update-index', '--add', '--cacheinfo', `100644,${blob},${rel}`]);
+    stored.set(file, rel);
+  }
+  return stored;
+}
+
+// The command that lists the open PRs/MRs ({ cmd, args }): pruneFolders keeps their folders.
+function openListCommand(platform, target) {
+  return platform === 'gl'
+    ? { cmd: 'glab', args: ['mr', 'list', '--repo', `https://${target.host}/${target.project}`, '--per-page', '100', '--output', 'json'] }
+    : { cmd: 'gh', args: ['pr', 'list', '--repo', `${target.host}/${target.project}`, '--state', 'open', '--limit', '1000', '--json', 'number'] };
+}
+
 function openNumbers(platform, target, cli) {
-  const out = platform === 'gl'
-    ? cli('glab', ['mr', 'list', '--repo', `https://${target.host}/${target.project}`, '--per-page', '100', '--output', 'json'])
-    : cli('gh', ['pr', 'list', '--repo', `${target.host}/${target.project}`, '--state', 'open', '--limit', '1000', '--json', 'number']);
+  const c = openListCommand(platform, target);
+  const out = cli(c.cmd, c.args);
   return new Set(JSON.parse(out || '[]').map((x) => Number(platform === 'gl' ? x.iid : x.number)));
 }
 
@@ -167,14 +198,7 @@ function publish({ platform, prUrl, dir, cwd = process.cwd(), remote = 'origin',
   const r = updateBranch({ cwd, remote, branch }, ({ git }) => {
     // this PR's folder is replaced; folders of PRs that are no longer open go away
     pruneFolders(git, platform, target, cli);
-    const stored = new Map();
-    for (const file of shots.flatMap((s) => [s.path, s.original]).filter(Boolean)) {
-      if (stored.has(file)) continue;
-      const rel = `${target.number}/${storedName(file)}`;
-      const blob = git(['hash-object', '-w', '--no-filters', '--', file]);
-      git(['update-index', '--add', '--cacheinfo', `100644,${blob},${rel}`]);
-      stored.set(file, rel);
-    }
+    const stored = stageImages(git, String(target.number), shots.flatMap((s) => [s.path, s.original]).filter(Boolean));
     return { message: `Screenshots for #${target.number}`, stored };
   });
   const urls = Object.fromEntries([...r.stored].map(([file, rel]) => [file, fileUrl(platform, target, branch, rel)]));
@@ -196,13 +220,9 @@ function publishFiles({ platform, repoUrl, folder, files, cwd = process.cwd(), r
   const u = new URL(String(repoUrl));
   const target = { host: u.host, project: u.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '') };
   const r = updateBranch({ cwd, remote, branch }, ({ git }) => {
-    const stored = new Map();
-    for (const file of files) {
-      const rel = `${folder}/${storedName(resolver(cwd)(file))}`;
-      const blob = git(['hash-object', '-w', '--no-filters', '--', file]);
-      git(['update-index', '--add', '--cacheinfo', `100644,${blob},${rel}`]);
-      stored.set(file, rel);
-    }
+    const abs = files.map((file) => resolver(cwd)(file));
+    const staged = stageImages(git, folder, abs);
+    const stored = new Map(files.map((file, i) => [file, staged.get(abs[i])]));
     return { message: `Images for ${folder}`, stored };
   });
   return { commit: r.commit, urls: Object.fromEntries([...r.stored].map(([file, rel]) => [file, fileUrl(platform, target, branch, rel)])) };
@@ -261,4 +281,20 @@ if (require.main === module && process.argv.includes('--cleanup')) {
   }
 }
 
-module.exports = { publish, publishFiles, cleanup, parsePrUrl, fileUrl, commentBody, parseArgs };
+// finalShots / openListCommand / pruneFolders / stageImages / updateBranch: also the engine's #616 evidence in the
+// PR body (packages/engine/engine/run/pr-evidence.js)
+module.exports = {
+  cleanup,
+  commentBody,
+  fileUrl,
+  finalShots,
+  openListCommand,
+  parseArgs,
+  parsePrUrl,
+  pruneFolders,
+  publish,
+  publishFiles,
+  stageImages,
+  storedName,
+  updateBranch,
+};

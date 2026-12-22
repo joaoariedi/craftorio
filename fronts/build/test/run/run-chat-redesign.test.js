@@ -1,8 +1,3 @@
-// The run chat after the run screen redesign (2026-11-28, the owner's Claude Design proposal and decisions 1 and
-// 3): every message on the left; the orchestrator's plain lines (transitions with their condition, /loop, a goal,
-// the fail line the end repeats) fold into one closed line "Orchestrator · N events"; a run that did not succeed
-// says so once, in its end note, whose Resume from step… is the accent button. Through the whole page
-// (test/agent-chat-page-harness.js), as resumed-run-views-384.test.js opens a past run's chat.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { textOf } = require('@craftorio/ui-kit/test/mini-dom');
@@ -23,36 +18,27 @@ async function chat(status) {
   const page = await loadPage({ api: { runEvents: async () => events(status), listRuns: async () => ({ runs: [] }) } });
   page.sandbox.openRunChat({ runId: RUN, workflow: 'software-development', running: false });
   await settle(20);
-  return page.$('#rc-messages');
+  return page;
 }
 
-// #201: the group is the orchestrator's message in the mould: the last line under its header, "▸ 2 events" closed
-test('the orchestrator\'s transition lines fold into one orchestrator message: the last one\'s text, "2 events" closed', async () => {
-  const box = await chat('success');
-  const groups = box.querySelectorAll('[data-testid="run-chat-events"]');
-  assert.equal(groups.length, 1, 'the two lines in a row make one group');
-  const g = groups[0];
-  assert.equal(g.open, false, 'closed');
-  assert.match(textOf(g.querySelector('summary')), /2 events/);
-  const msg = box.querySelector('.rc-events-msg');
-  assert.equal(msg.getAttribute('data-speaker'), 'orchestrator');
-  assert.match(textOf(msg.querySelector('.rc-events-last')), /testid_check → secret_scan/);
-  assert.equal(g.querySelectorAll('.rc-sys').length, 2, 'the lines are inside it, as they were');
+test('Old chat links open Activity and leave raw workflow conditions out of the conversation', async () => {
+  const page = await chat('success');
+  assert.equal(page.$('#run-tab-activity').getAttribute('aria-selected'), 'true');
+  assert.equal(page.callsTo('runEvents').length, 1);
+  assert.doesNotMatch(textOf(page.$('#run-activity')), /output.committed/);
 });
 
-test('a failed run says it once, in its end note, with Resume from step… as the accent button', async () => {
-  const box = await chat('failed');
-  const note = box.querySelector('[data-testid="run-chat-finished"]');
-  assert.equal(note === null, false);
-  assert.match(textOf(note), /gitleaks exited with code 2/);
-  const resume = note.querySelector('[data-resume]');
-  assert.match(resume.getAttribute('class'), /btn sm primary/);
+test('A failed run offers the primary resume action in its single end note', async () => {
+  const page = await chat('failed');
+  const notes = page.document.querySelectorAll('[data-testid="run-chat-finished"]');
+  assert.equal(notes.length, 1);
+  assert.match(textOf(notes[0]), /Failed/);
+  assert.ok(notes[0].querySelector('[data-testid="runchat-resume"]').classList.contains('primary'));
 });
 
-// #201: the proposal draws it as a plain button in the end message's actions
-test('a run that succeeded has Resume from step… as a plain button, not the accent one', async () => {
-  const box = await chat('success');
-  const cls = box.querySelector('[data-testid="run-chat-finished"] [data-resume]').getAttribute('class');
-  assert.match(cls, /btn sm/);
-  assert.doesNotMatch(cls, /primary/);
+test('A successful run does not promote recovery', async () => {
+  const page = await chat('success');
+  const note = page.$('[data-testid="run-chat-finished"]');
+  assert.match(textOf(note), /Succeeded/);
+  assert.equal(note.querySelector('[data-testid="runchat-resume"]'), null);
 });

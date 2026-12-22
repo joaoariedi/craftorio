@@ -40,9 +40,11 @@ const CATALOGS = path.join(SHARED, 'i18n');
 const rel = (file) => path.relative(ROOT, file).split(path.sep).join('/');
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-// the packages/shared/ modules the page loads that build screen text (a folder: every .js in it)
-const SHARED_SCREEN = ['roadmap-model.js', 'roadmap-summary.js', 'po-calibration.js', 'platforms/'];
-const sharedScreenFiles = () => SHARED_SCREEN.flatMap((p) => (p.endsWith('/') ? sourceFiles(path.join(SHARED, p)) : [path.join(SHARED, p)]));
+// the packages/shared/ modules the page loads that build screen text: the check command's i18n-screens rule's (#654)
+const { sharedScreenFiles: screenFilesOf } = require('../../../scripts/i18n-screens');
+const { untranslatedKeys } = require('../../../scripts/i18n-catalogs');
+const sharedScreenFiles = () => screenFilesOf(ROOT);
+void sourceFiles;
 
 const I18n = () => require(path.join(SHARED, 'i18n.js'));
 
@@ -177,7 +179,7 @@ test('#330 (c) the Oracle\'s monthly budget refusal follows the interface langua
 test('#330 (d) pt-BR.json has every key of en.json', () => {
   const en = readJson(path.join(CATALOGS, 'en.json'));
   const pt = readJson(path.join(CATALOGS, 'pt-BR.json'));
-  const missing = Object.keys(en).filter((k) => !(k in pt));
+  const missing = untranslatedKeys(en, pt);
   assert.deepEqual(missing, [], `keys missing from pt-BR.json:\n${missing.slice(0, 40).join('\n')}`);
 });
 

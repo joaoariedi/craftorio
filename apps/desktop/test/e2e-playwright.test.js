@@ -125,10 +125,10 @@ test('feature files live in the features folders, every scenario is tagged @issu
 });
 
 // #319 adds the first-run Setup journey (fresh workspace → Setup → Skip → Home) as the 11th. #217 counts
-// the fronts' features too (the shell's journeys moved into their fronts' suite folders): 13 in all.
-test('5 to 13 critical journeys are tagged @smoke: the app opens, a mock run reaches a gate, the gate card, Backlog Board, Roadmap, Settings, Setup', () => {
+// the fronts' features too (the shell's journeys moved into their fronts' suite folders): 13 in all. #606 adds the full-screen project import as the 14th.
+test('5 to 14 critical journeys are tagged @smoke: the app opens, a mock run reaches a gate, the gate card, Backlog Board, Roadmap, Settings, Setup', () => {
   const smoke = allScenarios().filter((s) => s.tags.includes('@smoke'));
-  assert.ok(smoke.length >= 5 && smoke.length <= 13, `5 to 13 @smoke scenarios (got ${smoke.length})`);
+  assert.ok(smoke.length >= 5 && smoke.length <= 14, `5 to 14 @smoke scenarios (got ${smoke.length})`);
   const text = smoke.map((s) => [s.name, ...s.steps].join('\n')).join('\n');
   for (const topic of [/gate/i, /backlog/i, /roadmap/i, /settings/i, /run/i]) assert.match(text, topic, `a @smoke journey about ${topic}`);
 });

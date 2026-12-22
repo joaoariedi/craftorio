@@ -92,12 +92,12 @@ test.describe('#188 security run in Remote mode: the PR steps', { concurrency: t
 
   test('#188 a Remote run that failed at ci, resumed from ci, names the branch that kept its work and reaches pr_monitor', LIMIT, async (t) => {
     const supervisor = require('../../../domains/supervisor/supervisor');
-    // first run: CI cannot run (infra) → ci_failed → rejected: the run ends failed, its worktree retired on a branch
+    // first run: CI cannot run (infra) → ci_failed → stopped: the run ends failed, its worktree retired on a branch
     const failed = await runSecurity(t, {
       inputs: { ...LODASH, mode: 'remote' },
       mockSequences: { security_rerun: { final_check: [withoutLodash()] }, ci_status: ['failed'], failure_class: ['infra'] },
       worktrees: true,
-      answer: (ev) => (ev.step_id === 'ci_failed' ? false : undefined),
+      answer: (ev) => (ev.step_id === 'ci_failed' ? { choice: 'stop' } : undefined), // #646: the gate's own Stop (ends failed), not the helper's 'stop' (cancels the run)
     });
     assert.equal(failed.stalled, null, failed.stalled?.error);
     assert.equal(failed.finished?.status, 'failed', failed.transitions.join(', '));

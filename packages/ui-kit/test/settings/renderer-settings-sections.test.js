@@ -1,17 +1,18 @@
 // Settings as a page of sections (the app's Settings, in the pattern of the project's Settings #267).
 // Seam: the Settings markup (packages/ui-kit/views/settings/settings-markup.js window.SettingsMarkup, drawn in a vm
-// with the real select.js and the English catalog, as renderer-settings-modes-215.test.js does).
+// with the real select.js and the English catalog, as renderer-settings-modes-215.test.js does); the menu, which is
+// the app's (#984: Settings draws none of its own), and opening a section run on the whole page in the mini DOM.
 //
 // Contract:
-// - the menu (data-testid="settings-tabs") lists eleven sections in order, each a button .settings-tab[data-stab]
-//   named by its label alone (aria-label), with an icon; the first is open (aria-current="page"); the item is one
-//   line, its summary a tooltip or in the section's header (#412, renderer-settings-search-412.test.js);
+// - the app's submenu (#sidebar-menu) lists eleven sections in order, each an item [data-view="settings"][data-tab]
+//   named by its label alone, with an icon; the first is open (aria-current="page"); a section's summary is in its
+//   page (#412, renderer-settings-search-412.test.js); the compact select is settings-single-navigation-984.test.js's;
 // - every section has its page (data-spage), all hidden but the first; no page without a menu item;
 // - each setting is in its section: the page of an input, by its id or data-setting;
 // - a long description shows its first sentence, the rest behind "more" (the details.help-more after it), all of
 //   it still there;
 // - both catalogs name every section, summary, lead and menu caption;
-// - opening a section (settings.js showSettingsTab) shows it from its top, whatever the scroll of the one before.
+// - opening a section shows it from its top, whatever the scroll of the one before.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -21,6 +22,7 @@ const { t } = require('../settings-source-329');
 const { elements } = require('../page-pieces');
 const { t: translate } = require('@craftorio/shared/i18n');
 const { withIcons } = require('../kit-icons');
+const { loadPage, settle } = require('../agent-chat-page-harness');
 
 const DIR = path.join(__dirname, '..', '..', 'views', 'settings');
 const SECTIONS = ['general', 'interface', 'notifications', 'agents', 'execution', 'backlog', 'budget', 'oracle', 'data', 'advanced', 'about'];
@@ -36,16 +38,25 @@ function drawnMarkup() {
 const hasClass = (el, c) => String(el.attrs.class || '').split(/\s+/).includes(c);
 const pageOf = (el) => { for (let n = el?.parent; n; n = n.parent) if ('data-spage' in n.attrs) return n.attrs['data-spage']; return null; };
 
-test('the menu lists the eleven sections in order, each with a label and an icon; the first is open', () => {
-  const all = elements(drawnMarkup());
-  const tabs = all.filter((e) => e.name === 'button' && hasClass(e, 'settings-tab'));
-  assert.deepEqual(tabs.map((e) => e.attrs['data-stab']), SECTIONS);
-  for (const tab of tabs) {
-    const id = tab.attrs['data-stab'];
-    assert.equal(tab.attrs['aria-label'], t(`settings.tabs.${id}`).replace('&amp;', '&'), `${id}: named by its label alone`);
-    assert.match(tab.inner, /<svg[^>]*aria-hidden="true"/, `${id}: an icon`);
-    assert.equal(tab.attrs['aria-current'], id === 'general' ? 'page' : undefined, `${id}: aria-current`);
+const menuItems = (page) => Array.from(page.document.querySelectorAll('#sidebar-menu .nav-item[data-view="settings"]'));
+const lit = (page) => menuItems(page).filter((el) => el.getAttribute('aria-current') === 'page').map((el) => el.dataset.tab);
+async function openSettings() {
+  const page = await loadPage({ api: { getSettings: async () => ({ setupDone: true }) } });
+  page.run("showView('settings')");
+  await settle(20);
+  return page;
+}
+
+test('the menu lists the eleven sections in order, each with a label and an icon; the first is open', async () => {
+  const page = await openSettings();
+  const items = menuItems(page);
+  assert.deepEqual(items.map((el) => el.dataset.tab), SECTIONS);
+  for (const item of items) {
+    const id = item.dataset.tab;
+    assert.equal(item.textContent.trim(), t(`settings.tabs.${id}`).replace('&amp;', '&'), `${id}: named by its label alone`);
+    assert.equal(item.querySelectorAll('svg[aria-hidden="true"]').length, 1, `${id}: an icon`);
   }
+  assert.deepEqual(lit(page), ['general']);
 });
 
 test('every section has its page, hidden but the first', () => {
@@ -103,23 +114,16 @@ test('both catalogs name every section, its summary, its lead and the menu capti
 });
 
 // the owner's finding (2026-12-04): a section opened from the menu showed where the one before it was scrolled to
-test('opening a section from the menu shows it from its top', () => {
-  const src = fs.readFileSync(path.join(DIR, 'settings.js'), 'utf8');
-  const fn = /function showSettingsTab\(name\) \{[\s\S]*?\n\}/.exec(src);
-  assert.ok(fn, 'settings.js has showSettingsTab(name)');
-  const el = (data) => ({ dataset: data, hidden: false, attrs: {}, classList: { toggle(c, on) { if (c === 'hidden') el.last = on; } }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } });
-  const tabs = SECTIONS.map((id) => el({ stab: id }));
-  const pages = SECTIONS.map((id) => { const p = el({ spage: id }); p.classList = { toggle: (c, on) => { p.hidden = on; } }; return p; });
-  const body = { scrollTop: 640 };
-  const sandbox = {
-    document: { querySelectorAll: (sel) => (sel === '.settings-tab' ? tabs : pages), querySelector: (sel) => (sel === '.settings-body' ? body : null) },
-    renderTools() {}, renderAbout() {}, window: { PhoneGatesSettings: { render() {} } },
-  };
-  vm.createContext(withIcons(sandbox));
-  vm.runInContext(`${fn[0]}\nshowSettingsTab('oracle');`, sandbox);
+test('opening a section from the menu shows it from its top', async () => {
+  const page = await openSettings();
+  const body = page.$('.settings-body');
+  const open = () => Array.from(page.document.querySelectorAll('.settings-page')).filter((p) => !p.classList.contains('hidden')).map((p) => p.dataset.spage);
+  body.scrollTop = 640;
+  menuItems(page).find((el) => el.dataset.tab === 'oracle').click();
+  await settle(20);
   assert.equal(body.scrollTop, 0, 'the section starts at its top');
-  assert.deepEqual(pages.filter((p) => !p.hidden).map((p) => p.dataset.spage), ['oracle']);
-  assert.equal(tabs.find((b) => b.dataset.stab === 'oracle').attrs['aria-current'], 'page');
-  vm.runInContext("showSettingsTab('phone');", sandbox);
-  assert.deepEqual(pages.filter((p) => !p.hidden).map((p) => p.dataset.spage), ['notifications'], 'the old Phone gates tab is in Notifications');
+  assert.deepEqual([open(), lit(page)], [['oracle'], ['oracle']]);
+  page.run("showView('settings', { tab: 'phone' })");
+  await settle(20);
+  assert.deepEqual([open(), lit(page)], [['notifications'], ['notifications']], 'the old Phone gates tab is in Notifications');
 });

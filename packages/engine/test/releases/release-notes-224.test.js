@@ -153,8 +153,9 @@ test('#224 this repository: the app\'s notes go to CHANGELOG.md and CHANGELOG.pt
 test('#224 release.yaml: the notes step runs right after version and before the suites', () => {
   const wf = loadWorkflow(RELEASE);
   assert.ok(stepById(wf, 'notes'), 'a notes step');
-  // #588: only a production branch changed by hand stops at its gate before the notes
-  assert.deepEqual(stepById(wf, 'version').transitions.map((t) => t.goto), ['production_diverged', 'notes']);
+  // #588: only a production branch changed by hand stops at its gate before the notes; #613: so does a team ahead
+  // of the local branch (remote_ahead)
+  assert.deepEqual(stepById(wf, 'version').transitions.map((t) => t.goto), ['production_diverged', 'remote_ahead', 'notes']);
   assert.equal(stepById(wf, 'notes').transitions.map((t) => t.goto).includes('unit'), true, 'notes goes on to the unit suite');
 });
 

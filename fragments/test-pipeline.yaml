@@ -30,14 +30,14 @@ steps:
       Never start the project's whole test suite yourself: the orchestrator runs it once after
       your step (round by round) and gives you its failing tests. Run only focused tests: the
       files you touch, filtered to the tests you are writing (e.g. `--test-name-pattern`), each
-      slow one (over a minute) at most once per round. Never start a full mock run of a workflow
-      (`scripts/run.js`).
+      slow one (over a minute) at most once per round. Never start a whole simulated run of the
+      project's own by hand.
 
       {% if previous_step == 'suite' and steps.suite.output and steps.suite.output.status == 'fail' %}
       The orchestrator ran the whole suite after your last step and it failed. Only these tests
       fail (the full output is in `{{ run_dir }}/{{ steps.suite.output.log }}`: read only what
       you need, or have a sub-agent summarise it):
-      {{ steps.suite.output | suite_failures }}
+      {{ steps.suite.output | suite_failures | untrusted('suite-output') }}
       For each one: a test that is wrong or obsolete (yours or one the change made obsolete by an
       intended behaviour change) → fix the test and commit it; a failure caused by the production
       code → do NOT fix it, describe it in `failure_report` and set `tests_status: fail` (the
@@ -107,7 +107,7 @@ steps:
       {% if inputs.e2e_tests != 'write_and_run' %}
       No screenshots here: the evidence of the change is collected after the build (evidence step).
       {% elif inputs.screenshots == 'off' %}
-      Screenshots are off in this run: never run `npm run screenshot`; report the scenarios without screenshots.
+      Screenshots are off in this run: never run the project's screenshot command; report the scenarios without screenshots.
       {% endif %}
       When a test fails (yours or one of the suite's), first check whether the same test fails on
       `origin/{{ inputs.base_branch }}`, following the test skill (pre-existing failures): run
@@ -210,7 +210,7 @@ steps:
           prompt: |
             The project's test suite fails on branch `{{ steps.develop.output.branch }}` (no new
             tests were written in this run: unit_tests is run_existing):
-            {{ output | suite_failures }}
+            {{ output | suite_failures | untrusted('suite-output') }}
             The whole log: {{ run_dir }}/{{ output.log }} (read only the failing tests' part).
             Fix the production code only: never change the tests (if you think a test is wrong or
             made obsolete by the intended change, say why in your answer). To check the fix, end
@@ -223,6 +223,7 @@ steps:
 
   test_failed:
     kind: escalation   # the supervisor on call tries first
+    lands_red: approve   # #729: the Oracle names it only when the red is on the base
     message: |
       {% if previous_step == 'suite' and steps.suite.output.status == 'blocked' %}The project's test suite could not run:
       {{ steps.suite.output.reason }}
@@ -281,7 +282,7 @@ steps:
       - when: "output.build_status == 'success' and output.vulnerabilities.critical == 0 and output.vulnerabilities.high == 0"
         goto: evidence
       # the environment, not the code: a developer round can't change it, a human can
-      - when: "output.build_status == 'failed' and output.failure_class == 'infra'"
+      - when: "output.build_status == 'failed' and (output | failure_kind('build_status')) != 'code'"
         goto: build_failed
       - when: "true"
         delegate:
@@ -299,8 +300,9 @@ steps:
   build_failed:
     kind: escalation   # the supervisor on call tries first
     message: |
-      {% if steps.build.output.build_status == 'failed' and steps.build.output.failure_class == 'infra' %}The build failed because of the environment, not the code (no fix round was spent):{% else %}The build is still blocked after 3 rounds of fixes:{% endif %}
-      {{ steps.build.output.report }}
+      {% set kind = steps.build.output | failure_kind('build_status') %}{% if kind == 'environment' %}The build failed because of the environment, not the code (no fix round was spent):{% elif kind == 'unknown' %}The build failed and the run cannot tell the environment from the change (no fix round was spent):{% else %}The build is still blocked after 3 rounds of fixes:{% endif %}
+      {% if kind %}{{ steps.build.output | failure_brief('build_status', 'build again' | translated('engine.failure_again_build')) }}
+      {% endif %}{{ steps.build.output.report }}
       Building again only helps once the environment is fixed (e.g. the process holding a file
       of the worktree is stopped: the orchestrator stops the ones started from the worktree).
       A missing module from a broken dependency-cache link (another run changed the shared entry)
@@ -338,7 +340,7 @@ steps:
       tests, no checking docs (the verifier does that), at most 2 captures per issue (plus the
       interaction states the plan lists for a UI change, at most 4 more).
       {% if inputs.screenshots == 'off' %}
-      Screenshots are off in this run (input `screenshots`): never run `npm run screenshot` or start the
+      Screenshots are off in this run (input `screenshots`): never run the project's screenshot command or start the
       app. The evidence is the diff (`git diff --stat`), the logs and the test results, and
       `ui_findings` is an empty list. Say "Screenshots: off" in `note`.
       {% elif inputs.screenshots == 'changed' %}

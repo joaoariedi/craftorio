@@ -1,5 +1,5 @@
 // #794: the repository workflows waiting for an acceptance: the orange count in the sidebar, on the
-// collapsed Workflows group and on the Definitions tab, and the highlighted block on top of the
+// Definitions tab, and the highlighted block on top of the
 // Definitions tab (fronts/build/views/workflows/workflows.js). Acceptance tests, written before the
 // code, through the whole page (test/agent-chat-page-harness.js, like
 // test/renderer-workflows-repository-485.test.js).
@@ -12,8 +12,6 @@
 //     .nav-item[data-view="workflows"][data-tab="definitions"], classes nav-badge and warn. Its text is
 //     the count, its title holds the count and names every waiting workflow. With none it is absent or
 //     has the class hidden.
-//   - Group: [data-testid="nav-group-workflows-acceptance"] inside the Workflows group's title: while
-//     the group is collapsed it shows the same count and title (the expanded state is not asserted).
 //   - Tab: [data-testid="workflows-tab-acceptance"] inside the screen's [data-wtab="definitions"] tab.
 //   - Screen: [data-testid="workflows-awaiting-acceptance"] on top of #workflows-list, present only with
 //     waiting workflows, holding their [data-testid="repository-workflow"] cards (class
@@ -66,7 +64,6 @@ async function definitions(table, extra = {}) {
 }
 
 const SIDEBAR = '.nav-item[data-view="workflows"][data-tab="definitions"] [data-testid="nav-workflows-acceptance"]';
-const GROUP = '.nav-group[data-group="workflows"] .nav-group-title [data-testid="nav-group-workflows-acceptance"]';
 const TAB = '[data-wtab="definitions"] [data-testid="workflows-tab-acceptance"]';
 const BLOCK = '#workflows-list [data-testid="workflows-awaiting-acceptance"]';
 
@@ -74,7 +71,6 @@ const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
 // the text an element shows; null when it is absent or hidden
 const shown = (el) => (el === null || el.classList.contains('hidden') ? null : norm(textOf(el)));
 const titleOf = (page, selector) => { const el = page.$(selector); return el === null ? '' : String(el.title); };
-const collapse = async (page) => { page.$('.nav-group[data-group="workflows"] .nav-group-title').click(); await settle(10); };
 const allCards = (page, name) => page.document.querySelectorAll('#workflows-list [data-testid="repository-workflow"]').filter((c) => textOf(c).includes(name));
 const waitingCard = (page, name) => {
   const block = page.$(BLOCK);
@@ -182,6 +178,31 @@ test('#794 the count hides when the project chosen has nothing waiting', async (
   assert.equal(shown(page.$(SIDEBAR)), null);
 });
 
+// ---- #622 the count on Automation's button in the bar, seen from every area -----------------------
+
+const RAIL = '[data-testid="rail-automation"] [data-testid="rail-automation-acceptance"]';
+
+test('#622 Automation\'s button in the bar counts the waiting workflows, with Home open (another area)', async () => {
+  const page = await open({ p1: [waiting('flow-alpha'), waiting('flow-beta'), accepted('kept-flow')] });
+  assert.equal(page.run('state.view') === 'workflows', false, 'the Workflows screen was not opened');
+  assert.equal(shown(page.$(RAIL)), '2');
+  const title = titleOf(page, RAIL);
+  assert.equal(title.includes('flow-alpha'), true, title);
+  assert.equal(title.includes('kept-flow'), false, title);
+});
+
+test('#622 the bar\'s count on Automation hides when the project chosen has nothing waiting', async () => {
+  const page = await open({ p1: [waiting('flow-alpha')], p2: [accepted('kept-flow', { projectId: 'p2' })] });
+  assert.equal(shown(page.$(RAIL)), '1', 'p1 first');
+  await chooseProject(page, 'p2');
+  assert.equal(shown(page.$(RAIL)), null);
+});
+
+test('#622 the bar shows no count on Automation when nothing waits', async () => {
+  const page = await open({ p1: NOT_COUNTED });
+  assert.equal(shown(page.$(RAIL)), null);
+});
+
 test('#794 a project change that draws nothing still updates the count', async () => {
   const page = await open({ p1: [waiting('flow-alpha')], p2: [waiting('flow-beta'), waiting('flow-gamma')] });
   assert.equal(shown(page.$(SIDEBAR)), '1', 'p1 first');
@@ -209,29 +230,6 @@ test('#794 a slow reply of the previous project does not overwrite the current p
   slow.resolve();
   await settle(30);
   assert.equal(shown(page.$(SIDEBAR)), '2');
-});
-
-// ---- the collapsed group -------------------------------------------------------------------------
-
-test('#794 a collapsed Workflows group shows the count', async () => {
-  const page = await open({ p1: [waiting('flow-alpha'), waiting('flow-beta')] });
-  await collapse(page);
-  assert.equal(shown(page.$(GROUP)), '2');
-});
-
-test('#794 a collapsed Workflows group\'s count has the same title', async () => {
-  const page = await open({ p1: [waiting('flow-alpha'), waiting('flow-beta')] });
-  await collapse(page);
-  const title = titleOf(page, GROUP);
-  assert.match(title, /\b2\b/);
-  assert.equal(title.includes('flow-alpha'), true, title);
-  assert.equal(title.includes('flow-beta'), true, title);
-});
-
-test('#794 a collapsed Workflows group shows no count when nothing waits', async () => {
-  const page = await open({ p1: NOT_COUNTED });
-  await collapse(page);
-  assert.equal(shown(page.$(GROUP)), null);
 });
 
 // ---- the Definitions tab -------------------------------------------------------------------------

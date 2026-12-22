@@ -50,5 +50,5 @@ its own fixed shape (`gate-text`); these rules add to it, never contradict it.
 | "Em resumo, …" repetindo o corpo | (cortar o resumo repetido) |
 | advérbios empilhados ("realmente muito claramente") | um fato medido |
 
-A deterministic check (`checkSlop`, `packages/engine/domains/writing/slop-check.js`) flags these
+A deterministic check (the orchestrator's `checkSlop`) flags these
 patterns, long paragraphs and a closing recap; a hit comes back to you once to rewrite.

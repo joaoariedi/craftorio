@@ -61,7 +61,12 @@ workspace's path is registered in `HKCU\Software\Craftorio` (Windows) or `~/.cra
 **Sizing.** Each run in progress takes about 4 threads and 6 GB of RAM (its agent CLI, its tests,
 its tooling). The app reads this machine at start and proposes how many runs at once (1 to 6) and
 how many test workers per run (Settings › Execution › Concurrent runs, also shown in the Setup); a
-value you set by hand always wins.
+value you set by hand always wins. Document runs (the Documents screen's writer and reviewer, #741)
+have their own limit, **Maximum document runs** (20 by default): they never take a run slot, and a
+code run never waits for one. In the sidebar's run queue they sit on hold in their own
+**Documents · N** group, with no attention badge: each row shows the document's title and what it
+waits for (interview questions, a review to read, ready to sign, Create issues), and a click opens
+the document on the Documents screen.
 
 The CLIs the workflows use are installed separately: see
 [Installing the CLIs on Windows](#installing-the-clis-on-windows) and its macOS and Linux part.

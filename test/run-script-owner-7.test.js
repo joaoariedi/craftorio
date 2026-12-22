@@ -54,10 +54,16 @@ steps:
 
 // Starts scripts/run.js on the workflow `main` (written with the others of `files` into one folder):
 // { child, out(), exited(), gone }. Killed after the test when still running.
-function startCli(t, scratch, { main = 'fixture-cli-owner.yaml', files = { 'fixture-cli-owner.yaml': GATED }, scale = '40', extra = [] } = {}) {
+function startCli(t, scratch, { main = 'fixture-cli-owner.yaml', files = { 'fixture-cli-owner.yaml': GATED }, scale = '40', extra = [], project = null } = {}) {
   const repo = tmp(t, 'cli-owner-repo-');
-  const wfDir = tmp(t, 'cli-owner-wf-');
+  const wfDir = project ? path.join(scratch, 'workflows') : tmp(t, 'cli-owner-wf-');
+  fs.mkdirSync(wfDir, { recursive: true });
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(wfDir, name), text);
+  if (project) {
+    fs.mkdirSync(path.join(scratch, 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'projects', 'fixture.json'), JSON.stringify({ name: 'Fixture', folder: repo, ...project }));
+    extra = [...extra, '--project', 'fixture'];
+  }
   const child = spawn(process.execPath, [path.join(root, 'scripts', 'run.js'), '--mock', ...extra, '--file', path.join(wfDir, main), '--repo', repo], {
     env: { ...process.env, CRAFTORIO_SIMULATION_ONLY: '1', CRAFTORIO_WORKSPACE: scratch, CRAFTORIO_MOCK_DELAY_SCALE: scale },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -182,4 +188,34 @@ test('a terminal run and its child runs remove their owner.json when they end', 
     assert.equal(fs.existsSync(path.join(runsDir, id, 'summary.json')), true, `${id} ended`);
     assert.equal(fs.existsSync(path.join(runsDir, id, 'owner.json')), false, `${id} has no owner.json once ended`);
   }
+});
+
+test('#723 auto-approve pauses for protected paths and releases the run for app resume', { timeout: 15000 }, async (t) => {
+  const scratch = tmp(t, 'cli-owner-ws-');
+  const cli = startCli(t, scratch, { extra: ['--auto-approve'], project: { sensitivePaths: ['pagamento', 'includes/config.php'] } });
+  await cli.gone;
+  const runsDir = path.join(scratch, 'runs');
+  const [runId] = fs.readdirSync(runsDir);
+  const runDir = path.join(runsDir, runId);
+  const summary = readJson(path.join(runDir, 'summary.json'));
+  assert.equal(summary?.status, 'paused', cli.out());
+  assert.equal(summary.project_id, 'fixture');
+  assert.equal(summary.paused.step, 'work');
+  assert.equal(fs.existsSync(path.join(runDir, 'owner.json')), false);
+  const events = fs.readFileSync(path.join(runDir, 'events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(events.find(({ type }) => type === 'approval.requested')?.owner_only, true);
+  assert.equal(events.some(({ type }) => type === 'approval.resolved' || type === 'step.started'), false);
+
+  const { setupWorkspace } = require('../packages/engine/domains/workspace/workspace');
+  const { createService } = require('../packages/engine/service');
+  const { untilTrue } = require('../packages/engine/test/service/helpers');
+  const service = createService({ host: { trashItem: async () => {}, appVersion: '9.9.9', isPackaged: false, cliHome: tmp(t, 'cli-owner-home-') } });
+  t.after(() => service.shutdown());
+  service.setWorkspace(setupWorkspace(scratch, { persist: false }));
+  const { api } = service;
+  const resumed = await api['runs:resume']({ runId, mock: true });
+  const gate = () => api['runs:active']().find((run) => run.runId === resumed.runId)?.gates[0];
+  await untilTrue(() => gate()?.owner_only);
+  api['approval:resolve']({ runId: resumed.runId, id: gate().approval_id, answer: 'stop' });
+  await untilTrue(() => readJson(path.join(runsDir, resumed.runId, 'summary.json'))?.status === 'cancelled');
 });

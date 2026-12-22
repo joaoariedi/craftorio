@@ -7,6 +7,8 @@
 //   setup-cli-<id>, setup-install-<id>                a tool's card and its ▶ Install button
 //   confirm-modal                                     the app's confirm dialog, its action button (role button
 //                                                     named "▶ Run", packages/ui-kit/command-hint.js) primary
+//   home-empty, home-empty-create-project             Home of a new workspace and its "Create a project"
+//   project-import, import-continue                   the project import (project-import.steps.js's other steps)
 
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
@@ -14,13 +16,39 @@ const { Given, When, Then } = require('./fixtures');
 const { cliId: toolId } = require('../support/tools');
 
 const CHECK_TIMEOUT = 45000;
+const LOAD_TIMEOUT = 30000;
 const setup = (page) => page.getByTestId('setup');
+const homeEmpty = (page) => page.getByTestId('home-empty');
+const projectImport = (page) => page.getByTestId('project-import');
 
 // P4: a first start where an http(s) repository URL is answered as not found without the network
 // (CRAFTORIO_E2E_REPO_ACCESS, the hook of onboarding.steps.js, simulation only): nothing leaves the machine.
 // A local folder is never simulated, so the edit to the local repository stays a real import.
 Given('the app is open on a new workspace where GitHub says the repository I import does not exist', async ({ e2e }) => {
   await e2e.open({ empty: true, env: { CRAFTORIO_E2E_REPO_ACCESS: 'not-found' } });
+});
+
+// Home of a workspace with no project and no run (packages/ui-kit/views/dashboard/dashboard.js)
+Then('Home says there is no project yet and offers to create one', async ({ e2e }) => {
+  await expect(homeEmpty(e2e.window)).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(homeEmpty(e2e.window).getByTestId('home-empty-create-project')).toBeVisible();
+});
+
+When('I choose to create a project from Home', async ({ e2e }) => {
+  await homeEmpty(e2e.window).getByTestId('home-empty-create-project').click();
+  await expect(projectImport(e2e.window)).toHaveAttribute('data-screen', 'choose', { timeout: LOAD_TIMEOUT });
+});
+
+// the folder screen's Continue, once the folder was read
+When('I go on from the folder in the import', async ({ e2e }) => {
+  const go = projectImport(e2e.window).getByTestId('import-continue');
+  await expect(go).toBeEnabled({ timeout: LOAD_TIMEOUT });
+  await go.click();
+  await expect(projectImport(e2e.window)).not.toHaveAttribute('data-screen', 'folder', { timeout: CHECK_TIMEOUT });
+});
+
+Then('the import does not let me create the empty project yet', async ({ e2e }) => {
+  await expect(projectImport(e2e.window).getByTestId('import-continue')).toBeDisabled();
 });
 
 // a first start (empty workspace and data folder) on a machine whose AI CLIs answer as ready or signed out

@@ -40,8 +40,8 @@ The views, the first-run Setup dialog and one folder per screen (the sidebar, ad
   - `views/dashboard/`: Home, the start screen (#255: the flow overview and the Analytics tab; its section has no `hidden`; `renderDashboard` is also called on run events: it paints from the last read and reads again at most every 30 s);
   - `views/sessions/`: `sessions.js` (`window.SessionsView` for notifications and terminal events) and `sessions.css`;
   - `views/projects/`: the Projects screen (#354: Code & Build, before Backlog; `showProjects`), its project cards (#741: creating is the new-project wizard only, the old New / Edit project dialog is gone; a card's Edit opens the project's page with its settings open, `project-settings` of `fronts/analyser/views/project/project-settings.js`; a card whose onboarding was left before Finish shows "Onboarding not finished" with Continue, `project-onboarding-unfinished`; #742: Remove asks in the confirm modal through `project-remove.js`, with "Also delete the folder", a typed name for a folder outside the app's own, and a second confirmation listing uncommitted changes and unpushed commits); `project-workflows.js` (`window.ProjectWorkflows`, #486) is the Overview's **Workflows** block: the manifest's entries (`api.projectManifest({ url | folder })`), a manifest's `errors` a line (`project-workflows-manifest-errors`); #729: the Overview shows only the project's workflows, one card each (`pj-wf-card` `data-workflow-id`: name, category, the wizard's variant and CI pick as `OnboardingModel` labels them, a description clamped to two lines, `pj-wf-default-badge` on the default, `pj-wf-make-default` / `pj-wf-remove`, Remove with Undo in its toast), the manifest's workflows not on it as `project-repository-workflow` chips, `pj-wf-empty` without any, and **+ Add a workflow** (`pj-wf-add`) opening a dialog (`pj-wf-add-dialog`, `pj-wf-add-search`, `pj-wf-add-option`) of the installed workflows not on the project by category (never the manifest's: a retired one has no file); each action saves `{ workflows, defaultWorkflow }` and the head shows the default (`project-default-workflow`); the new-project wizard's Finish saves step 3's feature / fix / release with their `variant` (the CI pick as release's `ci`, both kept by `cleanWorkflows`) and the manifest's `default` (#790; else the first build workflow) as the default, before it opens the project's page (in the save's `finally`, so the page's reads see the set and a failed save still opens it); #791: the block also shows the project's **Feature** and **Fix** workflows as selects (`project-kind-workflow-feature` / `-fix`, saved as `workflowKinds`, resolved by `DefaultWorkflow.kindEntry`); the backlog's pickers (Assign, the Product Owner's plan and splits) list the header project's set first and preselect its default (`DefaultWorkflow.current()`/`projectDefault`, `packages/shared/default-workflow.js`, which also holds `firstBuild`, `KINDS` and `projectWorkflows`, the project's own list for the Product Owner); there is no global default workflow in Settings (#790);
-  - `views/project/`: one project's page (no sidebar entry: its `menu` keeps Projects lit), with the tabs (#730) Overview · City (`project-architecture.js`, the city and its Analyze / refresh) · Health (`project-health.js`, the git facts on top, the Oracle's report and its findings below, each finding → Create issue / Create issue and prioritize through `architecture:createIssue`; older refactor proposals listed under their finding) · Conflict map, last (`project-conflict-map.js`, also the "Conflict map: in Projects › <project>" link of the Roadmap and Analytics › Performance); no Refactor tab; the selected tab is remembered per project, and the page follows the header's project;
-    The Security tab (#154, between Quality and Reports) is `project-security.js` (state, reads, clicks) with its markup in `project-security-view.js` (pure: what it draws from `security:tools` and `security:findings`); capture it with `--view project --tab security` (`--mode security-first | security-missing | security-filed | security-empty | security-running`).
+  - `views/project/`: one project's page. #985: it has no tabs: the sidebar's Understand and Projects items (`AREAS`) are its only top-level navigation; `navTab()` and `navSection()` say which one is lit, `paintProjectNav()` draws the counts on them (`nav-count-security`, `nav-count-reports`) and the compact select (`project-nav-select`, the same items read through `ViewRegistry.areaItems`), which `project.css` shows only under `.shell.menu-collapsed`. Its screens: Summary · Runs (Activity) · Code, the City (`project-architecture.js`, the city and its Analyze / refresh) and the Conflict map (`project-conflict-map.js`, also the "Conflict map: in Projects › <project>" link of the Roadmap and Analytics › Performance) behind a switch · Quality (`project-health.js`, the git facts on top, the Oracle's report and its findings below, each finding → Create issue / Create issue and prioritize through `architecture:createIssue`; older refactor proposals listed under their finding) · Security · Reports (`project-seeds.js`) · Settings (`project-settings.js`); no Refactor screen; the open screen is remembered per project (the old tab names still open their new home), and the page follows the header's project;
+    The Security screen (#154) is `project-security.js` (state, reads, clicks) with its markup in `project-security-view.js` (pure: what it draws from `security:tools` and `security:findings`); capture it with `--view project --tab security` (`--mode security-first | security-missing | security-filed | security-empty | security-running`).
   - `views/backlog/`: `backlog.js` (the screen, its dialogs, the sidebar's unpushed badge), `backlog-epics.js`,
     `backlog-labels.js`, `backlog-roadmap.js` (no DOM as they load), `backlog-po.js` and `backlog-po-proposals.js`
     (the Product Owner drawer, put inside `.shell` like the other drawers; `backlog-po.js` wires it as it loads, so
@@ -81,23 +81,44 @@ The views, the first-run Setup dialog and one folder per screen (the sidebar, ad
   Mind the cascade when moving a rule: the views' stylesheets load after every top-level one, so a
   base rule another top-level file builds on (`.run-gate` under `.run-gate-wide`) stays top level.
   The script calls
-  `registerView({ id, nav: { label, icon, order, title, group, tab }, section, menu, markup, modals, mount, show })`
+  `registerView({ id, nav: { area, label, icon, title, tab, lab }, section, menu, navTab, navSection, markup, modals, mount, show })`
   (`view-registry.js`, loaded before `app.js`): `markup` is the screen's whole
   `<section id="view-<id>" class="view hidden">`, added to `main.content`; `modals` its own dialogs,
-  added to the body; `nav` its entry in the sidebar's menu, placed by `order` among the other entries'
-  `data-order` (20 = Home … 130 = AI Arena: pick a free number between two); `mount()` wires its
+  added to the body; `nav` its label, icon and tooltip in its area's menu (its place and order come from
+  `AREAS`, below); `navTab()` the tab it shows, which picks the item lit, and `navSection()` the
+  section open on it (#985, a project's settings); `mount()` wires its
   controls once (and adds what `nav` can't: a badge); `show()` runs on each `showView(id)`.
-  The menu is grouped by the flow (#254, `nav-groups.js`): `nav.group` (`plan`, `code`, `workflows`,
-  `ai`, or none) puts the entry under that group's title, which folds and remembers it; a group sits
-  at its own order among the entries without one (Home, Night watch, Settings), and its
-  entries by theirs inside it. `nav` may be a list: each entry opens the screen on its `tab`
-  (`data-tab`; Workflows: Definitions, Runs, Builder, Pipelines). `section: '<id>'` draws the screen
-  in another screen's section (the Roadmap in the Backlog's) and `menu: '<id>'` names the entry lit
-  on a screen that has none (a project's page and Artifacts). The menu stays generated from the
-  views: a new screen names its group in its own `nav`, there is no shared list to edit.
+  **The menu is a bar of areas and the chosen area's menu** (#622, replacing the folding groups of #254):
+  the thin bar (`#nav-rail`, `data-testid="nav-rail"`, its area buttons in `nav-rail-areas`) holds Home,
+  Plan, Build, Understand, Projects, Automation and, at its foot, the live runs (first, so what appears
+  and goes moves nothing else), the Oracle, Terminals, the notices and Settings; beside it
+  the chosen area's menu (`nav.sidebar`, `area-menu`): `.area-menu-head` holds its title and the project
+  selector (Plan, Build and Understand), `.sidebar-menu` (`sidebar-menu`) its screens. **`AREAS` in `packages/ui-kit/nav-groups.js` is the only list** of the
+  areas, their screens and their order (a project's screens under Understand, its settings under Projects,
+  Settings' App / Factory / System sections, Automation's Developer-mode group); a view's `nav.area`
+  names its area and nothing else about the menu, `areaOf(view)` finds it, and
+  `renderer-nav-areas-622.test.js` fails for a registered view with no place. Sizes are tokens in
+  `style.css` (`--rail-width`, `--rail-button`, `--area-menu-width`); names are i18n keys (`nav.area.*`,
+  `nav.item.*`). **A probe's launch** (#627) is `RunQueue.launch(runId, rect)` (`run-queue.js`), from any screen: `rect` is
+  the pressed button's, measured before its dialog closes; the words, the pull request choice and the start are
+  `ProbeStart` (`probe-start.js`). The Probe screen is `fronts/analyser/views/project/project-probe.js`. `showView(id)` lights the area of the screen it opens, so deep links, notifications, the
+  command palette and the last screen open land in the new place. `section: '<id>'` draws the screen in
+  another screen's section (the Roadmap in the Backlog's) and `menu: '<id>'` names the entry lit on a
+  screen that has none (Artifacts lights Runs).
+  **The menu is drawn at once** (#657): `view-registry.js` draws every area and item from `AREAS` as it
+  loads, before any screen, so an item always says its `icon` there, and `lab: true` when its screen does.
+  An item clicked before `ViewRegistry.ready()` (`app.js`, once the workspace is read) shows
+  `#view-loading` ("Opening Backlog") and then its screen; `ViewRegistry.settle()` takes out the items
+  of the screens a page does not have.
+  **A list shows what it had** (#657, `last-state.js`): `LastState.save(name, value)` when the engine
+  answers, `LastState.read(name)` before asking, so the screen is drawn at once and updated when the
+  answer arrives. Plain data goes to localStorage for the next window, per workspace; pass
+  `{ disk: false }` for something big (a backlog) or for a filtered list. It is only for drawing: an
+  action asks the engine.
   The project is the app's (#254, `current-project.js`): a screen reads `window.CurrentProject.get()`
-  in its `show()` and never adds a project picker of its own; choosing another project in the header
-  (`#header-project`) calls `showView` on the current screen again.
+  in its `show()` and never adds a project picker of its own; the one selector, in the menu of Plan,
+  Build and Understand and in the header (`#header-project`), is remembered and calls `showView` on the
+  current screen again.
   Sidebar clicks are delegated, so registered entries need no wiring. View scripts load after `app.js`
   and use its globals (`$`, `esc`, `state`, `api`, `errMsg`, `openModal`…); functions other files call
   (`renderDashboard`, `openArtifactsAt`, `loadProjectRunsThrottled`…) are plain top-level functions, so

@@ -10,10 +10,20 @@ Feature: Resuming a stopped run from its step, with its model choice
   # to preselect is not the workflow's first one. The first scenario's run used values that are not
   # the workflow's defaults, so the dialog can only have read them from the run. Its model is of an
   # earlier version (#56): it keeps its name, and the workflow's current choices are offered too.
-  @issue-799 @issue-56
+  # #729: the run's failure banner shows the Oracle's advice on the step to resume from (one of the resume
+  # selector's steps) with its reason, and Resume remains the only action. The simulated Oracle reads the
+  # run's events (no model): the developer turn threw, nothing after it ran, so it advises Develop.
+  @issue-799 @issue-56 @issue-729
   Scenario: The resume dialog preselects the failed step and shows the model choice
     Given the app is open
     And the demo project has a Feature run "res00799" that failed at Develop on "Fable 5.1" with the effort "High"
+    When I open "Runs" in the sidebar
+    And I search the runs for "res00799"
+    And I view the run "res00799" from the list
+    Then the failure banner says "Stopped at Develop"
+    And the failure banner shows the Oracle's advice to resume from "Develop" with its reason
+    And the failure banner no longer offers "Ask the supervisor"
+    And the failure banner still offers "Resume from step…"
     When I open "Runs" in the sidebar
     And I search the runs for "res00799"
     And I open Resume from step on the run "res00799" from the list

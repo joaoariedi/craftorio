@@ -8,21 +8,21 @@ Feature: The project decides which workflow runs, by default and for each kind o
   # The manifest lists "feature" first, so only its `default` can make "test-backfill" the default. A
   # repository imported without a provider has no synced backlog: the scenario gives it one, because the
   # Product Owner reads it. A request of eight words or more gets a simulated draft at once.
-  @issue-790
+  # #607: imported through the full-screen import, every answer as marked.
+  @issue-790 @issue-607
   Scenario: A project imported from a repository with a default shows it as the default in the Product Owner's select
     Given the app is open
     And a local git repository whose manifest has "test-backfill" as its default workflow is ready to import
-    When I open the project wizard
-    And I choose to import a repository in the wizard
-    And I enter the local repository and the project name "default-790"
-    And I go to the next step of the wizard
-    And I define the workflows manually and continue, leaving the analysis for later
-    Then the wizard is on its "review" step
-    When I finish the wizard
+    When I open the new project import
+    And I import the local repository by its address
+    And I go on to what the import understood
+    And I confirm what the import understood
+    And I go on with every answer already marked in the import
+    And I activate the project in the import
     Then the project page shows the Next steps card
-    Given the backlog of "default-790" has the open issue "Show the order total"
+    Given the backlog of "Sample Repo" has the open issue "Show the order total"
     When I click "Open the PO" in the Next steps card
-    Then the Product Owner's chat is open on "Register an issue" for the project "default-790"
+    Then the Product Owner's chat is open on "Register an issue" for the project "Sample Repo"
     When I ask the Product Owner "Let customers export their orders as a CSV file from the orders screen"
     Then the Product Owner answers
     And the Product Owner's workflow select shows "test-backfill" as the default
@@ -45,7 +45,7 @@ Feature: The project decides which workflow runs, by default and for each kind o
     And the workspace has a project "shop-api" whose repository declares its own workflow "shop-triage", with "feature" for Features and "fix" in Remote mode for Fixes
     And the backlog of "shop-api" has the open bug "Checkout crashes on an empty cart" and the open issue "Export orders as CSV"
     When I open "Backlog" in the sidebar
-    And I choose the project "shop-api" in the header
+    And I choose the project "shop-api" beside the menu
     And I open the Product Owner
     And I click the suggested question "Analyze the backlog and propose runs"
     Then the Product Owner answers
@@ -84,7 +84,7 @@ Feature: The project decides which workflow runs, by default and for each kind o
     And the project's "Fix" workflow is "fix"
     When I change the project's "Fix" workflow to "Test backfill"
     And I open "Backlog" in the sidebar
-    And I choose the project "shop-api" in the header
+    And I choose the project "shop-api" beside the menu
     And I open the Product Owner
     And I click the suggested question "Analyze the backlog and propose runs"
     Then the Product Owner answers

@@ -74,26 +74,14 @@ test('#346 a type error fails only in a file that opted in with // @ts-check', a
   assert.ok(err.message.length > 0);
 });
 
-test('#346 every file of this repository that opted in passes the checker', async () => {
-  const { typecheck } = load();
-  const errors = await typecheck({ root });
-  assert.deepEqual(errors.map((e) => `${posix(e.file)}:${e.line} ${e.message}`), []);
-});
-
-test('#346 the first files checked carry // @ts-check and are recorded in CHECKED', () => {
-  const { CHECKED, findOptedIn } = load();
-  const first = [...FIRST_FILES, ...runFiles()].sort();
-  assert.ok(first.length > FIRST_FILES.length, 'packages/engine/engine/run/ has .js files');
-  for (const file of first) assert.equal(hasTsCheck(read(file)), true, `${file} carries // @ts-check`);
-  const optedIn = findOptedIn({ root });
-  for (const file of first) {
-    assert.ok(optedIn.includes(file), `findOptedIn lists ${file}`);
-    assert.ok(CHECKED.includes(file), `CHECKED lists ${file}`);
-  }
-});
+// #661: the cases of this repository's own state are the rule's, run by npm run check (and the run's check step);
+// what stays here proves the rule catches each thing, on a fixture.
 
 test('#346 CHECKED and NEXT are sorted lists of existing src/ files, and no file is in both', () => {
-  const { CHECKED, NEXT } = load();
+  const { CHECKED, NEXT, checkLists } = load();
+  // #654: the check command's rule (scripts/check.js typecheck) runs the same code
+  assert.deepEqual(checkLists().map((p) => p.message), []);
+  assert.deepEqual(checkLists({ checked: ['b.js', 'a.js', 'a.js'], next: ['a.js'] }).map((p) => p.file), ['b.js', 'a.js', 'a.js']);
   for (const [name, list] of [['CHECKED', CHECKED], ['NEXT', NEXT]]) {
     assert.equal(Array.isArray(list), true, `${name} is an array`);
     assert.deepEqual([...list], [...list].sort(), `${name} is sorted`);
@@ -101,13 +89,6 @@ test('#346 CHECKED and NEXT are sorted lists of existing src/ files, and no file
     for (const file of list) assert.ok(fs.existsSync(path.join(root, ...file.split('/'))), `${name}: ${file} exists`);
   }
   assert.deepEqual(NEXT.filter((f) => CHECKED.includes(f)), []);
-});
-
-test('#346 the ratchet holds on this repository: CHECKED is exactly the opted-in files, none of NEXT opted in', () => {
-  const { CHECKED, NEXT, findOptedIn, checkRatchet } = load();
-  assert.deepEqual(checkRatchet({ root }).map((p) => p.message), []);
-  assert.deepEqual([...findOptedIn({ root })], [...CHECKED]);
-  for (const file of NEXT) assert.equal(hasTsCheck(read(file)), false, `${file} in NEXT has not opted in yet`);
 });
 
 test('#346 findOptedIn lists the files with // @ts-check in their leading comments, LF or CRLF', (t) => {

@@ -23,7 +23,7 @@ const indexHtml = fs.readFileSync(pageFileOf('index.html'), 'utf8');
 const viewIds = pageDirs(ROOT).flatMap((dir) => (fs.existsSync(path.join(ROOT, dir, 'views')) ? viewsOf(ROOT, dir) : []));
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-test('views/: all 26 screens have moved into their own folders (#260 added releases, #257 discovery, #647 docs, #634 errors, #812 pulls, #625 mockups)', () => {
+test('views/: all 25 screens and the chat redirect have moved into their own folders (#260 added releases, #257 discovery, #647 docs, #634 errors, #812 pulls, #625 mockups)', () => {
   assert.deepEqual([...viewIds].sort(), [
     'agents', 'analytics', 'arena', 'artifacts', 'backlog', 'dashboard', 'discovery', 'docs', 'duo', 'errors', 'inbox', 'mockups', 'nightwatch', 'oracle',
     'project', 'projects', 'pulls', 'releases', 'run', 'runchat', 'sessions', 'settings', 'skills', 'supervisor', 'usage', 'workflows',
@@ -31,7 +31,13 @@ test('views/: all 26 screens have moved into their own folders (#260 added relea
 });
 
 for (const id of viewIds) {
-  test(`views/${id}/${id}.js: registers itself with registerView under id "${id}"`, () => {
+  if (id === 'runchat') test('legacy Run chat opens Activity without registering a second screen', () => {
+    const src = fs.readFileSync(pageFile(ROOT, 'views/runchat/runchat.js'), 'utf8');
+    assert.doesNotMatch(src, /registerView\(/);
+    assert.match(src, /showView\('run'\)/);
+    assert.match(src, /switchTab\('activity'\)/);
+  });
+  else test(`views/${id}/${id}.js: registers itself with registerView under id "${id}"`, () => {
     const file = pageFile(ROOT, `views/${id}/${id}.js`);
     assert.ok(file && fs.existsSync(file), `views/${id}/${id}.js is missing`);
     const src = fs.readFileSync(file, 'utf8');

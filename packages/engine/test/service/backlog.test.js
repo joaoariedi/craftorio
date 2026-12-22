@@ -151,16 +151,29 @@ test('backlog: a simulated issue-tracker run that chooses "create and queue" que
   assert.deepEqual(api['roadmap:get']({ projectId: p.id }).stages, [], 'a simulated run plans nothing');
 });
 
-// Drives a writer-reviewer mock run to acceptance through the service, resolving its non-boolean
-// gate (decide: accept/revise/stop) and any other one with its first choice.
+// #829 The editor signs the document before resolving the edit gate.
 async function acceptedWriterReviewerRun(service, api, inputs, start = {}) {
   const events = [];
-  const finished = new Promise((resolve) => {
+  const finished = new Promise((resolve, reject) => {
     const onEvent = (ev) => {
       events.push(ev);
       if (ev.type === 'approval.requested') {
-        const answer = ev.step_id === 'decide' ? 'accept' : ev.choices?.[0]?.id ?? true;
-        setImmediate(() => api['approval:resolve']({ id: ev.approval_id, answer, runId: ev.run_id }));
+        setImmediate(async () => {
+          try {
+            const runId = ev.run_id;
+            const edit = ev.step_id === 'edit';
+            const answer = edit ? 'accept' : ev.choices?.[0]?.id ?? true;
+            if (edit) {
+              const resolveGate = () => api['approval:resolve']({ runId, id: ev.approval_id, answer });
+              await assert.rejects(async () => resolveGate(), /Sign off the document in Documents/);
+              await api['docs:accept']({ projectId: start.projectId, item: inputs.item, doc: inputs.document || 'intent', runId });
+            }
+            await api['approval:resolve']({ runId, id: ev.approval_id, answer });
+          } catch (error) {
+            service.events.off('run:event', onEvent);
+            reject(error);
+          }
+        });
       }
       if (ev.type === 'workflow.finished') { service.events.off('run:event', onEvent); resolve(ev); }
     };
@@ -181,7 +194,8 @@ test('backlog:save-doc: preview works for a finished, accepted run started from 
   const p = await api['projects:create']({ name: 'demo', folder });
   api['projects:update']({ id: p.id, patch: { repo: 'https://github.com/o/r' } });
   // #648: writer-reviewer.yaml is an alias of write-doc.yaml, which works on a project's work item
-  const { runId, end } = await acceptedWriterReviewerRun(service, api, { project_path: folder, item: 'backlog-screen' }, {
+  const { item } = await api['docs:create']({ projectId: p.id, item: 'backlog-screen', doc: 'intent', title: 'Backlog screen' });
+  const { runId, end } = await acceptedWriterReviewerRun(service, api, { project_path: folder, item }, {
     projectId: p.id, issues: [{ number: 29, url: 'https://github.com/o/r/issues/29', title: 'Backlog screen' }],
   });
   assert.equal(end.status, 'success', end.error);

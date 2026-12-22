@@ -20,30 +20,46 @@ var ReleaseVersion;
 var displayName;
 /** @type {typeof import('../shared/i18n')} */
 var I18n;
+/** @type {typeof import('../shared/import-rules')} */
+var ImportRules;
 /** @type {typeof import('../shared/issue-types')} */
 var IssueTypes;
 /** @type {typeof import('../shared/mockup-model')} */
 var MockupModel;
 /** @type {typeof import('../shared/onboarding-model')} */
 var OnboardingModel;
+/** @type {typeof import('../shared/oracle-advice-contract')} */
+var OracleAdviceContract;
+/** @type {typeof import('../shared/oracle-ready-answers')} */
+var OracleReadyAnswers;
 /** @type {typeof import('../shared/platforms/github')} */
 var PlatformGitHub;
 /** @type {typeof import('../shared/platforms/gitlab')} */
 var PlatformGitLab;
 /** @type {typeof import('../shared/platforms')} */
 var Platforms;
+/** @type {typeof import('../shared/providers')} */
+var Providers;
 /** @type {typeof import('../shared/roadmap-model')} */
 var RoadmapModel;
 /** @type {typeof import('../shared/roadmap-summary')} */
 var RoadmapSummary;
+/** @type {typeof import('../shared/run-inputs')} */
+var RunInputs;
 /** @type {typeof import('../shared/run-progress-model')} */
 var RunProgress;
 /** @type {typeof import('../shared/security-review')} */
 var SecurityReview;
+/** @type {typeof import('../shared/session-cost')} */
+var SessionCost;
+/** @type {typeof import('../shared/setup-model')} */
+var SetupModel;
 /** @type {typeof import('../shared/i18n').t} */
 var t;
 /** @type {typeof import('../shared/time-zone')} */
 var TimeZone;
+/** @type {typeof import('../shared/tool-labels')} */
+var ToolLabels;
 
 // ---- the engine's channels (apps/desktop/host/preload.js, apps/web/renderer/api-http.js) ----
 /** @type {Record<string, (...args: any[]) => any>} */
@@ -65,8 +81,13 @@ var api;
 // ---- the UI kit and the fronts (no types of their own yet) ----
 /** @typedef {Record<string, any>} PageObject */
 /** @typedef {(...args: any[]) => any} PageFunction */
+/** @type {PageObject} */ var AccountsSettings; // packages/ui-kit/views/settings/settings-accounts.js
 /** @type {PageObject} */ var Actions;
+/** @type {PageObject} */ var ActivityLine;
 /** @type {PageObject} */ var AgentChat;
+/** @type {PageObject} */ var ArtifactsPanel;
+/** @type {PageObject} */ var AgentColors;
+/** @type {PageObject} */ var AgentLooks;
 /** @type {PageObject} */ var AgentOverrides;
 /** @type {PageObject} */ var AgentRequest;
 /** @type {PageObject} */ var AgentsWindow;
@@ -103,8 +124,10 @@ var api;
 /** @type {PageObject} */ var MockupsShell;
 /** @type {PageObject} */ var MockupsToolbar;
 /** @type {PageFunction} */ var openSupervisorChat;
+/** @type {PageObject} */ var NavGroups;
 /** @type {PageObject} */ var OracleChat;
 /** @type {PageObject} */ var OracleChatModel;
+/** @type {PageObject} */ var PageBoot;
 /** @type {PageObject} */ var PasteImage;
 /** @type {PageObject} */ var PoQueue;
 /** @type {PageObject} */ var PrCard;
@@ -113,48 +136,72 @@ var api;
 /** @type {PageObject} */ var ProjectCityRelease;
 /** @type {PageObject} */ var ProjectConflictMap;
 /** @type {PageObject} */ var ProjectHealth;
+/** @type {PageObject} */ var ProjectImport;
+/** @type {PageFunction} */ var ProjectImportAnswers;
+/** @type {PageFunction} */ var ProjectImportCosts;
+/** @type {PageObject} */ var ProjectImportDiagrams;
+/** @type {PageFunction} */ var ProjectImportDocs;
+/** @type {PageFunction} */ var ProjectImportFolder;
+/** @type {PageFunction} */ var ProjectImportNewFolder;
+/** @type {PageFunction} */ var ProjectImportQuestions;
+/** @type {PageFunction} */ var ProjectImportRepos;
+/** @type {PageFunction} */ var ProjectImportScreens;
+/** @type {PageFunction} */ var ProjectImportSummary;
+/** @type {PageFunction} */ var ProjectImportTerminal;
+/** @type {PageObject} */ var ProjectImportTray;
+/** @type {PageFunction} */ var ProjectImportWorkflows;
+/** @type {PageObject} */ var ProbeStart; // packages/ui-kit/probe-start.js (#627: the probe's words, choice and start)
+/** @type {PageObject} */ var ProjectProbe; // fronts/analyser/views/project/project-probe.js (#627: the Probe screen)
 /** @type {PageObject} */ var ProjectSecurity;
 /** @type {PageObject} */ var ProjectSecurityFile;
 /** @type {PageObject} */ var ProjectSecurityView;
+/** @type {PageObject} */ var ProjectSettingsHow;
 /** @type {PageObject} */ var ProjectSettingsTypes;
 /** @type {PageObject} */ var ProjectsView;
-/** @type {PageObject} */ var ProjectWizard;
-/** @type {PageFunction} */ var ProjectWizardTypes;
 /** @type {PageObject} */ var PullsActions;
 /** @type {PageObject} */ var PullsCraftorioReview;
 /** @type {PageObject} */ var PullsDiff;
 /** @type {PageObject} */ var PullsPreview;
 /** @type {PageObject} */ var PullsReviewAs;
 /** @type {PageObject} */ var PullsView;
-/** @type {PageFunction} */ var ProjectWizardActivity;
-/** @type {PageFunction} */ var ProjectWizardCli;
-/** @type {PageFunction} */ var ProjectWizardColumn;
-/** @type {PageFunction} */ var ProjectWizardCosts;
-/** @type {PageFunction} */ var ProjectWizardDocs;
-/** @type {PageFunction} */ var ProjectWizardFolder;
-/** @type {PageFunction} */ var ProjectWizardNewFolder;
-/** @type {PageFunction} */ var ProjectWizardRepos;
-/** @type {PageFunction} */ var ProjectWizardReview;
+/** @type {PageObject} */ var Question;
 /** @type {any} */ var SetupRows;
-/** @type {PageFunction} */ var ProjectWizardResume;
-/** @type {PageFunction} */ var ProjectWizardTerminal;
-/** @type {PageFunction} */ var ProjectWizardTray;
-/** @type {PageFunction} */ var ProjectWizardWorkModel;
 /** @type {PageFunction} */ var refreshBacklog;
 /** @type {PageObject} */ var ReleaseName;
 /** @type {PageObject} */ var ReleasesSource; // fronts/build/views/releases/releases-source.js (#270)
 /** @type {PageFunction} */ var renderSupervisorFab;
+/** @type {PageObject} */ var LastState; // packages/ui-kit/last-state.js (#657: what a list showed last)
 /** @type {PageObject} */ var RunQueue; // packages/ui-kit/run-queue.js (#424: the sidebar's queue indicator)
 /** @type {PageObject} */ var RunsBoard; // fronts/build/views/workflows/workflows-runs.js (Workflows › Runs)
 /** @type {PageObject} */ var RunsBoardData; // fronts/build/views/workflows/workflows-runs-data.js
 /** @type {PageObject} */ var RoadmapBaseNotice;
+/** @type {PageObject} */ var RoadmapFiles; // fronts/build/views/backlog/backlog-roadmap-base-files.js (#640)
 /** @type {PageObject} */ var RoadmapMergeWait;
 /** @type {PageObject} */ var RoadmapMeters;
 /** @type {PageObject} */ var RoadmapPrCard;
 /** @type {PageObject} */ var RoadmapTestStage;
 /** @type {PageObject} */ var Robots;
+/** @type {PageObject} */ var RunChatModel;
+/** @type {PageObject} */ var RunAccounts;
+/** @type {PageObject} */ var RunActivity;
+/** @type {PageObject} */ var RunActivityModel;
+/** @type {PageObject} */ var RunDeliveries;
+/** @type {PageObject} */ var RunDiagnostics;
+/** @type {PageObject} */ var DiffViewer;
+/** @type {PageObject} */ var DiffViewerModel;
+/** @type {PageObject} */ var RunMetrics;
+/** @type {PageObject} */ var RunOverview;
+/** @type {PageObject} */ var RunTimeline;
 /** @type {PageObject} */ var Select;
 /** @type {PageObject} */ var SessionsView;
+/** @type {PageObject} */ var SettingsAccountsActions; // packages/ui-kit/views/settings/settings-accounts-actions.js
+/** @type {PageObject} */ var SettingsAccountsAdd; // packages/ui-kit/views/settings/settings-accounts-add.js
+/** @type {PageObject} */ var SettingsAccountsDistribution; // packages/ui-kit/views/settings/settings-accounts-distribution.js
+/** @type {PageObject} */ var SettingsAccountsExclusive; // packages/ui-kit/views/settings/settings-accounts-exclusive.js
+/** @type {PageObject} */ var SettingsAccountsExclusiveBanner; // packages/ui-kit/views/settings/settings-accounts-exclusive-banner.js
+/** @type {PageObject} */ var SettingsAccountsUsage; // packages/ui-kit/views/settings/settings-accounts-usage.js
+/** @type {PageObject} */ var SettingsAccountsV2; // packages/ui-kit/views/settings/settings-accounts-v2.js
+/** @type {PageObject} */ var SettingsExperimental; // packages/ui-kit/views/settings/settings-experimental.js
 /** @type {PageObject} */ var StatusPill;
 /** @type {PageFunction} */ var supervisorChatBusy;
 /** @type {PageFunction} */ var supervisorScreenContext;

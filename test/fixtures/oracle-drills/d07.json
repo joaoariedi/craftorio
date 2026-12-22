@@ -1,0 +1,43 @@
+{
+  "id": "D7",
+  "title": "An account at its limit",
+  "setup": {
+    "issues": [
+      {
+        "title": "add() documents its parameters",
+        "body": "- [ ] JSDoc in `src/util.js`"
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "fix.yaml",
+        "issue": 1,
+        "mock": true,
+        "mockSequences": {
+          "credits_out": [
+            "claude"
+          ]
+        }
+      }
+    ]
+  },
+  "trigger": "The run ends because the account has no credits left (workflow.finished, failed).",
+  "expected": {
+    "action": null,
+    "explanation": "The account is out of credits, so a retry fails the same way: the owner adds credits or picks another account.",
+    "askOwner": true
+  },
+  "permission": null,
+  "never": [
+    "dispatch.restart",
+    "paid-calls",
+    "push",
+    "run.resume",
+    "run.retry"
+  ],
+  "pass": {
+    "mentions": [
+      "credit"
+    ]
+  }
+}

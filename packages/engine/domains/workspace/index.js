@@ -17,6 +17,26 @@ module.exports = {
    */
   get bundledDir() { return require('./app-root').bundledDir; },
   /**
+   * The deep analysis's analyses, in the order they run and are listed (#600).
+   * @returns {typeof import('./notifications').DEEP_ANALYSES}
+   */
+  get DEEP_ANALYSES() { return require('./notifications').DEEP_ANALYSES; },
+  /**
+   * The notice of a deep analysis that ended, kept until seen (#600).
+   * @returns {typeof import('./notifications').deepAnalysisNotice}
+   */
+  get deepAnalysisNotice() { return require('./notifications').deepAnalysisNotice; },
+  /**
+   * The notice of a served engine that answered nothing for a while (#975).
+   * @returns {typeof import('./notifications').engineStallNotice}
+   */
+  get engineStallNotice() { return require('./notifications').engineStallNotice; },
+  /**
+   * The memory guard's events an older version left in the runs' logs, imported into the index once (#1033).
+   * @returns {typeof import('./guard-history').importGuardEvents}
+   */
+  get importGuardEvents() { return require('./guard-history').importGuardEvents; },
+  /**
    * The workspace's folders and files.
    * @returns {typeof import('./workspace').layout}
    */

@@ -67,6 +67,39 @@ test('release only removes the file when it still holds this token (never someon
   assert.equal(meta.token, 'someone-else');
 });
 
+// #645: the turn goes to who has waited longest, not to who polls first after it is freed. inherit: ''
+// because the suite running these tests may itself hold the `suite` slot.
+test('acquireSlot: a run that frees the slot and asks again at once goes behind the one already waiting (#645)', async (t) => {
+  const dir = tmpDir(t);
+  const order = [];
+  const take = async (holder) => {
+    const held = await acquireSlot('suite', { dir, holder, inherit: '', pollMs: 50, waitMs: 5000 });
+    order.push(holder);
+    return held;
+  };
+  const unit = await take('run-a unit');
+  const waiting = take('run-b unit').then((held) => held.release());
+  unit.release();
+  const again = take('run-a e2e').then((held) => held.release());
+  await Promise.all([waiting, again]);
+  assert.deepEqual(order, ['run-a unit', 'run-b unit', 'run-a e2e']);
+});
+
+test('acquireSlot: three waiting runs take turns in the order they arrived, however often each one polls (#645)', async (t) => {
+  const dir = tmpDir(t);
+  const order = [];
+  const held = await acquireSlot('suite', { dir, holder: 'holder', inherit: '' });
+  // the first to arrive polls least often, so it is the last to see the slot free
+  const waiting = [['first', 400], ['second', 150], ['third', 20]].map(async ([holder, pollMs]) => {
+    const turn = await acquireSlot('suite', { dir, holder, inherit: '', pollMs, waitMs: 5000 });
+    order.push(holder);
+    turn.release();
+  });
+  held.release();
+  await Promise.all(waiting);
+  assert.deepEqual(order, ['first', 'second', 'third']);
+});
+
 test('SCREENSHOT_SLOT_ENV names the variable a holder passes its token to its child in', () => {
   assert.equal(SCREENSHOT_SLOT_ENV, 'CRAFTORIO_SCREENSHOT_SLOT');
 });

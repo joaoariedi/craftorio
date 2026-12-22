@@ -419,10 +419,11 @@ test('#799 a limit the run recovered from names no limit once the run ended well
 
 // ---- 5. Inputs can change on a resume -----------------------------------------------------------
 
-test('#799 runs:resume takes `inputs` as its last positional parameter', async (t) => {
+// #691 appends `confirmed` after it: a caller passing `inputs` by position still lands on it
+test('#799 runs:resume takes `inputs` positionally right after `images`', async (t) => {
   const { service } = flowService(t);
   const entry = service.manifest.find((e) => e.channel === 'runs:resume');
-  assert.deepEqual(entry.params, ['runId', 'step', 'instruction', 'mock', 'confirmGate', 'images', 'inputs']);
+  assert.deepEqual(entry.params, ['runId', 'step', 'instruction', 'mock', 'confirmGate', 'images', 'inputs', 'confirmed']);
 });
 
 test('#799 runs:resume refuses `inputs` that are not an object', async (t) => {

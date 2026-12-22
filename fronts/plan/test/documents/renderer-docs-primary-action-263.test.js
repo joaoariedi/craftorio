@@ -1,3 +1,4 @@
+const { readSections } = require('./reading-steps.js');
 // #263 the Documents editor (fronts/plan/views/docs/docs.js, docs-panels.js) has ONE highlighted primary
 // action that moves the document on, by its state: a draft/proposed document without a run is accepted
 // (#384 Go to the Spec / Go to the Plan / Accept plan, after a confirmation, docs:accept without a runId, then
@@ -70,8 +71,8 @@ async function open(app, doc, events = []) {
 }
 
 // the editor's markup where the primary action may be drawn
-// #376 the plan's sign-off takes the document's place (#docs-signoff-box), no longer the foot's #docs-gate
-const editorMarkup = (app) => ['#docs-toolbar-box', '#docs-gate', '#docs-editor-head', '#docs-signoff-box'].map((s) => String(app.el(s).innerHTML || '')).join('\n');
+// #376 the plan's sign-off takes the document's place (#docs-read-finish), no longer the foot's #docs-gate
+const editorMarkup = (app) => ['#docs-toolbar-box', '#docs-gate', '#docs-editor-head', '#docs-read-finish'].map((s) => String(app.el(s).innerHTML || '')).join('\n');
 
 // each element carrying data-docs-primary: its open tag, its text, disabled, its title and attributes
 function elementsWith(html, mark) {
@@ -114,6 +115,10 @@ const enabledPrimaries = (app) => primaries(app).filter((p) => !p.disabled);
 let clicks = 0;
 async function clickPrimary(app) {
   const [p] = primaries(app);
+  if (p && app.el('#docs-section-nav').innerHTML.includes('data-docs-read="mark"') && /^Approve/.test(p.label)) {
+    await readSections(app);
+    return require('./reading-steps.js').pressReading(app, 'approve');
+  }
   assert.equal(!!p, true, 'no primary button (data-docs-primary) to click');
   clicks += 1;
   const dataset = {};
@@ -129,7 +134,8 @@ async function clickPrimary(app) {
 const LABEL_TO_ACCEPT = { intent: 'Approve the intention and write the spec', spec: 'Approve the spec and write the plan', plan: 'Approve the plan' };
 const ACCEPT_HELP = { intent: '', spec: '', plan: '' };
 const NOT_ACCEPTED = { intent: 'proposed', spec: 'draft', plan: 'draft' };
-const NEXT_STAGE = { intent: 'Write the spec', spec: 'Write the plan', plan: 'Create the issues' };
+// #568 an accepted plan's button names the issues its sign-off lists (one in this mock), as its approve does
+const NEXT_STAGE = { intent: 'Write the spec', spec: 'Write the plan', plan: 'Create issues' }; // #746 the approved plan's preview creates its issues
 
 // ---- a draft / proposed document without a run ------------------------------------------------------
 for (const doc of DOCS) {
@@ -144,11 +150,11 @@ for (const doc of DOCS) {
   });
 }
 
-test('#263 the primary approve of the intent asks no confirmation and calls docs:accept for the document without a runId', async () => {
+test('#263 the primary approve of the intent asks for confirmation and calls docs:accept for the document without a runId', async () => {
   const app = await editorApp({ statuses: { intent: 'proposed' } });
   await open(app, 'intent');
   await clickPrimary(app);
-  assert.equal(confirmsAsked(app), 0, 'a confirmation was asked'); // #566: no confirmation, the button says what it does
+  assert.equal(confirmsAsked(app), 1);
   const calls = app.callsTo('acceptDoc');
   assert.equal(calls.length, 1, `acceptDoc calls: ${calls.length}`);
   assert.equal(calls[0][0], 'p1');
@@ -158,14 +164,13 @@ test('#263 the primary approve of the intent asks no confirmation and calls docs
   assert.equal(app.callsTo('resolveApproval').length, 0, 'no gate to answer without a run');
 });
 
-// #566: no confirmation to cancel; a "no" answer stubbed is never asked and the approve goes through
-test('#263 the approve of the intent asks nothing to cancel: it accepts at once', async () => {
+test('#263 canceling the approval leaves the Intent unapproved', async () => {
   const app = await editorApp({ statuses: { intent: 'proposed' } });
   await open(app, 'intent');
   stubConfirm(app, false);
   await clickPrimary(app);
-  assert.equal(confirmsAsked(app), 0, 'a confirmation was asked'); // #566: no confirmation
-  assert.equal(app.callsTo('acceptDoc').length, 1); // #566: accepted without a confirmation
+  assert.equal(confirmsAsked(app), 1);
+  assert.equal(app.callsTo('acceptDoc').length, 0);
 });
 
 test('#263 after an accept without a run the list of items is read again', async () => {
@@ -294,11 +299,47 @@ test('#263 an accepted intent whose spec exists already offers no primary, not a
   assert.deepEqual(enabledPrimaries(app).map((p) => p.label), []); // #566: shown only, the steps on top lead on
 });
 
-test('#263 an accepted plan whose item has its issue is at the last stage: no primary, the screen says so', async () => {
-  const app = await editorApp({ statuses: { intent: 'accepted', spec: 'signed off', plan: 'accepted' }, item: { issue: '#12' } });
+test('#755 the original issue leaves the Roadmap pending on a signed Spec', async () => {
+  const app = await editorApp({ statuses: { intent: 'accepted', spec: 'signed off' }, item: { issue: '#1' } });
+  await open(app, 'spec');
+  const steps = elementsWith(editorMarkup(app), 'data-testid="doc-step"');
+  assert.match(steps.at(-1), /data-state="pending"/);
+  assert.deepEqual(enabledPrimaries(app).map((p) => p.label), ['Write the plan']);
+});
+
+test('#755 the editor marks Roadmap done only for a confirmed placement', async () => {
+  const delivery = [
+    { build: { status: 'running' } }, { build: { status: 'waiting' } }, { build: { status: 'failed' } },
+    { pr: { state: 'open', number: 10 } }, { pr: { state: 'merged' } }, { release: { version: '1.0' } },
+  ];
+  for (const extra of [{}, { roadmap: false }, { roadmap: true }, ...delivery.map((data) => ({ ...data, roadmap: true }))]) {
+    const item = { issues: [{ number: 19 }], ...extra };
+    const { roadmap } = item;
+    const app = await editorApp({ statuses: { intent: 'accepted', spec: 'signed off', plan: 'accepted' }, item });
+    await open(app, 'spec');
+    const step = elementsWith(editorMarkup(app), 'data-testid="doc-step"').at(-1);
+    assert.equal(step.includes('data-state="roadmap-done"'), roadmap === true);
+    assert.equal(step.includes('✓'), roadmap === true);
+    assert.equal(step.includes('data-docs-step-open="roadmap"'), roadmap === true);
+  }
+});
+
+test('#755 the original issue leaves both steps of an accepted Plan to create', async () => {
+  const markdown = '# Plan\n\n## Order of work\n\n1. Export runs\n2. Test the export\n';
+  const app = await editorApp({
+    statuses: { intent: 'accepted', spec: 'signed off', plan: 'accepted' }, item: { issue: '#1' },
+    api: {
+      // The mechanical preview must keep both steps when the plan links to the original issue.
+      refinePlanIssues: undefined,
+      planIssueProgress: undefined,
+      readDoc: async () => ({ status: 'accepted', source: { file: 'plan.md', markdown } }),
+    },
+  });
   await open(app, 'plan');
-  assert.equal(primaries(app).length, 0, `primary buttons: ${primaries(app).length}`);
-  assert.equal(editorMarkup(app).includes('data-testid="doc-last-stage"'), true, 'no last-stage message');
+  assert.doesNotMatch(editorMarkup(app), /data-testid="doc-last-stage"/);
+  assert.equal(elementsWith(editorMarkup(app), 'data-testid="signoff-issue"').length, 2);
+  assert.deepEqual(enabledPrimaries(app).map((p) => p.label), ['Create issues']);
+  assert.equal(app.callsTo('createBacklogIssue').length, 0);
 });
 
 // #331 the duplicate trap: the sign-off filed the plan's issues (docs:list gives them, or the sign-off's done state)

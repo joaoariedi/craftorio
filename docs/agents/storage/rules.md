@@ -18,5 +18,5 @@ The rules every change to storage keeps.
   `readRun` object: bump `RUNS_CACHE`.
 - Windows: an open `index.db` locks the workspace folder (EPERM on delete). Tests must call
   `service.shutdown()` (or `store.close()`) before removing a temporary workspace.
-- Settings: `notificationRetentionDays` (0 = keep all), Settings › General › Index › **Rebuild index**
+- Settings: `notificationRetentionDays` (0 = keep all; it also covers the recorded waits, [events.md](events.md)), Settings › General › Index › **Rebuild index**
   (`index:rebuild`, empties the runs cache and lists `runs/` again).

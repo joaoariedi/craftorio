@@ -252,7 +252,13 @@ function createMobileGatesServer({ service, secret, now = Date.now, linkTtlMs = 
         if (!choice) throw new HttpError(400, 'Unknown answer.');
         const feedback = typeof body.feedback === 'string' && body.feedback.trim() ? body.feedback.slice(0, 2000) : undefined;
         if (choice.feedback_required && !feedback) throw new HttpError(400, 'This answer needs a note.');
-        const ok = resolveGate(runId, approvalId, 'value' in choice ? choice.value : choice.id, feedback, device);
+        let ok;
+        try {
+          ok = resolveGate(runId, approvalId, 'value' in choice ? choice.value : choice.id, feedback, device);
+        } catch (e) {
+          if (e.status === 400) throw new HttpError(400, e.message);
+          throw e;
+        }
         if (!ok) throw new HttpError(409, 'This gate is no longer waiting.');
         writeDevices(ws(), readDevices(ws()).map((d) => (d.id === device.id ? { ...d, lastSeen: new Date(now()).toISOString() } : d)));
         sendJson(res, 200, { ok: true });

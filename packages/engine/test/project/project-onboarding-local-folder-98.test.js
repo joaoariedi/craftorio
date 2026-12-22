@@ -157,11 +157,11 @@ test('#98 inspectFolder: a path that does not exist is missing (resolves, never 
   assert.equal(answer?.state, 'missing');
 });
 
-test('#98 inspectFolder: a regular file is unreadable (resolves, never rejects)', async (t) => {
+test('#98 #777 inspectFolder: a regular file is a file, never unreadable (resolves, never rejects)', async (t) => {
   const file = path.join(tmp(t), 'file.txt');
   fs.writeFileSync(file, 'not a folder\n');
   const answer = await loadArea().inspectFolder(file);
-  assert.equal(answer?.state, 'unreadable');
+  assert.equal(answer?.state, 'file');
 });
 
 test('#98 inspectFolder: a file:// URL is read as its folder (plain, empty repository)', async (t) => {

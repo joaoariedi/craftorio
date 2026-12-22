@@ -11,10 +11,8 @@
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
 
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const sidebar = (page) => page.getByRole('navigation');
-const entryName = (name) => new RegExp(`^${escapeRe(name)}(\\s+LAB)?(\\s+(☾\\s+)?\\d+)?(\\s+LAB)?$`); // #215: a lab screen's LAB flag
-const navItem = (page, name) => sidebar(page).getByRole('button', { name: entryName(name) });
+const { eachScreen, railArea } = require('../support/area-menu');
+
 const loginScreen = (page) => page.getByTestId('login-screen');
 const accountChip = (page) => page.getByTestId('account-chip');
 const accountPanel = (page) => page.getByRole('dialog', { name: 'Account', exact: true });
@@ -32,7 +30,7 @@ const oldEntitlement = (active) => ({
 });
 
 async function pushAccountState(e2e, state, shown) {
-  await expect(navItem(e2e.window, 'Home')).toBeVisible({ timeout: 30000 });
+  await expect(railArea(e2e.window, 'Home')).toBeVisible({ timeout: 30000 });
   await expect(async () => {
     await e2e.app.evaluate(({ BrowserWindow }, s) => {
       for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('auth:changed', s);
@@ -76,13 +74,11 @@ Then('the sign-in screen does not mention a trial, a plan or a credit card', asy
 Then('the account chip shows {string} and nothing else', async ({ e2e }, name) => {
   const chip = accountChip(e2e.window);
   await expect(chip).toBeVisible();
-  // the avatar's initial is aria-hidden decoration: the chip's readable text is the name alone
-  await expect(chip).toContainText(name);
+  await expect(chip).toHaveAccessibleName(name);
+  await expect(chip).toHaveAttribute('title', name);
   await expect(chip).not.toContainText(TRIAL_OR_PLAN);
   await expect(chip).not.toContainText(/\bpro\b|account unavailable/i);
-  const text = (await chip.innerText()).replace(/\s+/g, ' ').trim();
-  const initial = name.trim()[0].toUpperCase();
-  expect([name, `${initial} ${name}`, `${initial}${name}`], 'the chip reads the name (after the avatar\'s initial)').toContain(text);
+  expect((await chip.innerText()).trim()).toBe(name.trim()[0].toUpperCase());
 });
 
 When('I open the account chip', async ({ e2e }) => {
@@ -98,22 +94,15 @@ Then('the account panel shows {string} and {string} without a trial or a plan', 
   await expect(panel).not.toContainText(TRIAL_OR_PLAN);
 });
 
-// every screen the menu opens (a group's title only collapses its group: skipped); the whole window's
-// visible text (header, account chip, sidebar, the screen) is read on each
+// every screen the menu opens (#622: each area of the bar, then each screen of its menu); the whole window's
+// visible text (header, account chip, the bar, the menu, the screen) is read on each
 Then('no screen of the menu mentions a trial or a plan', async ({ e2e }) => {
   const page = e2e.window;
   await page.keyboard.press('Escape');
-  const items = [];
-  for (const button of await sidebar(page).getByRole('button').filter({ visible: true }).all()) {
-    if ((await button.getAttribute('aria-expanded')) !== null) continue;
-    // the label alone: a lab screen's aria-hidden "LAB" flag (#215) and a count come on lines of their own
-    items.push((await button.innerText()).split('\n')[0].replace(/\s+\d+$/, '').trim());
-  }
-  expect(items.length, 'the menu has screens').toBeGreaterThan(5);
-  for (const item of items) {
-    await navItem(page, item).click();
-    await expect(navItem(page, 'Home')).toBeVisible();
+  const screens = await eachScreen(page, async (where) => {
+    await expect(railArea(page, 'Home')).toBeVisible();
     const text = await page.evaluate(() => document.body.innerText);
-    expect(text, `the window on "${item}"`).not.toMatch(TRIAL_OR_PLAN);
-  }
+    expect(text, `the window on ${where}`).not.toMatch(TRIAL_OR_PLAN);
+  });
+  expect(screens, 'the menu has screens').toBeGreaterThan(5);
 });

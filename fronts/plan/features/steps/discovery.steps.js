@@ -38,7 +38,7 @@ const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const navItem = (page, name) => page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${escapeRe(name)}(\\s+LAB)?(\\s+\\d+)?(\\s+LAB)?$`) }); // #215: a lab screen's LAB flag
+const { openScreen } = require('../../../../features/support/area-menu');
 const inboxCard = (page, title) => page.getByTestId('inbox-list').getByTestId('inbox-card').filter({ hasText: title });
 const board = (page) => page.getByTestId('discovery-board');
 const columnKey = (title) => title.toLowerCase();
@@ -51,7 +51,7 @@ const confirmModal = (page) => page.getByTestId('confirm-modal');
 
 // capture an idea in the Inbox, open it and accept it (it leaves the Inbox for Discovery > Triage)
 async function acceptIdea(page, title) {
-  await navItem(page, 'Inbox').click();
+  await openScreen(page, 'Inbox'); // #622: its area (Plan), then the screen
   await page.getByTestId('inbox-capture-title').fill(title);
   const box = page.getByTestId('inbox-capture-text');
   await box.fill(`Notes about ${title}`);
@@ -80,7 +80,7 @@ Given('the Discovery column {string} holds {int} cards and {string} waits in Tri
   const page = e2e.window;
   const titles = Array.from({ length: n }, (_, i) => `Idea ${i + 1} in ${colTitle}`);
   for (const title of [...titles, extra]) await acceptIdea(page, title);
-  await navItem(page, 'Discovery').click();
+  await openScreen(page, 'Discovery');
   await expect(board(page)).toBeVisible();
   // up to the limit: no confirm on the way
   for (const title of titles) {

@@ -10,6 +10,7 @@
 //   screenChecks({ modified, original, screen }) both checks of one screen, baselines from the original
 //   issueMockups(text, folder)                   the mockups an issue embeds or links (#670), [{ file, ref }]
 //                                                (#303 folder: the documents folder, docs/work by default)
+//   mockupLinks(text, folder)                    only the ones it links, every link once (#938), [{ file, ref }]
 //   mockupFindings(comparison, { screen, mockup }) the ui_reviewer's screenshot-vs-mockup differences (#670)
 //   checksPath(png), readChecks(png)             the `<name>.<side>.checks.json` the pass writes
 'use strict';
@@ -99,6 +100,32 @@ function screenChecks({ modified = {}, original = null, screen = '' } = {}) {
 const MOCKUP_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.html'];
 const MOCKUP_FILE = new RegExp(`(?:${MOCKUP_EXTENSIONS.map((e) => `\\${e}`).join('|')})$`, 'i');
 const fileOf = (ref) => String(ref || '').split(/[?#]/)[0].split(/[\\/]/).pop();
+// #938: a link's text with its escaped brackets, and the pinned links the plan-to-issues service writes: an HTML file
+// at a commit is a mockup wherever it lives (GitHub's copied permalink of a source file has no `?raw=true`)
+const MOCKUP_LINK = /!?\[((?:\\[[\]\\]|\\(?![[\]\\])|[^\]\\])*)\]\(([^)\s]+)[^)]*\)/g;
+const PINNED = /\/blob\/[0-9a-f]{40,64}\/[^?#]+\?raw=true$|\/-\/raw\/[0-9a-f]{40,64}\/|\?at=[0-9a-f]{40,64}$/i;
+
+// whether `file`, linked or named at `ref`, is a mockup. #361: an HTML mockup is one of the spec's files (under `dir`,
+// the documents folder), or a frozen design frame under the documents repository's assets/issues/ (a link to it, e.g.
+// raw.githubusercontent.com/<owner>/<docs>/main/assets/issues/x/C1.dc.html), #938 or pinned to a commit
+function isMockup(file, ref, dir) {
+  if (!file || !MOCKUP_FILE.test(file)) return false;
+  return !/\.html$/i.test(file) || new RegExp(`(?<!\\w)${dir}/`).test(ref)
+    || /(?:^|\/)assets\/issues\/[\w.-]+\/[\w.-]+\.html$/i.test(ref.split(/[?#]/)[0]) || PINNED.test(ref);
+}
+const folderPattern = (folder) => escapeRegExp(String(folder || 'docs/work').replace(/^\/+|\/+$/g, ''));
+
+// #938: every mockup a text links, each link once ([{ file, ref }]): two images with one name are two
+function mockupLinks(text, folder = 'docs/work') {
+  const dir = folderPattern(folder);
+  const out = new Map();
+  for (const m of String(text || '').matchAll(MOCKUP_LINK)) {
+    const alt = m[1].replace(/\\([[\]\\])/g, '$1').trim();
+    const file = MOCKUP_FILE.test(alt) ? alt.split(/[\\/]/).pop() : fileOf(m[2]);
+    if (isMockup(file, m[2], dir) && !out.has(m[2])) out.set(m[2], { file, ref: m[2] });
+  }
+  return [...out.values()];
+}
 
 // #670: the mockups an issue's text embeds or links: `![mock-1.jpg](url)`, `[mock-1.jpg](url)` and
 // the spec's own files (`<folder>/<item>/mock-1.jpg`) → [{ file, ref }] (ref: the url or the
@@ -106,21 +133,11 @@ const fileOf = (ref) => String(ref || '').split(/[?#]/)[0].split(/[\\/]/).pop();
 // mockup is one of the spec's files: a link to an outside page (`[guide](https://site/page.html)`) is not.
 // #303 `folder`: the documents folder (docs/work, or `intents` in a separate documents repository)
 function issueMockups(text, folder = 'docs/work') {
-  const dir = escapeRegExp(String(folder || 'docs/work').replace(/^\/+|\/+$/g, ''));
+  const dir = folderPattern(folder);
   const out = new Map();
-  const add = (file, ref) => {
-    if (!file || !MOCKUP_FILE.test(file) || out.has(file)) return;
-    // #361: an HTML mockup is one of the spec's files, or a frozen design frame under the documents
-    // repository's assets/issues/ (a link to it, e.g. raw.githubusercontent.com/<owner>/<docs>/main/assets/issues/x/C1.dc.html)
-    if (/\.html$/i.test(file) && !new RegExp(`(?<!\\w)${dir}/`).test(ref) && !/(?:^|\/)assets\/issues\/[\w.-]+\/[\w.-]+\.html$/i.test(ref.split(/[?#]/)[0])) return;
-    out.set(file, { file, ref });
-  };
-  const s = String(text || '');
-  for (const m of s.matchAll(/!?\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g)) {
-    const alt = m[1].trim();
-    add(MOCKUP_FILE.test(alt) ? fileOf(alt) : fileOf(m[2]), m[2]);
-  }
-  for (const m of s.matchAll(new RegExp(`(?<!\\w)${dir}/[\\w./-]+`, 'g'))) add(fileOf(m[0]), m[0]);
+  const add = (file, ref) => { if (!out.has(file) && isMockup(file, ref, dir)) out.set(file, { file, ref }); };
+  for (const { file, ref } of mockupLinks(text, folder)) add(file, ref);
+  for (const m of String(text || '').matchAll(new RegExp(`(?<!\\w)${dir}/[\\w./-]+`, 'g'))) add(fileOf(m[0]), m[0]);
   return [...out.values()];
 }
 
@@ -159,6 +176,7 @@ module.exports = {
   issueMockups,
   MOCKUP_EXTENSIONS,
   mockupFindings,
+  mockupLinks,
   nativeControlFindings,
   readChecks,
   screenChecks,

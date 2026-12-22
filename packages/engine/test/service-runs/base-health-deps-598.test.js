@@ -186,15 +186,19 @@ test('#598 an install that fails ends the check in error before the suite; lastG
   const { ws, project, notices, area } = await setup(t, repo.dir);
   assert.equal((await area.afterBaseMerge(run(project), { base: 'main' })).status, 'green');
 
-  // package.json asks for a package the lockfile lacks: `npm ci` refuses before any download
-  const broken = repo.commit('out of sync', {
-    'package.json': { ...repo.rootPkg, dependencies: { 'left-pad': '1.3.0' } },
+  // package.json asks for a tarball that does not exist: `npm ci` refuses the out-of-sync lockfile and the install
+  // without it (#869) fails before any download
+  const broken = repo.commit('missing tarball', {
+    'package.json': { ...repo.rootPkg, dependencies: { 'left-pad': 'file:./vendor/left-pad-1.3.0.tgz' } },
     'check.js': "console.log('the suite ran');\n",
   });
   const { result: r } = await captureLog(() => area.afterBaseMerge(run(project), { base: 'main' }));
   assert.equal(r.status, 'error');
   assert.equal(r.commit, broken);
   assert.match(String(r.error), /install|dependenc/i, `the reason names the install: ${r.error}`);
+  // #869: the install's own reason, never npm's log-path line
+  assert.match(String(r.error), /ENOENT/, `the reason says why: ${r.error}`);
+  assert.doesNotMatch(String(r.error), /A complete log of this run/);
   let log = '';
   try { log = fs.readFileSync(loadHealth().baseCheckLog(ws.root, project.id), 'utf8'); } catch { /* no log */ }
   assert.doesNotMatch(log, /the suite ran/, 'the suite did not run');

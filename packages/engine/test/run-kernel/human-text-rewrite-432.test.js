@@ -23,6 +23,7 @@ function fakeRun(answers) {
     mockSequences: {},
     gateImages: [],
     pausing: false,
+    abort: new AbortController(), // the constructor's: runAgentStep starts no turn once it is aborted (#657)
     prepareRunBranch: async () => {},
     loadSkills: () => [],
     skillNames: () => [],

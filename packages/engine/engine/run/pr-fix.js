@@ -13,6 +13,7 @@ const fs = require('fs');
 // (packages/shared/pr-card.js FIX_ROUNDS, one value for the UI and the engine; domains/run/run-pr.js re-exports it)
 const { FIX_ROUNDS: MAX_FIX_ROUNDS } = require('@craftorio/shared/pr-card');
 const I18n = require('@craftorio/shared/i18n');
+const { oneLine } = require('../gate-summary');
 // #130: the developer step's output (develop, else refactor), as the fragments read it
 const { developerOutput } = require('./templates');
 
@@ -30,34 +31,42 @@ const prFixMethods = {
   prFixFromApp({ prompt = '', ids = [], note = '', by = /** @type {string | null} */ (null), requests = [], onQueued = null } = {}) {
     const target = this.prMonitorTarget();
     if (!target) return { queued: false, error: 'the run is not waiting in its PR monitor' };
+    // #613: a monitor that sends no fix to an agent (the release's wait_approval: the team fixes its own PR)
+    const monitor = this.wf?.steps?.find((/** @type {any} */ s) => s.id === target.stepId);
+    if (monitor && !(monitor.transitions || []).some((/** @type {any} */ t) => t.delegate)) return { queued: false, error: `the ${target.stepId} step sends no fix to an agent` };
     if (this.prFix || this.prFixAsking) return { queued: false, error: 'a fix is already running' };
     if (!String(prompt).trim()) return { queued: false, error: 'nothing to send' };
     const round = (this.prFixRounds || 0) + 1;
     const ask = { prompt: String(prompt), ids: Array.isArray(ids) ? ids.map(String) : [], note: String(note || ''), by, requests: Array.isArray(requests) ? requests : [] };
-    if (round <= MAX_FIX_ROUNDS) return this.queuePrFix(target, round, ask);
+    if (round - (this.prFixRoundsBack || 0) <= MAX_FIX_ROUNDS) return this.queuePrFix(target, round, ask);
     this.prFixAsking = true;
     const queued = /** @type {(() => void) | null} */ (onQueued);
     const done = (/** @type {any} */ a) => {
       this.prFixAsking = false;
       const now = this.prMonitorTarget();
-      if (a?.answer === 'allow' && now) {
-        this.queuePrFix(now, round, ask);
+      if (['allow', 'correct'].includes(a?.answer) && now) {
+        // #646: "correct it like this": the owner's text goes with the request, and the run gets its rounds back
+        const own = a.answer === 'correct' ? String(a.feedback || '').trim() : '';
+        if (own) Object.assign(this, { prFixRoundsBack: round - 1, prFixTried: [] });
+        this.queuePrFix(now, round, own ? { ...ask, prompt: `${ask.prompt}\n\nThe owner read it and asks you to correct it like this:\n${own}`, note: own } : ask);
         try { if (typeof queued === 'function') queued(); } catch { /* the caller's bookkeeping never stops the round */ }
       } else this.emitEvent('log', { level: 'info', step_id: target.stepId, message: `Fix round ${round} was not sent: the run took ${MAX_FIX_ROUNDS} fix rounds and the owner did not allow another.` });
     };
     Promise.resolve(this.requestApproval({
       id: `${target.stepId}:fix_limit`, raw: true,
       message: `This run already took ${MAX_FIX_ROUNDS} fix rounds from its pull request (the limit is ${MAX_FIX_ROUNDS}).\n\nSend fix round ${round} to the developer anyway, or keep waiting for the merge without more fixes?`,
-      choices: [{ id: 'allow', label: I18n.t('engine.fix_limit_allow', { round }) }, { id: 'stop', label: I18n.t('engine.fix_limit_stop') }],
+      choices: [{ id: 'correct', label: I18n.t('engine.ci_failed_correct'), label_key: 'engine.ci_failed_correct', feedback_required: true }, { id: 'allow', label: I18n.t('engine.fix_limit_allow', { round }) }, { id: 'stop', label: I18n.t('engine.fix_limit_stop') }],
+      feedback: { label: I18n.t('engine.ci_failed_feedback'), label_key: 'engine.ci_failed_feedback' },
       // #438: the gate's fixed shape (run/gate-shape.js)
       shape: {
         what: I18n.t('engine.fix_limit_what', { count: MAX_FIX_ROUNDS }),
         recommend: { option: 'stop', reason: I18n.t('engine.fix_limit_recommend', { count: MAX_FIX_ROUNDS }) },
         options: [
+          { id: 'correct', consequence: I18n.t('engine.fix_limit_correct_help') },
           { id: 'allow', consequence: I18n.t('engine.fix_limit_allow_help', { round }) },
           { id: 'stop', consequence: I18n.t('engine.fix_limit_stop_help') },
         ],
-        details: [String(prompt).trim()].filter(Boolean),
+        details: [...(this.prFixTried || []), String(prompt).trim()].filter(Boolean),
       },
     })).then(done, () => { this.prFixAsking = false; });
     return { queued: false, limit: true, round, error: `the limit of ${MAX_FIX_ROUNDS} fix rounds is reached: the run asks you first` };
@@ -142,6 +151,8 @@ const prFixMethods = {
     const fix = this.prFix;
     this.prFix = null;
     const moved = !!r.head && r.head !== fix.head;
+    // #646: what each round did, for the gate that asks past the limit
+    this.prFixTried = [...(this.prFixTried || []), I18n.t('engine.ci_failed_tried', { n: fix.round, report: oneLine(fix.report || '', 200) || '?' })];
     const ev = { step_id: step.id, url: base.url, round: fix.round, ids: fix.ids, note: fix.note, requests: fix.requests, ...(fix.tokens ? { tokens: fix.tokens } : {}) };
     if (moved || (this.machine.simulated && !/^the fix could not run/.test(fix.report || ''))) {
       this.emitEvent('pr.fix', { ...ev, status: 'fixed', commit: r.head || null });

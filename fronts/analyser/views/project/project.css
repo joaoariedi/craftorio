@@ -190,9 +190,13 @@ table.arch-hotspots .arch-cochange { max-width: 220px; }
 .wow-proposed .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wow-drawer .drawer-foot .btn.block + .btn.block { margin-top: 8px; }
 
-/* the project screen's tabs (project.js): a tab's count, the Summary's cards (project-summary.js), the Code tab's
-   switch, the Quality tab's problem / proposal and folded git numbers, the Settings tab's Ways of working */
-.pv-tab-count { margin-left: 6px; }
+/* a project's screens (project.js): the compact select, the Summary's cards (project-summary.js), the Code screen's
+   switch, Quality's problem / proposal and folded git numbers, the settings' Ways of working */
+/* #985: the sidebar's items in a select, only while the sidebar is collapsed */
+#project-nav { display: none; margin-bottom: 16px; }
+.shell.menu-collapsed #project-nav { display: block; }
+#project-nav select { width: 280px; max-width: 100%; }
+#project-nav select:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .pv-sum-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
 .pv-sum-wide { grid-column: span 2; display: grid; min-width: 0; }
 @media (max-width: 760px) { .pv-sum-wide { grid-column: auto; } }
@@ -278,7 +282,7 @@ table.arch-hotspots .arch-cochange { max-width: 220px; }
 .psec-tool-act { display: flex; justify-content: flex-end; gap: 6px; }
 .psec-dim { color: var(--muted); }
 .badge.psec-soon { color: var(--purple); }
-.badge.psec-failed, .badge.psec-count-high { color: var(--red); }
+.badge.psec-failed { color: var(--red); }
 .psec-findings { padding: 0; gap: 0; }
 .psec-filters { gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .psec-filters select { width: 176px; min-width: 0; }

@@ -3,7 +3,8 @@
 // CLAUDE.md together with the checkout's settings (`--setting-sources ''`, #468), so the engine composes
 // them and the adapter passes the file (packages/engine/engine/run/sessions.js sessionInstructions,
 // docs/agents/capabilities.md). `instructionsRoot`: the repository folder an agent works in;
-// `composeInstructions`: its CLAUDE.md with the imports inside the repository, or its AGENTS.md.
+// `composeInstructions`: CLAUDE.md with repository-local imports, or AGENTS.md, from the root and
+// the folders of the run's Expected files (#726).
 // Every file is checked by its real path: nothing outside the repository is read. `instructionsExcludes`:
 // the workspace's own instruction files, which no Claude agent of a run loads (#43).
 
@@ -20,6 +21,7 @@ const {
 const ROOT_FILES = ['CLAUDE.md', 'AGENTS.md'];
 // Claude Code's own limit on imports that import
 const MAX_HOPS = 5;
+const NESTED_BYTES = 32 * 1024;
 
 /**
  * The first of `roots` that holds `dir`; null in the run folder (or with no root): an agent there works on
@@ -58,36 +60,66 @@ function importsOf(text) {
   return [...prose.matchAll(/(?:^|\s)@((?:[^\s\\]|\\.)+)/g)].map((m) => m[1].replace(/\\ /g, ' ')).filter((p) => p.length <= MAX_IMPORT);
 }
 
+/** @param {string} top @param {string[]} expectedPaths */
+function instructionFolders(top, expectedPaths) {
+  const folders = new Map();
+  for (const entry of expectedPaths) {
+    const parent = entry.endsWith('/') ? entry : path.dirname(entry);
+    const relative = path.relative(top, path.resolve(top, parent));
+    if (!relative || path.isAbsolute(relative) || relative.split(path.sep)[0] === '..') continue;
+    const segments = relative.split(path.sep);
+    segments.forEach((_, index) => folders.set(segments.slice(0, index + 1).join(path.sep), index + 1));
+  }
+  return [...folders.keys()].sort((a, b) => folders.get(a) - folders.get(b));
+}
+
 /**
  * @param {string} root the repository's folder
- * @returns {{ files: string[], text: string, refused: string[] }} files: what was read, by its path in the
+ * @param {string[]} [expectedPaths] repository-relative paths from the run's Expected files
+ * @returns {{ files: string[], text: string, refused: string[], overCap?: string[] }} files: what was read, by its path in the
  *   repository; refused: the imports (and root files) that leave it, as `<file>: @<import>`
  */
-function composeInstructions(root) {
+function composeInstructions(root, expectedPaths = []) {
   const top = canonicalPath(root);
   const files = [];
   const parts = [];
   const refused = [];
+  const overCap = [];
   const seen = new Set();
+  let remaining = Infinity; // the budget applies only after the root and its imports
 
   // the file's real path when it is a file of the repository; 'outside' when it leaves it; else null
   const inRepository = (file) => {
     const real = canonicalPath(file);
-    if (!isUnder(top, real) || path.relative(top, real).split(path.sep)[0] === '.git') return 'outside';
+    if (!isUnder(top, real) || path.relative(top, real).toLowerCase().split(path.sep).includes('.git')) return 'outside';
     try { return fs.statSync(real).isFile() ? real : null; } catch { return null; }
   };
 
   const load = (real, hops) => {
-    if (seen.has(real)) return;
-    seen.add(real);
-    let text;
-    try { text = fs.readFileSync(real, 'utf8').replace(/^﻿/, ''); } catch { return; }
-    if (text.includes('\0')) return; // not a text file
+    if (seen.has(real)) return true;
     const rel = path.relative(top, real).replace(/\\/g, '/');
+    let text;
+    try {
+      const size = remaining === Infinity ? 0 : fs.statSync(real).size;
+      if (size > remaining) {
+        overCap.push(rel);
+        seen.add(real);
+        return true;
+      }
+      text = fs.readFileSync(real, 'utf8').replace(/^﻿/, '');
+      if (text.includes('\0')) return false; // not a text file
+      const bytes = Math.max(size, Buffer.byteLength(text));
+      if (bytes > remaining) {
+        overCap.push(rel);
+        seen.add(real);
+        return true;
+      }
+      remaining -= bytes;
+    } catch { return false; }
+    seen.add(real);
     files.push(rel);
     parts.push(`Contents of ${rel}:\n\n${text.trim()}`);
-    if (hops >= MAX_HOPS) return;
-    for (const target of importsOf(text)) {
+    for (const target of hops < MAX_HOPS ? importsOf(text) : []) {
       // "@docs/rules.md." at the end of a sentence
       const names = [...new Set([target, target.replace(/[.,;:!?)]+$/, '')])].filter(Boolean);
       for (const name of names) {
@@ -99,16 +131,22 @@ function composeInstructions(root) {
         break;
       }
     }
+    return true;
   };
 
-  for (const name of ROOT_FILES) {
-    const found = inRepository(path.join(top, name));
-    if (found === 'outside') refused.push(name);
-    else if (found) load(found, 0);
-    if (files.length) break;
-  }
+  const loadFolder = (folder) => {
+    for (const name of ROOT_FILES) {
+      const relative = path.join(folder, name);
+      const found = inRepository(path.join(top, relative));
+      if (found === 'outside') refused.push(relative.split(path.sep).join('/'));
+      else if (found && load(found, 0)) break;
+    }
+  };
+  loadFolder('');
+  remaining = NESTED_BYTES;
+  for (const folder of instructionFolders(top, expectedPaths)) loadFolder(folder);
   const text = files.length ? `The instructions of the repository you work in (its ${files.join(', ')}):\n\n${parts.join('\n\n---\n\n')}\n` : '';
-  return { files, text, refused };
+  return { files, text, refused, ...(overCap.length ? { overCap } : {}) };
 }
 
 /**

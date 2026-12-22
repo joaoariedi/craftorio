@@ -9,10 +9,19 @@
 // answers a human gate and never prescribes code fixes (skill: run-supervisor). An update whose
 // first line is "FLAG: ..." raises a desktop notification. The watch stops when the run ends or
 // when it is turned off; its cost is the sum of its turns. Simulated runs use the mock provider.
+// #896: the conversation stays on the provider account that opened it: on another one it starts again from
+// the run's report.
+// #914: with Accounts v2 on, each turn is a guarded call (packages/engine/domains/accounts/support-turn.js) on the account of
+// the run in progress, never on another one. A run that gives none: the conversation keeps its own account, and a new one
+// starts from the run's report and a note of the last messages. A refused turn is a system message.
 // Messages are pushed on `supervisor:watch` and appended to supervisor/watch.jsonl in the run folder.
 
 const fs = require('fs');
 const path = require('path');
+const {
+  handoffNote,
+  supportTurn,
+} =require('@craftorio/engine/domains/accounts/support-turn');
 const supervisor = require('@craftorio/engine/domains/supervisor/supervisor');
 const registry = require('@craftorio/shared/providers');
 const Language = require('@craftorio/shared/language');
@@ -22,6 +31,8 @@ const DEFAULTS = { provider: registry.resolve('claude-opus-5-5').type, model: 'c
 const BATCH_MS = 20e3;
 // events that do not wait for the batch window
 const URGENT = new Set(['approval.requested', 'budget.exceeded', 'limit.exceeded', 'workflow.finished']);
+// #914: who wrote the messages a handoff note keeps
+const SPEAKERS = { supervisor: 'Supervisor', user: 'Person' };
 const FLAG = /^\s*\**FLAG:?\**:?\s*(.+)$/i;
 
 function watchLine(ev) {
@@ -75,30 +86,46 @@ function createWatches({ events, liveRun, runFolder, workflowDirs, skillsDirs, r
       fs.appendFileSync(path.join(w.runDir, 'supervisor', 'watch.jsonl'), `${JSON.stringify(m)}\n`);
     } catch { /* the transcript is a convenience */ }
     publish(w, m);
+    return m;
   }
   const publish = (w, message = null) => events.emit('supervisor:watch', { runId: w.runId, message, watch: { ...publicState(w), messages: undefined } });
 
-  function prompt(w, body) {
+  function prompt(w, body, resumed = !!w.sessionId, note = '') {
     // every turn starts with the [Language] line, so a change applies from the next one (#327);
     // a new conversation (first turn, or a provider that cannot resume) gets the rules and the report
     const line = Language.languageLine({ language: language() });
-    if (w.sessionId) return `${line}\n\n${body}`;
+    if (resumed) return `${line}\n\n${body}`;
     const { resolveSkill, skillPrompt } = require('@craftorio/engine/domains/agents/skills');
     const skill = resolveSkill(skillsDirs(), 'run-supervisor');
-    return [skillPrompt(skill), line, RULES, supervisor.runReport(w.runDir, { workflowsDir: workflowDirs() }), body].join('\n\n');
+    return [skillPrompt(skill), line, RULES, supervisor.runReport(w.runDir, { workflowsDir: workflowDirs() }), note, body].filter(Boolean).join('\n\n');
   }
   const newEvents = (w) => (w.pending.length ? `New events in the run:\n${w.pending.join('\n')}` : '');
 
-  async function turn(w, text) {
-    const { runTurn } = require('@craftorio/engine/engine/providers');
+  // asked: the message this turn answers, null for an update
+  async function turn(w, body, asked) {
+    const providers = require('@craftorio/engine/engine/providers');
     const { render } = require('@craftorio/engine/engine/workflow');
     w.abort = new AbortController();
-    const res = await runTurn({
-      provider: w.providerCfg, model: w.mock ? 'simulated' : w.model, effort: w.effort || undefined, providerSessionId: w.sessionId,
-      prompt: text, cwd: w.runDir, extraArgs: w.extraArgs, timeoutMs: 10 * 60e3, signal: w.abort.signal, render,
-      hint: { stepId: 'supervisor-watch', visit: 1, agent: 'supervisor' }, onItem: () => {},
+    const { signal } = w.abort;
+    const model = w.mock ? 'simulated' : w.model;
+    let account = null;
+    let accountId = null;
+    const res = await supportTurn({ type: w.providerCfg.type, model, runId: w.runId, accountId: w.accountId, signal }, ({ account: own, options }) => {
+      // #914: a session opened with Accounts v2 on has the account's id, the other its name in Settings
+      accountId = own?.id ?? null;
+      account = own ? null : providers.turnAccountName(w.providerCfg.type);
+      if (w.accountId !== accountId || (w.account || null) !== account) w.sessionId = null;
+      const said = own ? w.messages.filter((m) => SPEAKERS[m.role] && m !== asked && !w.questions.includes(m)) : [];
+      const note = handoffNote(said, (m) => SPEAKERS[m.role]);
+      return providers.runTurn({
+        provider: w.providerCfg, model, effort: w.effort || undefined, providerSessionId: w.sessionId,
+        sessionAccount: account, freshPrompt: () => prompt(w, body, false), prompt: prompt(w, body, !!w.sessionId, note), cwd: w.runDir, extraArgs: w.extraArgs, timeoutMs: 10 * 60e3, signal, render,
+        hint: { stepId: 'supervisor-watch', visit: 1, agent: 'supervisor' }, onItem: () => {}, ...options,
+      });
     });
     if (w.providerCfg.type === 'mock' || w.providerCfg.resume_args) w.sessionId = res.providerSessionId || w.sessionId;
+    w.account = res.account ?? account;
+    w.accountId = accountId;
     return res;
   }
 
@@ -106,9 +133,10 @@ function createWatches({ events, liveRun, runFolder, workflowDirs, skillsDirs, r
   async function pump(w) {
     if (w.busy || !w.on) return;
     let body;
+    let asked = null;
     if (w.questions.length) {
-      const q = w.questions.shift();
-      body = [newEvents(w), `The person asks: ${q}\nAnswer from the run's events, sessions and step outputs (read what you need), briefly.`].filter(Boolean).join('\n\n');
+      asked = w.questions.shift();
+      body = [newEvents(w), `The person asks: ${asked.text}\nAnswer from the run's events, sessions and step outputs (read what you need), briefly.`].filter(Boolean).join('\n\n');
     } else if (w.due && (w.pending.length || w.greet)) {
       body = w.greet && !w.pending.length
         ? 'The person just started watching. Say in a few sentences where the run is now, whether it looks right, and what comes next.'
@@ -125,7 +153,7 @@ function createWatches({ events, liveRun, runFolder, workflowDirs, skillsDirs, r
     w.busy = true;
     publish(w);
     try {
-      const res = await turn(w, prompt(w, body));
+      const res = await turn(w, body, asked);
       w.costUsd += res.costUsd || 0;
       const text = String(res.text || '').trim();
       const flag = text.split('\n')[0].match(FLAG)?.[1]?.trim() || null;
@@ -197,6 +225,8 @@ function createWatches({ events, liveRun, runFolder, workflowDirs, skillsDirs, r
         on: true, busy: false, finished: false, greet: true, due: true, pending: [], questions: [], timer: null, abort: null,
         // the same conversation when the model and provider did not change
         sessionId: w && w.model === model && w.provider === type ? w.sessionId : null,
+        account: w?.account || null,
+        accountId: w?.accountId || null,
         costUsd: previous.costUsd || 0, messages: previous.messages || [],
       };
       watches.set(runId, w);
@@ -216,8 +246,7 @@ function createWatches({ events, liveRun, runFolder, workflowDirs, skillsDirs, r
       const q = String(question || '').trim();
       if (!q) throw new Error('Type a question.');
       if (!w?.on) throw new Error('The watch is off: turn it on to ask the supervisor about this run.');
-      post(w, { role: 'user', text: q });
-      w.questions.push(q);
+      w.questions.push(post(w, { role: 'user', text: q }));
       pump(w);
       return publicState(w);
     },

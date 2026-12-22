@@ -17,7 +17,7 @@ Feature: Live updates from the engine
   # - the gate card (data-testid="run-gate", data-approval, data-run) stays in view once answered and
   #   says "Answered …" with no enabled choice; a gate answered elsewhere says "already answered at
   #   <HH:MM>" on the card, with no error toast or alert;
-  # - the sidebar's waiting-gates badge (today #nav-run-gates) gets data-testid="nav-run-gates";
+  # - the sidebar's pinned decision entries reflect unanswered gates;
   # - the shell's connection indicator is data-testid="connection-status", reading
   #   "Disconnected, reconnecting…" while the pushed channel is down, hidden otherwise (no dialog).
   # #777: the run is a feature run (features/support/workflows.js) with Validation "Validated", so it
@@ -36,7 +36,7 @@ Feature: Live updates from the engine
     When the browser stops receiving live updates from the engine
     And I answer the gate card with its first choice
     Then the gate card shows the gate answered
-    And the sidebar's waiting-gates badge counts one gate less
+    And the sidebar shows one less run waiting at a gate
     And the run's entry in the sidebar is no longer waiting at a gate
 
   # #603 "Answering a gate already answered elsewhere says when it was answered, not an error" (was

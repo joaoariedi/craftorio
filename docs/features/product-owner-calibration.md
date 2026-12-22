@@ -59,6 +59,29 @@ cost badge with these choices; you can still change the item's inputs. Each plan
 steps ("Planned for Speed · Economy") and the plan's estimated total. For one question: the Cost chip
 next to the calibration chip, or "plan this one cheap" in the question.
 
+**What it reads** (#307): every open issue of the backlog, whatever its size. The issues you attached
+come in full; the others bring their text while it fits, the ones in the roadmap first, then high
+impact, then the most recently updated. The rest are listed on one line each (number, type,
+complexity, impact, area, epic, roadmap stage and title), and the Product Owner opens the text of any
+of them when the answer needs it.
+
+**Issue writing model** (#885): the model and effort that write a project's issues, in the drawer's
+settings panel. It is saved on the project (`issueModel: { model, effort }` in
+`<workspace>/projects/<id>.json`); a project without one uses the `issueModel` of
+`<workspace>/agents/product-owner.json` (no screen edits that one), and with neither it is
+`claude-opus-5-5` at high effort. It runs Register an issue, a question that turns a spec
+(`docs/work/<item>`) into issues, the issues a discovery card becomes and the refresh of a stale issue
+before its run. Every other answer keeps the Product Owner's own model. The drawer plans and registers
+in one box: the first message of a new issue typed there runs on the Product Owner's model, because the
+intent is known only from its answer; Register an issue and every message after the draft use the issue
+writing model.
+
+The trade-off is cost and quota against the quality of the issue. On 2026-12-14 two real issues on Fable
+5.2 cost US$ 2.82 and US$ 3.08, and on a Claude subscription Fable has its own weekly quota. The panel
+shows an estimate per issue beside each model: Fable's is that measurement; the others are scaled by the
+assumed price factors of `packages/shared/mockup-model.js`, not measured. Each issue reply shows the
+model it ran on and its cost, also recorded in `<workspace>/backlog/product-owner.usage.jsonl`.
+
 **Screenshots on or off** (`screenshots` input of both development workflows, #205): `all` (the
 default: as before), `changed` (only the screens the issue changes, original and modified) or `off`
 (no `developer_screenshots` step, no `npm run screenshot` by the test or evidence agents: the evidence

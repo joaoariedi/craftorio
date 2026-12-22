@@ -1,5 +1,5 @@
 // #389 acceptance: first paint first. The window draws Home from the index before the slow reads;
-// the top bar's usage and Home's 24/7 occupancy load after the first paint and show a loading state
+// the top bar's usage and the header's 24/7 occupancy load after the first paint and show a loading state
 // meanwhile. Through the page (test/renderer-app-harness.js): a fake window.api whose usage and
 // occupancy answers the test holds back, the markup Home writes into #home-body, the page's api calls.
 //
@@ -8,7 +8,7 @@
 //     the usage (api.getUsage): the usage is asked after the first paint, never ahead of it;
 //   - Home's overview (data-testid="home-flow-strip", "home-needs-you", "home-today") is drawn while
 //     api.getUsage and api.getOccupancy have not answered;
-//   - Home's "24/7 occupancy" stat carries data-testid="home-occupancy" and aria-busy="true" while
+//   - The header's "24/7 occupancy" chip carries data-testid="occupancy-chip" and aria-busy="true" while
 //     api.getOccupancy has not answered; once it answers, aria-busy="true" is gone and the value shows;
 //   - the top bar's usage widget (#usage-widget) has the attribute aria-busy="true" while api.getUsage
 //     has not answered, and not once it answered.
@@ -39,8 +39,7 @@ async function home(api = {}) {
   await app.settle(30);
   return app;
 }
-// the overview: #home-body and, since the Home redesign (2026-11-28), "Last 24 hours" in its own box (#home-last24)
-const body = (app) => String(app.el('#home-body').innerHTML || '') + String(app.el('#home-last24').innerHTML || '');
+const body = (app) => String(app.el('#home-body').innerHTML || '');
 const order = (app, name) => app.apiCalls.findIndex(([n]) => n === name);
 
 test('init asks for the workspace and the first data before the usage (#389)', async () => {
@@ -65,18 +64,18 @@ test('Home draws its overview while the usage and the occupancy have not answere
   assert.match(html, /data-testid="home-today"/, '"Today" is drawn');
 });
 
-test('Home\'s 24/7 occupancy shows a loading state until the occupancy answers (#389)', async () => {
+test('the top bar 24/7 occupancy chip is busy until occupancy answers (#389)', async () => {
   const occupancy = deferred();
   const app = await home({ getUsage: async () => USAGE, getOccupancy: () => occupancy.promise });
-  const stat = () => (/<[^>]*data-testid="home-occupancy"[^>]*>/.exec(body(app)) || [])[0] || '';
-  assert.ok(stat(), 'Home draws the occupancy stat (data-testid="home-occupancy") before it answers');
-  assert.match(stat(), /aria-busy="true"/, 'the occupancy stat is busy while it loads');
+  const chip = app.el('#occupancy-chip');
+  assert.equal(chip.getAttribute('aria-busy'), 'true');
+  assert.equal(chip.classList.contains('hidden'), false);
 
   occupancy.resolve(OCCUPANCY);
   await app.settle(30);
-  assert.ok(stat(), 'the occupancy stat is still there');
-  assert.doesNotMatch(stat(), /aria-busy="true"/, 'no longer busy once the occupancy answered');
-  assert.match(body(app), /42%/, 'the occupancy shows');
+  assert.notEqual(chip.getAttribute('aria-busy'), 'true');
+  assert.equal(chip.classList.contains('hidden'), false);
+  assert.match(chip.getAttribute('aria-label') || '', /42%/);
 });
 
 test('the top bar\'s usage widget is busy until the usage answers (#389)', async () => {

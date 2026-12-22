@@ -12,7 +12,8 @@
 // Part 2 (#123):
 // - wake-ups: the service's run events (packages/engine/domains/oracle/oracle-wake.js) wake it in batches; a run of this
 //   workspace seen in progress in another app process wakes it too (checked every minute). A
-//   simulated batch (every run in it simulated, or simulation only) gets the simulated Oracle.
+//   simulated batch (every run in it simulated, or simulation only) gets the simulated Oracle, but in an
+//   Oracle drill (#535, engine/simulation.js oracleDrill): the real one answers, all else stays simulated.
 // - actions: its cards (packages/engine/domains/oracle/oracle-actions.js) run here with the app's own functions, only from
 //   oracle:act (the owner's "Do it") or under the Night watch. Under CRAFTORIO_SIMULATION_ONLY the
 //   actions that reach outside the workspace (issues, git commits, stopping processes) only preview.
@@ -31,7 +32,8 @@
 //   permissions, content the Oracle read) and logs the night's in the night log; ctx.checkAction and
 //   ctx.restoreAction check a card before it waits and put back an action's backup (the owner's Undo).
 // - #560: a finished code run's review reads its facts here (reviewFacts: the issues by gh/glab, the
-//   commits and changed files by git), never by the model.
+//   commits and changed files by git), never by the model. #689: a project whose backlog was never synced reads
+//   its issues from its own repository; an issue read nowhere carries its `error` (the review says so).
 // - #602: oracleQuestion, the Oracle beside a question (domains/oracle/oracle-question.js: ready answers by text,
 //   a typed one in a short turn with no tool), its cost and time in <oracle dir>/questions.jsonl.
 // - #279: workflow.commit refuses a message that is not a Conventional Commit (engine/conventional-commits.js),
@@ -40,6 +42,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
+const { timedAs } = require('../../engine/blocking');
 const { engineGitEnv, withSafeGit } = require('../../engine/engine-git');
 const conventional = require('../../engine/conventional-commits');
 const actions = require('../../domains/oracle/oracle-actions');
@@ -57,7 +60,6 @@ const roadmaps = require('../../domains/roadmap/roadmap');
 const runs = require('../../domains/run/runs');
 const simulation = require('../../engine/simulation');
 const supervisor = require('../../domains/supervisor/supervisor');
-const usage = require('../../domains/usage/usage');
 const {
   productOwnerWorkflows,
   runDefaultsNow,
@@ -66,19 +68,69 @@ const workspace = require('../../domains/workspace/workspace');
 const { createBridge, mcpCommand } = require('../../domains/supervisor/supervisor-bridge');
 const { createOracleQuestion } = require('../../domains/oracle/oracle-question');
 const { createWake } = require('../../domains/oracle/oracle-wake');
-const { oracleTools } = require('../../domains/oracle/oracle-tools');
+const {
+  latestSuite,
+  openGateIndex,
+  runBase,
+  runWorktree,
+  suiteEntries,
+} = require('../../domains/oracle/oracle-gate-brief');
+const {
+  callTool,
+  gateTools,
+  oracleTools,
+} = require('../../domains/oracle/oracle-tools');
+const { machinePlatformCli } = require('./project-onboarding');
+const { effectiveWorktreeBase } = require('../../engine/base-ref');
+const {
+  cdPrefix,
+  filteredCommand,
+} = require('../../engine/filtered-command');
 const { resolveCommand } = require('../../engine/providers');
 const { stopProcessesIn } = require('../../engine/processes');
+const {
+  prefixed,
+  underFolder,
+} = require('../../engine/suite-command-parts');
+const { filesFor } = require('../../engine/suite-commands');
+const { sameTest } = require('../../engine/suite-failures');
+const { npmTestCommand } = require('../../engine/test-commands');
 const {
   isLocalRef,
   issueKey,
 } = require('@craftorio/shared/roadmap-model');
+const {
+  PLATFORMS,
+  projectPlatform,
+} = require('@craftorio/shared/platforms');
 
 
 const ELSEWHERE_MS = 60e3;
 const DELEGATE_TEXT = 8000;
 const COMMIT_BRANCHES = ['main', 'master'];
 const QUESTIONS_FILE = 'questions.jsonl';
+
+/** #722: simulated import answers exercise local evidence without calling a model or platform CLI. */
+async function simulatedQuestion(prompt, { tools }) {
+  const question = prompt.split('\n').at(-1) || '';
+  let answer = 'Simulated Oracle: no model was called.';
+  if (tools.length && /\bwho works\b/i.test(question)) {
+    const log = await callTool(tools, 'repo_git', { command: 'log', args: ['--all', '--format=%an'] });
+    if (!log.isError && log.text.trim()) {
+      const names = [...new Set(log.text.trim().split('\n'))];
+      answer = 'Contributors in Git history: ' + names.join(', ') + '.';
+    }
+  } else if (tools.length && /\bhow.{0,30}\brun the tests\b/i.test(question)) {
+    const pkg = await callTool(tools, 'repo_read', { path: 'package.json' });
+    if (!pkg.isError) {
+      try {
+        const command = npmTestCommand(JSON.parse(pkg.text));
+        if (command) answer = `Run ${command}.`;
+      } catch { /* no readable test script */ }
+    }
+  }
+  return { text: JSON.stringify({ answer, offer: null }), costUsd: 0 };
+}
 
 const git = (folder, args) => new Promise((resolve, reject) => {
   execFile('git', withSafeGit(['-C', folder, ...args]), { timeout: 30e3, windowsHide: true, env: { ...engineGitEnv(), GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => (err ? reject(new Error(String(stderr || err.message).trim())) : resolve(String(stdout).trim())));
@@ -90,6 +142,41 @@ module.exports = (ctx) => {
   const hooks = {};
   const tools = oracleTools(ctx, hooks);
   const bridge = createBridge({ tools: () => tools });
+  // #714: the gate turn gets only evidence tools, with no action or delegate hooks. #1103: read-only tools scoped
+  // to the gate's run and project (gateTools); one bridge whose scope each gate turn sets (the wake runs its gates
+  // one at a time); each call goes to the turn's audit, a refusal to the run's events too.
+  /** @type {{ runId?: string, approvalId?: string, tools?: any[] }} */
+  let gateScope = {};
+  const gateProject = (runId) => {
+    try { return runs.firstEvent(path.join(ctx.runFolder(runId), 'events.jsonl'))?.project_id || null; } catch { return null; }
+  };
+  // a list field of the gate's project: related_projects (the owner's links), gate_opinions (the specialist steps
+  // whose opinion a gate turn may read)
+  const projectList = (projectId, field) => {
+    try {
+      const list = projectId && projects.readProject(ctx.ws.projects, pid(projectId))?.[field];
+      return Array.isArray(list) ? list.map(String) : [];
+    } catch { return []; }
+  };
+  // a run's Roadmap item and its stage, as stored: no status derivation and no write (the screen's roadmapView may
+  // persist skipped items)
+  const roadmapItem = (projectId, runId) => {
+    const read = roadmaps.readRoadmap(ctx.ws.backlog, pid(projectId));
+    const item = roadmaps.itemOfRun(read, String(runId || ''));
+    const stage = item && (read.stages || []).find((s) => (s.items || []).includes(item));
+    return item ? { stage: stage ? { id: stage.id, name: stage.name || null } : null, item } : null;
+  };
+  const gateToolsBridge = createBridge({ tools: () => {
+    const { runId, approvalId } = gateScope;
+    const projectId = runId ? gateProject(runId) : null;
+    const calls = gateScope.tools;
+    const scope = { runId, projectId, linkedProjects: projectList(projectId, 'related_projects'), opinions: projectList(projectId, 'gate_opinions'), roadmapItem };
+    return gateTools(ctx, { ...scope, audit: (record) => {
+      calls?.push(record);
+      if (record.refused && runId) appendRunEvent(runId, { type: 'oracle.gate_tool', approval_id: approvalId, ...record });
+    } });
+  } });
+  const gateBridge = (scope) => { gateScope = scope || {}; return gateToolsBridge; };
   const oracles = new Map(); // workspace root → its Oracle (the workspace can change)
   const dir = () => ctx.ws.oracle || path.join(ctx.ws.root, 'oracle');
   const simulated = (opts) => !!opts?.mock || simulation.simulationOnly();
@@ -97,7 +184,7 @@ module.exports = (ctx) => {
   const runMock = (runId) => {
     const live = ctx.liveRun(runId);
     if (live) return !!live.mock;
-    try { return !!supervisor.readEvents(ctx.runFolder(runId)).find((e) => e.type === 'workflow.started')?.mock; } catch { return false; }
+    try { return !!runs.firstEvent(path.join(ctx.runFolder(runId), 'events.jsonl'))?.mock; } catch { return false; }
   };
 
   // ---- performing the actions (#123) ---------------------------------------------------------
@@ -112,6 +199,22 @@ module.exports = (ctx) => {
     const platform = data.platform || workspace.readSettings(ctx.ws).backlogPlatform || backlog.DEFAULT_PLATFORM;
     return { id, data, platform, repo: data.repo || p?.repo };
   };
+  // #689: where a run's issue is read for its review: the synced backlog's repository, else (a backlog never
+  // synced: a new user's project) the project's own repository on its platform
+  const reviewTarget = (projectId) => {
+    const id = pid(projectId);
+    if (backlog.readBacklog(ctx.ws.backlog, id)) {
+      const t = issueTarget(projectId);
+      if (!t.repo) throw new Error('the synced backlog names no repository');
+      return t;
+    }
+    let p = null;
+    try { p = projects.readProject(ctx.ws.projects, id); } catch { /* unknown project */ }
+    if (!p) throw new Error(`unknown project ${id || '(none)'}`);
+    const platform = projectPlatform(p)?.id;
+    if (!p.repo || !platform) throw new Error('the project has no repository on GitHub or GitLab');
+    return { id, platform, repo: p.repo };
+  };
   const snapshotRoadmap = (a, projectId) => {
     const file = backupPath(a.id, 'roadmap.json');
     fs.writeFileSync(file, JSON.stringify(roadmaps.readRoadmap(ctx.ws.backlog, pid(projectId)), null, 2));
@@ -125,6 +228,86 @@ module.exports = (ctx) => {
     if (!p?.folder) throw new Error(`Unknown project: ${projectId}`);
     return oracleCheck.runCheck({ folder: p.folder, branch, command, checksDir: path.join(dir(), 'checks'), timeoutMs });
   };
+
+  async function checkGateBase({ runId, files, failures, mock }) {
+    if (mock || runMock(runId)) return { text: 'Simulated run: no base test was executed.' };
+    const runDir = ctx.runFolder(runId);
+    const events = await runs.runEventsAsync(runDir);
+    const wt = runWorktree(runDir, events);
+    const relativeFiles = files.map((file) => file.replaceAll('\\', '/').replace(/^\.\//, ''));
+    const base = await runBase(runDir, events);
+    if (!base || relativeFiles.some((file) =>
+      !/^[\w./@+-]+$/.test(file) || path.posix.isAbsolute(file) || file.split('/').includes('..'))) {
+      return { text: 'The checker needs a saved base and repository-relative test files.' };
+    }
+    const suite = latestSuite(runDir, events);
+    const workDir = path.relative(wt.dir, wt.work_dir || wt.dir);
+    /** @type {{ text: string, ok?: boolean, command?: string|null }[]} */
+    const replies = [];
+    const assigned = new Set();
+    const byFile = new Map();
+    for (const failure of failures.filter((item) => item.file && item.suiteLog)) {
+      const file = failure.file.replaceAll('\\', '/').replace(/^\.\//, '');
+      const logs = byFile.get(file) || new Set();
+      logs.add(failure.suiteLog);
+      byFile.set(file, logs);
+    }
+    const deadline = Date.now() + oracleCheck.QUICK_MS;
+    // Prefer a specific folder for old outputs whose saved failures have no command provenance.
+    const entries = suiteEntries(suite.output).flatMap((entry) => {
+      const cd = cdPrefix(entry.command);
+      const folder = cd ? path.posix.join(entry.folder, cd.dir) : entry.folder;
+      if ([entry.folder, cd?.dir].some((part) => part &&
+        (path.win32.isAbsolute(part) || part.split(/[\\/]/).includes('..')))) return [];
+      return [{ ...entry, folder, command: cd?.rest || entry.command }];
+    }).sort((a, b) => b.folder.length - a.folder.length);
+    for (const entry of entries) {
+      const recorded = relativeFiles.filter((file) => byFile.get(file)?.has(entry.log));
+      const legacy = relativeFiles.filter((file) => !byFile.has(file) && !assigned.has(file));
+      const own = [...underFolder(entry.folder, recorded), ...filesFor(entry, legacy)];
+      if (!own.length) continue;
+      for (const file of own) assigned.add(prefixed(entry.folder, file));
+      const timeoutMs = deadline - Date.now();
+      if (timeoutMs <= 0) { replies.push({ text: 'The base check reached its time limit.' }); break; }
+      try {
+        const result = await oracleCheck.runCheck({
+          folder: wt.repo, branch: base.tip,
+          scope: {
+            folder: path.join(workDir, entry.folder),
+            files: own,
+            commandFor: (present, cwd) => filteredCommand(entry.command, present.map((file) => `./${file}`), cwd),
+          },
+          checksDir: path.join(dir(), 'checks'), timeoutMs,
+        });
+        const reproduced = failures.some((failure) => failure.file && (!failure.suiteLog || failure.suiteLog === entry.log) &&
+          result.parsedFailures.some((other) => sameTest(
+            failure, { ...other, file: prefixed(entry.folder, other.file) }, { exactFile: true },
+          )));
+        const ok = result.timedOut || result.noTests ? undefined : reproduced ? false
+          : result.ok && !result.missingFiles.length ? true : undefined;
+        replies.push({ ...result, ok });
+      } catch (e) {
+        replies.push({ text: String(e.message || e) });
+      }
+    }
+    const unassigned = relativeFiles.filter((file) => !assigned.has(file));
+    const ok = replies.some((reply) => reply.ok === false) ? false
+      : replies.length && !unassigned.length && replies.every((reply) => reply.ok === true) ? true : undefined;
+    const text = replies.map((reply) => reply.text);
+    if (unassigned.length) text.push(`No recorded suite command for: ${unassigned.join(', ')}`);
+    return { command: replies.map((reply) => reply.command).filter(Boolean).join('\n'), text: text.join('\n\n'), ok };
+  }
+
+  const gateOpen = (runId, approvalId) => openGateIndex(runs.runEvents(ctx.runFolder(runId)), approvalId) >= 0;
+
+  function appendRunEvent(runId, event) {
+    const live = ctx.liveRun(runId);
+    if (live) live.emitEvent(event.type, event);
+    else {
+      const saved = { ts: new Date().toISOString(), run_id: runId, ...event };
+      fs.appendFileSync(path.join(ctx.runFolder(runId), 'events.jsonl'), JSON.stringify(saved) + '\n');
+    }
+  }
 
   // the step a retry resumes from (throws when the run cannot be retried)
   const retryStep = ({ runId }) => {
@@ -382,7 +565,7 @@ module.exports = (ctx) => {
       ...productOwnerWorkflows(ctx, p), // #790, #791: the project's workflows, its default and its kinds
       folder: p.folder, agent: agents.readAgent(ctx.ws.agents, agents.PRODUCT_OWNER_ID),
       skillsDirs: [ctx.ws.skills, ctx.BUNDLED_SKILLS_DIR], resolveCommand,
-      budget: sim ? null : usage.budgetBaseline({ runsDir: ctx.ws.runs, settings, extraRuns: ctx.agentUsageRuns() }),
+      budget: sim ? null : () => ctx.monthBudget({ settings }),
       mock: sim, mode, timeZone: settings.timeZone,
       contextGuardRail: settings.contextGuardRail, // #309
       runDefaults: runDefaultsNow(ctx, p), // #785
@@ -468,6 +651,12 @@ module.exports = (ctx) => {
     const p = params && typeof params === 'object' && !Array.isArray(params) ? params : {};
     // the Supervisor's inbox is the build front's (phase 4, #590): an engine that does not serve it says so
     const send = to === 'po' ? ctx.productOwnerRequest : to === 'supervisor' ? ctx.supervisorRequest : null;
+    const ref = `oracle-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const refusal = !send && agentInbox.learningApprovalRefusal(kind);
+    if (refusal) {
+      get().requested({ to, ref, requestKind: kind, projectId, text: refusal, error: true });
+      return { ok: false, text: refusal, costUsd: 0, error: refusal };
+    }
     if (to === 'supervisor' && !send) {
       const error = 'The Supervisor is not served by this engine (the build front is not in its composition).';
       return { ok: false, text: error, costUsd: 0, error };
@@ -476,7 +665,6 @@ module.exports = (ctx) => {
       const error = `Unknown agent: ${to || '(none)'}. request_agent goes to po (the Product Owner: issues, roadmap, queue) or supervisor (the Supervisor: runs, workflows, skills).`;
       return { ok: false, text: error, costUsd: 0, error };
     }
-    const ref = `oracle-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     return send({
       ...(to === 'po' ? { projectId: projectId || p.projectId } : {}),
       kind, params: p, reason, from: 'oracle', ref, byContent: requestedBy === 'content', byModel: true, mock: simulated({ mock }),
@@ -504,22 +692,35 @@ module.exports = (ctx) => {
     const refs = (summary.issues || []).filter((i) => i && i.number != null);
     const copies = projectId ? synced(projectId) : [];
     const issues = [];
-    for (const ref of refs) {
-      const local = isLocalRef(ref);
-      const copy = copies.find((i) => issueKey(i) === issueKey(ref)) || null;
-      let read = null;
-      try {
-        const t = issueTarget(projectId);
-        if (!local && t.repo) read = await backlog.fetchIssue({ platform: t.platform, repo: t.repo, number: Number(ref.number) });
-      } catch { /* the synced copy */ }
-      const i = read || copy || ref;
-      issues.push({ number: Number(ref.number), ...(local ? { local: true } : {}), title: i.title || ref.title || '', state: i.state || 'unknown', body: i.body || '' });
-    }
+    for (const ref of refs) issues.push(await reviewIssue(ref, projectId, copies));
+    return { issues, ...(await reviewRange(runId, summary)) };
+  }
+
+  // One issue of a run's review: read again from the platform, else its synced copy, else the run's own ref
+  async function reviewIssue(ref, projectId, copies) {
+    const local = isLocalRef(ref);
+    const copy = copies.find((i) => issueKey(i) === issueKey(ref)) || null;
+    let read = null;
+    let error = null;
+    try {
+      const t = reviewTarget(projectId);
+      if (!local) read = await backlog.fetchIssue({ platform: t.platform, repo: t.repo, number: Number(ref.number) });
+    } catch (e) { error = String(e?.message || e).split('\n')[0]; /* the synced copy */ }
+    const i = read || copy || ref;
+    // #689: an issue neither read nor synced says why (the review says so, never "no task list")
+    const unread = !local && !read && !copy?.body && error ? { error } : {};
+    return { number: Number(ref.number), ...(local ? { local: true } : {}), title: i.title || ref.title || '', state: i.state || 'unknown', body: i.body || '', ...unread };
+  }
+
+  // A run's own commits and changed files for its review, by git (see reviewFacts)
+  async function reviewRange(runId, summary) {
     const wt = summary.worktree || {};
     const tip = !wt.branch_deleted && wt.branch ? wt.branch : summary.local_merge?.commit;
-    let merged = null;
-    try { merged = supervisor.readEvents(ctx.runFolder(runId)).findLast((e) => e.type === 'worktree.merged' && e.base_commit); } catch { /* no events */ }
-    const from = merged?.base_commit || wt.commit;
+    let events = [];
+    try { events = supervisor.readEvents(ctx.runFolder(runId)); } catch { /* fall back to the summary */ }
+    const merged = events.findLast((e) => e.type === 'worktree.merged' && e.base_commit);
+    const ready = events.find((e) => e.type === 'worktree.ready');
+    const from = merged?.base_commit || effectiveWorktreeBase(events, ready).commit || wt.commit;
     let commits = [];
     let changedFiles = [];
     let rangeRead = false;
@@ -532,7 +733,7 @@ module.exports = (ctx) => {
         rangeRead = true;
       } catch { /* the range could not be read */ }
     }
-    return { issues, commits, changedFiles, rangeRead };
+    return { commits, changedFiles, rangeRead };
   }
 
   // ---- the Oracle of the workspace -------------------------------------------------------------
@@ -541,20 +742,21 @@ module.exports = (ctx) => {
     if (!oracles.has(root)) {
       oracles.set(root, oracle.createOracle({
         dir, tools: () => tools, bridge, mcpCommand: () => mcpCommand(!!ctx.host?.isPackaged, resolveCommand),
-        skillsDirs: () => [ctx.ws.skills, ctx.BUNDLED_SKILLS_DIR], resolveCommand, refuseReal: simulation.refuseReal,
+        createQuestionBridge: (questionTools) => createBridge({ tools: () => questionTools }),
+        skillsDirs: () => [ctx.ws.skills, ctx.BUNDLED_SKILLS_DIR], resolveCommand, refuseReal: simulation.refuseRealOracle,
         agent: () => agents.readAgent(ctx.ws.agents, agents.ORACLE_ID),
         settings: () => workspace.readSettings(ctx.ws),
         // the runs' spend, the Oracle's own days, the Supervisor chat's (#280) and the Product Owner's calls this month
-        budget: () => {
-          const settings = workspace.readSettings(ctx.ws);
-          return usage.budgetBaseline({ runsDir: ctx.ws.runs, settings, extraRuns: ctx.agentUsageRuns() });
-        },
+        budget: () => ctx.monthBudget(),
         perform, restore,
         notify: (n) => ctx.notify?.(notifier.oracleNotice(n)),
         onChange: (m) => ctx.events.emit('oracle:changed', { id: m.id, role: m.role, kind: m.kind || null }),
         // the morning summary (#172): packages/engine/service/channels/nightwatch.js
         onNightEnd: (w) => ctx.events.emit('nightwatch:ended', w),
         reviewFacts,
+        appendRunEvent, gateBridge, gateChecker: checkGateBase, gateOpen,
+        // #782: a question that names a run reads its record
+        runFolder: (runId) => ctx.runFolder(runId),
       }));
     }
     return oracles.get(root);
@@ -563,20 +765,59 @@ module.exports = (ctx) => {
   const oracleService = get;
 
   // ---- wake-ups (#123) ---------------------------------------------------------------------------
+  // whether a wake-up is answered by the simulated Oracle: simulation only, or every run in it simulated;
+  // never in a drill (#535: simulated runs, the real Oracle)
+  const simulatedWake = (allMock) => simulation.oracleSimulated() || (allMock && !simulation.oracleDrill());
   const wake = createWake({
     events: ctx.events,
     settings: () => workspace.readSettings(ctx.ws),
     file: () => path.join(dir(), 'wake.json'),
+    runFolder: (runId) => ctx.runFolder(runId),
+    // #729: the gate's advice the wake-ups write (thinking when it opens, none, failed), in the run's events
+    onAdvice: (runId, approvalId, oracleAdvice) => appendRunEvent(runId, { type: 'oracle.advice', approval_id: approvalId, oracleAdvice }),
+    onGateError: (runId, approvalId, error) => appendRunEvent(runId, {
+      type: 'log', level: 'warn', kind: 'oracle_gate_brief', approval_id: approvalId,
+      message: `Gate briefing failed for ${approvalId}: ${error.message || error}`,
+    }),
+    issuesOf: async (runId) => {
+      const started = runs.firstEvent(path.join(ctx.runFolder(runId), 'events.jsonl'));
+      const issues = started?.issues || (started?.issue ? [started.issue] : []);
+      const copies = started?.project_id ? synced(started.project_id) : [];
+      return Promise.all(issues.map((issue) => started?.issue_tasks?.[issueKey(issue)] || typeof issue.body === 'string'
+        ? issue : reviewIssue(issue, started?.project_id, copies)));
+    },
+    // #1103: the CI runs of a gate's branch (the ci_runs tool's read, each with the SHA it tested) for the gate's
+    // evidence pack; a simulated wake or a run without a project reads none (no platform CLI is called)
+    ciOf: async (runId, branch) => {
+      const projectId = gateProject(runId);
+      if (!projectId || simulatedWake(runMock(runId))) return undefined;
+      const out = await callTool(tools, 'ci_runs', { projectId, ref: branch });
+      return out.isError ? null : JSON.parse(out.text);
+    },
+    // #729: the failure banner's decision (the resume selector's allowed steps), advised by the Oracle; a
+    // simulated wake has none: resumeOptions gives a simulated run the simulated Oracle's advice itself
+    bannerOf: (runId) => {
+      if (simulatedWake(runMock(runId))) return null;
+      const o = ctx.resumeOptions({ runId });
+      if (o.active) return null;
+      const options = o.allowedSteps.map((id) => ({ id, label: id }));
+      const finished = runs.runEvents(ctx.runFolder(runId)).findLast((e) => e.type === 'workflow.finished');
+      return { runId: o.runId, options, level: 2, stoppedAt: o.stoppedAt, failedStep: o.failedStep, suggested: o.suggested, error: finished?.error || '', mock: false };
+    },
     projectOf: (runId) => ctx.liveRun(runId)?.projectId || null,
     projectRunning: (projectId) => roadmaps.readRoadmap(ctx.ws.backlog, projectId).state === 'running',
     // #560: the reviews' runs count in whether the batch is simulated
-    onWake: ({ lines, runIds, notices, reviews = [] }) => (ctx.ws ? get().wake({ lines, runIds, notices, reviews, mock: simulation.simulationOnly() || [...runIds, ...reviews.map((r) => r.runId)].every(runMock) }) : { skipped: 'no-workspace' }),
+    onWake: ({ lines, runIds, notices, reviews = [], gates = [], banners = [] }) => (ctx.ws ? get().wake({
+      lines, runIds, notices, reviews, banners,
+      gates: gates.map((gate) => ({ ...gate, mock: simulatedWake(runMock(gate.runId)) })),
+      mock: simulatedWake([...runIds, ...reviews.map((r) => r.runId)].every(runMock)),
+    }) : { skipped: 'no-workspace' }),
     onChange: () => ctx.events.emit('oracle:changed', { kind: 'wake' }),
     nightWatch: () => !!ctx.ws && actions.watchState(dir(), workspace.readSettings(ctx.ws)).active,
   });
   // #278: Self-healing's findings (packages/engine/service/channels/nightwatch.js) wake the Oracle with their
   // evidence, as lines: one short turn, simulated when every run is → oracle.wake's result
-  const oracleFindings = ({ lines, runIds = [] }) => get().wake({ findings: lines, runIds, mock: simulation.simulationOnly() || (runIds.length > 0 && runIds.every(runMock)) });
+  const oracleFindings = ({ lines, runIds = [] }) => get().wake({ findings: lines, runIds, mock: simulatedWake(runIds.length > 0 && runIds.every(runMock)) });
   // ... in the wake-ups' own scope (settings.oracle.wakeScope): every run but the muted ones, or the
   // runs and roadmaps the Oracle watches; never when wake-ups are off
   const oracleFindingsScope = (runId) => {
@@ -588,16 +829,19 @@ module.exports = (ctx) => {
   };
   // runs of this workspace in progress in another app process (#112): each wakes the Oracle once
   const seenElsewhere = new Set();
-  const elsewhere = setInterval(() => {
+  const elsewhere = setInterval(timedAs('runs of other processes', async () => {
     try {
-      if (!ctx.ws || wake.state().wakeScope === 'off') return;
-      for (const r of runs.listRuns(ctx.ws.runs)) {
+      const { ws } = ctx;
+      if (!ws || wake.state().wakeScope === 'off') return;
+      const list = await runs.listRunsAsync(ws.runs); // #975: never holds the thread
+      if (ctx.ws !== ws) return;
+      for (const r of list) {
         if (r.status !== 'running' || seenElsewhere.has(r.runId) || ctx.runIsLive(r.runId) || !ctx.runAlive(r.runId)) continue;
         seenElsewhere.add(r.runId);
         wake.take({ type: 'run.elsewhere', run_id: r.runId, ts: new Date().toISOString() });
       }
     } catch { /* checked again next minute */ }
-  }, ELSEWHERE_MS);
+  }), ELSEWHERE_MS);
   elsewhere.unref?.();
 
   // #602: the Oracle beside a question (domains/oracle/oracle-question.js): one per service, the limit of typed
@@ -605,8 +849,16 @@ module.exports = (ctx) => {
   // cost and time go to <oracle dir>/questions.jsonl
   const oracleQuestion = createOracleQuestion({
     connected: () => simulation.simulationOnly() || !!resolveCommand('claude'),
-    turn: async (prompt, opts) => (simulation.simulationOnly()
-      ? { text: JSON.stringify({ answer: 'Simulated Oracle: no model was called.', offer: null }), costUsd: 0 }
+    repositoryFor: ({ id }) => ctx.onboardingRepository?.(id) || null,
+    execCli: async (cli, args) => {
+      const adapter = PLATFORMS.find((platform) => platform.cli === cli);
+      if (!adapter) throw new Error('Unknown platform CLI.');
+      const result = await machinePlatformCli(adapter.id, args);
+      if (!result.ok) throw new Error('The platform CLI could not read the imported repository.');
+      return result.out;
+    },
+    turn: (prompt, opts) => (simulation.simulationOnly()
+      ? simulatedQuestion(prompt, opts)
       : get().questionTurn(prompt, opts)),
     record: (entry) => {
       try {

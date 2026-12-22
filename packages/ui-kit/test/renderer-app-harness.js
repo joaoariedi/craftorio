@@ -364,6 +364,7 @@ function loadApp({ api: apiOverrides = {}, storage = {}, session = {}, state: st
       if (typeof name !== 'string' || name === 'then') return undefined;
       if (name in API_VALUES && !(name in apiOverrides)) return API_VALUES[name];
       if (name in apiOverrides) {
+        if (apiOverrides[name] === undefined) return undefined; // an explicitly missing method has no channel response
         if (typeof apiOverrides[name] !== 'function') { answer(name)(apiOverrides[name]); return apiOverrides[name]; }
         return (...args) => {
           apiCalls.push([name, args]);

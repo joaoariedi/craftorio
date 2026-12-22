@@ -92,8 +92,12 @@ test('#844 merges by someone who never pushes straight to main read remote, whoe
   assert.equal(out.evidence.mode.numbers.ownerStraightCommits, 0);
 });
 
-test('#844 the merger\'s straight pushes under another e-mail are still theirs: local flow', async (t) => {
+// #723: e-mail identifies a person; the repository's .mailmap says which e-mails are one person's
+const OWNER_MAILMAP = `${OWNER[0]} <${OWNER[1]}> <${OWNER_WORK[1]}>\n`;
+
+test('#844 #723 the merger\'s straight pushes under an e-mail the .mailmap gives them are still theirs: local flow', async (t) => {
   const r = repo(t);
+  fs.writeFileSync(path.join(r.dir, '.mailmap'), OWNER_MAILMAP);
   r.commit(CARLA, 'README.md');
   r.commit(OWNER_WORK);
   r.pr(1, OWNER, [[BRUNO, 'src/cart.py']]);
@@ -103,17 +107,27 @@ test('#844 the merger\'s straight pushes under another e-mail are still theirs: 
   assert.equal(out.profile.mode, 'local');
   assert.equal(out.evidence.mode.numbers.ownerStraightCommits, 2);
   assert.equal(out.evidence.team.numbers.authors, 3);
-  assert.equal(out.evidence.team.numbers.identities, 4);
+  assert.equal(out.evidence.team.numbers.identities, 3);
 });
 
-test('#844 a history with no merge is a local flow with one author per person', async (t) => {
+test('#844 #723 a history with no merge is a local flow with one author per person', async (t) => {
   const r = repo(t);
+  fs.writeFileSync(path.join(r.dir, '.mailmap'), OWNER_MAILMAP);
   r.commit(OWNER, 'README.md');
   r.commit(OWNER_WORK);
   r.commit(OWNER);
   const out = await interview(t, r.dir);
   assert.equal(out.profile.mode, 'local');
   assert.equal(out.evidence.team.numbers.authors, 1);
+  assert.equal(out.evidence.team.numbers.identities, 1);
+});
+
+test('#723 without a .mailmap two e-mails under one name are two people', async (t) => {
+  const r = repo(t);
+  r.commit(OWNER, 'README.md');
+  r.commit(OWNER_WORK);
+  const out = await interview(t, r.dir);
+  assert.equal(out.evidence.team.numbers.authors, 2);
   assert.equal(out.evidence.team.numbers.identities, 2);
 });
 

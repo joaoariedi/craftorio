@@ -49,15 +49,23 @@ const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const {
+  failureMessage,
+  recordAtBoundary,
+  refusedStatus,
+} = require('@craftorio/shared/event-record');
+const {
   authChannels,
   PUSHED_EVENTS,
 } = require('../service/manifest');
 const { contractHash } = require('../service/contract');
 const { tokenCheck } = require('../domains/cli/token-check');
 const { appPackage, appRoot } = require('../domains/workspace/app-root');
+const { EVENT_CATALOG } = require('../domains/events');
 const { serveMockupHttp } = require('../domains/mockup/mockup-serve');
 
 const PKG = appPackage();
+// #1010: what a failed request is recorded as; the module is the catalog's
+const REQUEST_FAILED = { name: 'server.request.failed', module: EVENT_CATALOG['server.request.failed'].module };
 // The UI folder served (relative to the app root, with a trailing /): the root package.json's
 // `craftorio.ui` (apps/web/renderer, the browser app of phase 3), else apps/desktop/renderer/.
 const uiDir = (pkg = PKG) => `${String(pkg.craftorio?.ui || 'apps/desktop/renderer').replace(/\/+$/, '')}/`;
@@ -180,13 +188,16 @@ const SIGN_IN_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"
 // Calls a channel's function: { status, body } as POST /api/<channel> answers it. An error of the
 // channel itself (same message the desktop app shows): a refused input (status 4xx,
 // packages/engine/service/common.js requireId/requireText) is the client's error.
-async function callChannel(fn, arg) {
+// #1010: any other failure is recorded as `event` (the server's, or the control channel's), unless `fn` is a door
+// that records its own (a service channel: R18, one occurrence); the answer does not change, and reading it never
+// throws (a message getter that throws answers 'Unknown error' instead of failing the request).
+async function callChannel(fn, arg, event = REQUEST_FAILED) {
   try {
     const result = await fn(arg);
     return { status: 200, body: { result: result === undefined ? null : result } };
   } catch (e) {
-    const status = e && e.status >= 400 && e.status < 500 ? e.status : 500;
-    return { status, body: { error: (e && e.message) || String(e) } };
+    recordAtBoundary(e, event, fn);
+    return { status: refusedStatus(e) ?? 500, body: { error: failureMessage(e) } };
   }
 }
 
@@ -198,9 +209,9 @@ async function callChannel(fn, arg) {
  *                 `tailscale serve` forwards, #541); exact, case-insensitive, any port
  * @param wsPingIntervalMs  the WebSocket ping / heartbeat period (#603)
  * @param mockupLiveLinks  serve GET /mockups/live/<token> (#837); off (403) until the security review #466–#470
- * @returns an http.Server, not listening yet
+ * @returns {import('http').Server} not listening yet
  */
-function createServer({ service, auth = null, token, root = appRoot(), ui = uiDir(), allowedHosts = [], wsPingIntervalMs = WS_PING_INTERVAL_MS, mockupLiveLinks = false }) {
+function createServer(/** @type {{ service: any, auth?: any, token: string, root?: string, ui?: string, allowedHosts?: string[], wsPingIntervalMs?: number, mockupLiveLinks?: boolean }} */ { service, auth = null, token, root = appRoot(), ui = uiDir(), allowedHosts = [], wsPingIntervalMs = WS_PING_INTERVAL_MS, mockupLiveLinks = false }) {
   const served = staticDirs(root, ui);
   const allowed = [...new Set(allowedHosts.map(normalizeHostName).filter(Boolean))];
   if (!token || String(token).length < 16) throw new Error('The server needs a token of at least 16 characters.');
@@ -367,8 +378,9 @@ function createServer({ service, auth = null, token, root = appRoot(), ui = uiDi
       }
       return await serveAuthorized(req, res, url);
     } catch (e) {
+      recordAtBoundary(e, REQUEST_FAILED); // #1010: outside a channel (a live link, a hook, bad JSON); 4xx skipped
       if (res.headersSent) { res.destroy(); return; }
-      sendJson(res, e.status || 500, { error: e.message || String(e) });
+      sendJson(res, e.status || 500, { error: failureMessage(e) });
     }
   });
 
@@ -387,7 +399,19 @@ function createServer({ service, auth = null, token, root = appRoot(), ui = uiDi
         let msg;
         try { msg = JSON.parse(data); } catch { return; }
         const fn = Object.hasOwn(service.notifications, msg?.channel) ? service.notifications[msg.channel] : null;
-        if (fn) { try { fn(msg.arg); } catch (e) { console.error(`${msg.channel}:`, e.message); } }
+        if (!fn) return;
+        // #1010: a throw or an async rejection, once (the notification records its own), and logged as before: its
+        // message read safely (undefined for a thrown string, as it always was), never the answer's text
+        const failed = (e) => {
+          recordAtBoundary(e, REQUEST_FAILED, fn);
+          let message;
+          try { message = e?.message; } catch { /* a getter that throws: logged as undefined */ }
+          console.error(`${msg.channel}:`, message);
+        };
+        try {
+          const out = fn(msg.arg);
+          if (out && typeof out.then === 'function') out.then(undefined, failed);
+        } catch (e) { failed(e); }
       });
     });
   });

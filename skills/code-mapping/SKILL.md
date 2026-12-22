@@ -51,7 +51,7 @@ tables the change will need, so the developer calls them instead of writing its 
 
 - Look for them in three places: the names and concepts of the issue's text and of its
   Expected files (search by name, by synonym and by the literal values a new helper would map); the helpers
-  of the files the map already names; the shared modules, `packages/shared/` and `packages/ui-kit/`.
+  of the files the map already names; the project's shared modules and UI kit.
 - One entry each: `name`, `path`, `line` (where it is defined) and `what` (one line on what it
   does). Only what the change needs, not every helper of a mapped file.
 - At most ~30 lines per issue. Nothing found: an empty list (develop and the reviewer then show

@@ -1,6 +1,6 @@
 ---
 name: e2e-test-writer-python
-description: Writes end-to-end BDD scenarios (Given/When/Then) for Python projects with the framework the project already uses (pytest-bdd, behave, Robot Framework); default pytest-bdd (+ Playwright for Python for a web UI). Development runs write them and check that they parse (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
+description: Writes end-to-end BDD scenarios (Given/When/Then) for Python projects with the framework the project already uses (pytest-bdd, behave, Robot Framework); a project with no E2E suite gets none (nothing installed). Development runs write them and check that they parse (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
 uses: [e2e-scenarios, long-commands]
 summary: "E2E/BDD framework detection, feature folder, the parse check of a development run and the release run's commands"
 used_by: "test writer, E2E runner"
@@ -23,9 +23,9 @@ Unset: leave the runner's default.
 
 - **Development run**: write the scenarios and check that they parse, never run them (no app,
   no browser): behave `behave --dry-run --tags=@issue-<n>` · pytest-bdd `pytest tests/e2e -m issue_<n> --collect-only -q` · Robot `robot --dryrun --include issue-<n> tests/`. Each is reported `pending`; the E2E release workflow runs the suite.
-- **No E2E framework yet**: default to **pytest-bdd** (with `pytest-playwright` for a web UI),
-  feature files in `tests/features/`, step modules in `tests/e2e/`. Record the assumption in
-  `e2e_note` and add the packages to the project's dependency file (dev group).
+- **No E2E suite in the project** (none of the frameworks above, #577): install nothing and
+  write no scenarios. Say so in `e2e_note` ("no E2E suite: none written"); each criterion is `skipped` with that
+  reason. Adding a framework is the owner's choice (an issue of its own), never a side effect of a test.
 - Use the project's environment manager (`uv run`, `poetry run`, the venv) as the unit tests do.
 - Browsers: `playwright install chromium` only when the project uses Playwright; when it fails,
   the UI scenarios are `skipped` (environment).

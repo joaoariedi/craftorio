@@ -9,7 +9,7 @@
 //   as before (a project with one command at its root too).
 // - runEach(entries, args, runSuite) → runSuite's output for all of them: status fail when one fails (one red makes
 //   the round red), else blocked when one could not run, else pass (not_run when none ran a test); `commands`
-//   [{ folder, command, status, log }] and the message say which ran and how each ended; failures, flaky and
+//   [{ folder, command, status, log, note }] (note: countsNote) and the message say which ran and how each ended; failures, flaky and
 //   pre-existing ones gathered (a subfolder's paths prefixed with it); passed / failed / durations summed. Each
 //   entry's log is suite-<round>-<n>.log, its base check runs in the same folder of the base checkout (its logs
 //   suite-<round>-<n>-base.log, its cached base results under the folder's name) and its failures are classed
@@ -22,13 +22,19 @@
 
 const path = require('path');
 const fs = require('fs');
-const { detectTestCommands, joinTestCommands, splitTestCommands } = require('./test-commands');
+const { countsNote } = require('./suite-counts'); // #578
+const {
+  joinTestCommands,
+  prefixed,
+  splitTestCommands,
+  underFolder,
+} = require('./suite-command-parts');
+const { detectTestCommands } = require('./test-commands');
 
 // quoted from an import ("No module named 'fastapi'"), bare from `python -m pytest` ("No module named pytest")
 const MISSING_MODULE = /No module named ['"]?([\w.]*\w)['"]?/g;
 const PYTHON_COMMAND = /\b(pytest|python3?|py)\b/;
 const isPython = (command) => PYTHON_COMMAND.test(String(command || ''));
-const prefixed = (folder, file) => (file && folder !== '.' && !path.isAbsolute(file) ? `${folder}/${file}` : file);
 
 function detectedEntries(command, cwd) {
   const typed = String(command || '').trim();
@@ -40,9 +46,6 @@ function detectedEntries(command, cwd) {
   // not keep a `cd` inside them
   return splitTestCommands(typed);
 }
-
-// repository paths → the ones under `folder`, relative to it (the root's: all of them)
-const underFolder = (folder, files) => (folder === '.' ? files : files.filter((f) => String(f).startsWith(`${folder}/`)).map((f) => String(f).slice(folder.length + 1)));
 
 // the files of a files round that belong to an entry, relative to its folder; null: the round is not a files round
 function filesFor(entry, files) {
@@ -97,20 +100,25 @@ async function runEach(entries, args, runSuite) {
       base: inFolder(base, entry.folder),
       lastGreenBase: inFolder(lastGreenBase, entry.folder),
     });
-    for (const k of ['failures', 'flaky', 'preexisting', 'preexisting_failures']) o[k] = (o[k] || []).map((f) => (f && typeof f === 'object' ? { ...f, file: prefixed(entry.folder, f.file) } : f));
+    for (const k of ['failures', 'flaky', 'preexisting', 'preexisting_failures']) o[k] = (o[k] || []).map((f) => (f && typeof f === 'object' ? {
+      ...f, file: prefixed(entry.folder, f.file), ...(k === 'failures' && o.log ? { suiteLog: o.log } : {}),
+    } : f));
     outs.push(o);
-    commands.push({ folder: entry.folder, command: o.command || entry.command, status: o.status, log: o.log });
+    commands.push({ folder: entry.folder, command: o.command || entry.command, step_command: entry.command,
+      status: o.status, log: o.log, human_log: o.human_log, note: countsNote(o) });
   }
   if (!outs.length) return runSuite({ ...args, command: entries[0].command, files: [] });
   const status = ['fail', 'blocked', 'pass'].find((s) => outs.some((o) => o.status === s)) || 'not_run';
   const worst = outs.find((o) => o.status === status) || outs[0];
   const all = (k) => outs.flatMap((o) => o[k] || []);
-  const ran = commands.map((c) => `\`${c.command}\`${c.folder === '.' ? '' : ` in ${c.folder}/`} ${ENDED[c.status] || c.status}`).join(', ');
+  const ran = commands.map((c) => `\`${c.command}\`${c.folder === '.' ? '' : ` in ${c.folder}/`} ${ENDED[c.status] || c.status}${c.note}`).join(', ');
   const others = outs.filter((o) => o.status !== 'pass' && o.message).map((o) => o.message).join(' ');
   return {
     ...worst,
     status,
     command: joinTestCommands(entries),
+    // #601: the joined line as given, not one entry's (each entry's own command is wrapped by runSuite)
+    step_command: joinTestCommands(entries),
     commands,
     exit_code: outs.find((o) => o.exit_code)?.exit_code ?? worst.exit_code,
     duration_ms: outs.reduce((n, o) => n + (o.duration_ms || 0), 0),
@@ -121,6 +129,7 @@ async function runEach(entries, args, runSuite) {
     failed: sum(outs, 'failed'),
     in_change: sum(outs, 'in_change') ?? undefined,
     outside_change: sum(outs, 'outside_change') ?? undefined,
+    cannot_tell: sum(outs, 'cannot_tell') ?? undefined, // #684
     failures: all('failures'),
     flaky: all('flaky'),
     preexisting: all('preexisting'),
@@ -153,6 +162,7 @@ function missingPythonDeps(command, text, code, cwd) {
 
 module.exports = {
   detectedEntries,
+  filesFor,
   missingPythonDeps,
   runEach,
 };

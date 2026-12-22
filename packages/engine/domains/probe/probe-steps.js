@@ -126,13 +126,16 @@ const methods = {
       // #610: how it ended (step-outcome.js): could not run, a missing tool and nothing to run are not failures
       const outcome = last ? stepOutcome(s.type || 'agent', last) : null;
       const status = !st.visits || !outcome ? (copyFailed || stopped ? 'skipped' : 'not_asked') : outcome.status;
-      const tries = outputs.map((o) => ({ command: o.command || '', status: o.status === 'pass' ? 'pass' : 'fail' }));
+      // #601: a suite's command as given (step_command), not the one the engine wrapped (--maxWorkers, --no-fail-fast)
+      const tries = outputs.map((o) => ({ command: o.step_command || o.command || '', status: o.status === 'pass' ? 'pass' : 'fail' }));
       // #610: the time waited for the machine's suite slot is not the step's
       const waited = outputs.reduce((a, o) => a + (Number(o.slot_waited_ms) || 0), 0);
       const why = outcome?.why || (status === 'fail' && last?.message && s.type !== 'suite' ? String(last.message) : '');
       return {
         id: s.id, label: s.display || s.id, kind: kindOf(s), status, duration_ms: Math.max(0, durationOf(s.id) - waited), waited_ms: waited, tries,
         ...(why ? { why } : {}), ...(outcome?.tool ? { tool: outcome.tool } : {}), ...(outcome?.broken ? { broken: outcome.broken } : {}),
+        // #1139: environment, code or unknown, read the same way as the gates
+        ...(st.visits && outcome?.failure_kind ? { failure_kind: outcome.failure_kind } : {}),
       };
     });
     const firstSuite = shown.find((s) => s.type === 'suite');

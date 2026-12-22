@@ -159,7 +159,7 @@ function setupWorkspace(dir, { store = defaultStore(), persist = true, check = p
 /**
  * @typedef {{ root: string, runs: string, repos: string, projects: string, skills: string, seeds: string, agents: string,
  *   workflows: string, pipelines: string, worktrees: string, cache: string, localPreviews: string, backlog: string,
- *   releases: string, reports: string, supervisor: string, oracle: string, attachments: string, discovery: string,
+ *   releases: string, reports: string, supervisor: string, oracle: string, engineStalls: string, attachments: string, discovery: string,
  *   architecture: string, refactor: string, monitor: string, pulls: string, settings: string, sessionTitles: string,
  *   activeRun: string, index: string }} WorkspaceLayout
  */
@@ -199,6 +199,8 @@ function layout(root) {
     supervisor: path.join(root, 'supervisor'),
     // the Oracle (packages/engine/domains/oracle/oracle.js): its conversation, memory, handoff notes and usage, created on demand
     oracle: path.join(root, 'oracle'),
+    // when the served engine answered nothing for 30 s or more (#975, packages/engine/domains/machine/engine-watchdog.js), created on demand
+    engineStalls: path.join(root, 'engine-stalls'),
     // images pasted into the AI prompt fields (#130, packages/engine/domains/chat/pasted-images.js): pending/ until submitted
     attachments: path.join(root, 'attachments'),
     // discovery cards, private to the workspace (#256, packages/engine/domains/discovery/discovery.js): <project id>/cards/<card id>/, created on demand

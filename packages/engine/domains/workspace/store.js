@@ -30,6 +30,10 @@
 //                  size + mtime key, how far it was read, its records (as rows) and its sessions'
 //                  folded times and recent ids (encodeEntry). Written in small batches by the scan's
 //                  worker thread (packages/engine/domains/local/local-usage-worker.js) through its own connection; rebuildable.
+//   guard_events   the memory guard's events (#1033: memory.hold, process.killed), a row per run, time and type, recorded as
+//                  they happen: what the suggestion of fewer concurrent runs reads, never the runs' logs. Those an
+//                  older version left in the logs are imported once (packages/engine/domains/workspace/guard-history.js);
+//                  rebuilding the runs cache keeps them, deleting the run removes them.
 //
 // `openStore(ws)` opens (or reopens) the store of a workspace layout; `storeFor(dir)` finds the open
 // store whose runs or backlog folder is `dir`, so packages/engine/domains/run/runs.js and packages/engine/domains/backlog/backlog.js use it when the
@@ -37,6 +41,7 @@
 
 const path = require('path');
 const { pathKey } = require('../machine/platform-paths');
+const { forget, once } = require('../../engine/read-once');
 
 // loaded on first use: a process that never opens a store (scripts/run.js, unit tests) never loads it
 let sqlite = null;
@@ -83,6 +88,8 @@ const MIGRATIONS = [
    CREATE INDEX artifact_paths_run ON artifact_paths(run_id);`,
   `CREATE TABLE run_figures (run_id TEXT PRIMARY KEY, sig TEXT NOT NULL, figures TEXT NOT NULL);`,
   `CREATE TABLE usage_files (file TEXT PRIMARY KEY, key TEXT NOT NULL, state TEXT NOT NULL);`,
+  `CREATE TABLE guard_events (run_id TEXT NOT NULL, ts TEXT NOT NULL, type TEXT NOT NULL, PRIMARY KEY (run_id, ts, type));
+   CREATE INDEX guard_events_ts ON guard_events(ts);`,
 ];
 
 const open = new Map(); // workspace root → store
@@ -159,7 +166,16 @@ function openStore(ws) {
   }
 
   // ---- runs (a cache of runs/<id>/) ------------------------------------------------------------
-  const runRow = (r) => ({ runId: r.run_id, sig: r.sig, info: parse(r.info), summary: r.summary });
+  // #975: each row's `info` parsed once while its text stays the same (a listing reads every row); its reader gets
+  // a copy of the object, whose lists it never changes
+  let parsedRows = new Map(); // run id → { text, info }
+  function runRow(r) {
+    let hit = parsedRows.get(r.run_id);
+    if (hit?.text !== r.info) parsedRows.set(r.run_id, hit = { text: r.info, info: parse(r.info) });
+    return { runId: r.run_id, sig: r.sig, info: hit.info && { ...hit.info }, summary: r.summary };
+  }
+  const resumersKey = `resumed runs of ${ws.root}`;
+  let spend = 0; // #983: see spendRevision
   const store = {
     ws,
     path: ws.index || path.join(ws.root, 'index.db'),
@@ -167,10 +183,14 @@ function openStore(ws) {
 
     /** run id → { sig, info } of every indexed run. */
     runEntries() {
-      return new Map(db.prepare('SELECT run_id, sig, info FROM runs').all().map((r) => [r.run_id, runRow(r)]));
+      const rows = new Map(db.prepare('SELECT run_id, sig, info FROM runs').all().map((r) => [r.run_id, runRow(r)]));
+      if (parsedRows.size > rows.size) parsedRows = new Map([...parsedRows].filter(([id]) => rows.has(id))); // deleted runs
+      return rows;
     },
     /** Indexes one run: `info` is runs.readRun's object, `summary` the text of its summary.json (or null). */
     putRun(info, sig, summary = null) {
+      forget(resumersKey);
+      if (!info.mock && (db.prepare('SELECT summary FROM runs WHERE run_id = ?').get(info.runId)?.summary ?? null) !== summary) spend++;
       db.prepare(`INSERT INTO runs (run_id, workflow, version, project_id, issues, status, mock, started_at, finished_at,
           duration_ms, tokens, cost_usd, pr_url, resumed_from, sig, info, summary, indexed_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -194,16 +214,21 @@ function openStore(ws) {
     },
     /** The latest indexed run that resumed `runId` (its workflow.started resumed_from, #384), or null. */
     runResumedBy(runId) {
-      return db.prepare('SELECT run_id FROM runs WHERE resumed_from = ? ORDER BY started_at DESC LIMIT 1').get(String(runId))?.run_id ?? null;
+      // #975: the column has no index, so one answer that asks it for many runs reads the resumed runs once
+      const resumers = once(resumersKey, () => new Map(db.prepare('SELECT run_id, resumed_from FROM runs WHERE resumed_from IS NOT NULL ORDER BY started_at').all()
+        .map((r) => [r.resumed_from, r.run_id])));
+      return resumers.get(String(runId)) ?? null;
     },
     deleteRuns(ids) {
+      if (ids.length) spend++;
       const del = db.prepare('DELETE FROM runs WHERE run_id = ?');
       const delArts = db.prepare('DELETE FROM run_artifacts WHERE run_id = ?');
       const delPaths = db.prepare('DELETE FROM artifact_paths WHERE run_id = ?');
       const delFigures = db.prepare('DELETE FROM run_figures WHERE run_id = ?');
-      transaction(() => { for (const id of ids) { del.run(id); delArts.run(id); delPaths.run(id); delFigures.run(id); } });
+      const delGuard = db.prepare('DELETE FROM guard_events WHERE run_id = ?');
+      transaction(() => { for (const id of ids) { del.run(id); delArts.run(id); delPaths.run(id); delFigures.run(id); delGuard.run(id); } });
     },
-    clearRuns() { db.exec('DELETE FROM runs; DELETE FROM run_artifacts; DELETE FROM artifact_paths; DELETE FROM run_figures;'); },
+    clearRuns() { spend++; db.exec('DELETE FROM runs; DELETE FROM run_artifacts; DELETE FROM artifact_paths; DELETE FROM run_figures;'); },
     /** The indexed list rows (no `info`), newest first: what Analytics and lists can query without the files. */
     runRows({ projectId } = {}) {
       const rows = projectId ? db.prepare('SELECT * FROM runs WHERE project_id = ? ORDER BY started_at DESC').all(projectId)
@@ -219,6 +244,8 @@ function openStore(ws) {
       const rows = db.prepare('SELECT summary, mock FROM runs WHERE summary IS NOT NULL').all();
       return rows.filter((r) => mock === undefined || !!r.mock === mock).map((r) => parse(r.summary)).filter(Boolean);
     },
+    /** #983: grows when what the finished runs spent may have changed: a real run's summary is new or another one, a run is gone. */
+    spendRevision: () => spend,
     /** The files a run's commits changed ({ key, files }, packages/engine/domains/project/repo-performance.js), or null. */
     runFiles(runId) {
       const r = db.prepare('SELECT range_key, files FROM run_files WHERE run_id = ?').get(String(runId));
@@ -259,6 +286,21 @@ function openStore(ws) {
     artifactRunIds(file) {
       return db.prepare('SELECT run_id FROM artifact_paths WHERE path = ? ORDER BY run_id DESC').all(norm(file)).map((r) => r.run_id);
     },
+
+    // ---- the memory guard's events (#1033) -----------------------------------------------------
+    /** Records an event of the memory guard; the same one twice, or one without a valid time, adds nothing. */
+    putGuardEvent(runId, { ts, type }) {
+      const at = Date.parse(ts);
+      if (!Number.isFinite(at)) return;
+      db.prepare('INSERT OR IGNORE INTO guard_events (run_id, ts, type) VALUES (?, ?, ?)').run(String(runId), new Date(at).toISOString(), String(type));
+    },
+    /** The memory guard's events since `from` (epoch ms), oldest first: { run_id, ts, type }. */
+    guardEvents(from) {
+      return db.prepare('SELECT run_id, ts, type FROM guard_events WHERE ts >= ? ORDER BY ts').all(new Date(from).toISOString()).map((r) => ({ ...r }));
+    },
+    /** Whether the events an older version left only in the runs' logs were all imported. */
+    guardEventsImported: () => getMeta('guard_events_imported') !== null,
+    markGuardEventsImported() { setMeta('guard_events_imported', now()); },
 
     // ---- the retired Backlog queues (#446) -----------------------------------------------------
     /**
@@ -378,11 +420,15 @@ function openStore(ws) {
       const upd = db.prepare('UPDATE notifications SET read_at = ? WHERE id = ? AND read_at IS NULL');
       return transaction(() => ids.reduce((n, id) => n + Number(upd.run(at, +id).changes), 0));
     },
-    /** Deletes the notifications older than `days` days (0 or less: keeps everything). */
+    /**
+     * Deletes the notifications older than `days` days (0 or less: keeps everything). #600: an unread notice whose
+     * target has `keepUntilSeen` (the deep analysis's) stays whatever its age, until it is read.
+     */
     pruneNotifications(days) {
       if (!(+days > 0)) return 0;
       const before = new Date(Date.now() - +days * 86400000).toISOString();
-      return Number(db.prepare('DELETE FROM notifications WHERE created_at < ?').run(before).changes);
+      return Number(db.prepare(`DELETE FROM notifications WHERE created_at < ?
+          AND NOT (read_at IS NULL AND COALESCE(json_extract(target, '$.keepUntilSeen'), 0) = 1)`).run(before).changes);
     },
 
     refs: 1,

@@ -60,6 +60,13 @@ steps:
       {% endfor %}{% endif %}{% if steps.suite.output and steps.suite.output.status not in ['pass', 'not_run'] %}The test suite failed: {{ steps.suite.output.message }}
       {% endif %}{% if steps.e2e.output and steps.e2e.output.status != 'pass' %}The E2E suite failed: {{ steps.e2e.output.message }}
       {% endif %}{% if steps.verify_change.output and steps.verify_change.output.verdict == 'not_verified' %}The verifier could not confirm the fix: {{ steps.verify_change.output.evidence }}
+      {% endif %}{% if steps.hotfix_tests.output and steps.hotfix_tests.output.status not in ['pass', 'not_run'] %}The module tests failed (hotfix): {{ steps.hotfix_tests.output.message }}
+      {% endif %}{% if steps.hotfix_smoke.output and steps.hotfix_smoke.output.status not in ['pass', 'not_run'] %}The smoke test failed (hotfix): {{ steps.hotfix_smoke.output.message }}
+      {% endif %}{% if steps.hotfix_review.output %}{% set hotfix_blockers = (steps.hotfix_review.output.security_findings or []) | security_blockers %}{% if not steps.hotfix_review.output.approved %}The quick review (hotfix) asked for changes:
+      {% for f in steps.hotfix_review.output.findings %}- {{ f }}
+      {% endfor %}{% endif %}{% if hotfix_blockers | length %}The quick review (hotfix) found these blocking security findings:
+      {% for f in hotfix_blockers %}- {{ f.cwe }} ({{ f.severity }}) {{ f.file }}{% if f.line %}:{{ f.line }}{% endif %}: {{ f.exploit }}. Fix: {{ f.fix }}
+      {% endfor %}{% endif %}{% endif %}{% if previous_step == 'hotfix_validate' and steps.hotfix_validate.output and steps.hotfix_validate.output.feedback %}The owner's note: {{ steps.hotfix_validate.output.feedback }}
       {% endif %}Fix it.{% endif %}
       {% if no_test_command %}Fix the root cause. This project has no test runner (#81: no test command), so write no
       test file and add no runner: nothing can run a test, so the change is reported as not tested.
@@ -67,7 +74,7 @@ steps:
       {% else %}Fix the root cause, keep a regression test that failed before the fix and passes after it, run
       the focused tests (not the whole suite: the run's suite step runs it), commit on the branch and
       answer with the branch, a short summary and the files you changed. Never push.
-      {% endif %}
+      {% endif %}{{ worktree_dir | check_before_answer(inputs.check_command) }}
     output_schema:
       type: object
       required: [branch, summary, files_changed]

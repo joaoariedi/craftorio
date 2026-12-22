@@ -99,3 +99,29 @@ implicit `any`, `this` and catch variables allowed, so a file opts in without a 
   exactly the files that opted in, so a file that opted in cannot opt out (dropping its
   `// @ts-check` fails); `NEXT` is the owner's list of files to check next and only shrinks (a file
   of it that opted in fails until it leaves the list). The lists are sorted, one file per line.
+
+## Event coverage (#1012, #1015)
+
+`scripts/event-coverage.js` reads the syntax tree of every file of `packages/engine/modules.json` and
+classifies each failure path (a catch, `.catch()`, an `'error'` or `'exit'` event, a callback's `err`,
+a return in `finally`) as recorded, passed on, expected, undecided or missing.
+
+Only the recorders of `@craftorio/shared/event-record`, resolved in the call's scope through their
+`require` binding, count as recorded; an `expectedFailure` needs a literal `code` and a non-empty
+literal `reason`. A file that cannot be read or parsed is a problem of its own, a missing file that
+modules.json names too. The table of constructs is the script's header comment.
+
+- **Problems**: `npm run check:events` lists every missing, undecided or refused path as
+  `file:line construct kind` and exits 1 with any (the whole repository has gaps until it is audited).
+- **The report**: `node scripts/event-coverage.js --report` prints per module (all of modules.json, a
+  module without paths shows zeros) and per boundary (the path's file) the recorded, passed on,
+  expected, undecided and missing counts with a total, then `file:line construct kind` per path.
+  `--json` prints the same as JSON; `--module <name>` limits the report and its findings to one module
+  (with or without `--report`; an unknown name exits 1).
+- **Two modes**: each module has a contract, `packages/engine/event-contracts/<module>.json`
+  (`{ "module", "mode" }`). In **report mode** (every module today) its gaps are only listed. Once its
+  audit passes (plan D2), set `"mode": "audited"`: the `event-coverage` rule of `npm run check` (between
+  `module-contracts` and `typecheck`) and the CI `audit` job (`--report` exits 1 on a finding) then fail
+  on any missing, undecided or refused path of that module. The rule also fails on a catalog entry
+  (`packages/engine/domains/events/event-catalog.js`) naming a module that does not exist (R19), an
+  unreadable file and an invalid contract.

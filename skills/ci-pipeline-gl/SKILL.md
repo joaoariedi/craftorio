@@ -40,11 +40,14 @@ glab mr list --source-branch <branch> --target-branch <base> --output json
 ```
 
 - Found → reuse it.
-- Not found → `glab mr create --source-branch <branch> --target-branch <base> --title "<title>" --description "<body>" --yes`,
+- Not found → `glab mr create --source-branch <branch> --target-branch <base> --draft --title "<title>" --description "<body>" --yes`,
   with the title following the pr-description skill and a short provisional description (the
   `Closes #n` lines your prompt gives). Answer the text's parts in `pr_text` (pr-description
   skill): the engine writes the full description, headings and lists included, and saves it
   through the REST API.
+- Always a draft: the engine marks it ready for review once its whole pipeline passed, never you.
+  The platform refuses a draft (`Draft pull requests are not supported`) → do what your prompt says
+  for it (`drafts_unavailable`); never drop `--draft` on your own.
 
 In the workflow output, `pr_number` is the MR **iid** and `pr_url` its `web_url`.
 

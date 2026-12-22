@@ -211,6 +211,6 @@ test('#410 GitHub card: gh not signed in links to Settings › Agents & CLIs', a
   link.click();
   await settle(20);
   assert.equal(page.run('state.view'), 'settings');
-  const tab = page.$('.settings-tab[data-stab="agents"]');
+  const tab = page.$('#sidebar-menu .nav-item[data-view="settings"][data-tab="agents"]');
   assert.equal(Boolean(tab && tab.classList.contains('active')), true, 'Settings did not open on Agents & CLIs');
 });

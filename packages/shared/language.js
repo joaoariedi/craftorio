@@ -17,7 +17,7 @@
 // - languageLine(settings): the one [Language] line every agent turn gets (engine steps, the Oracle,
 //   the Product Owner, the Supervisor), what follows each language and what never changes (a short
 //   line when both are English); its text changes only with the setting, so the prompt cache holds;
-// - outputInstruction(code) / retryLanguage(code) / handoffLanguage(code): the engine's texts on a
+// - outputInstruction(code, docsCode?) / retryLanguage(code) / handoffLanguage(code): the engine's texts on a
 //   step's JSON, its schema retry and its handoff note (English: today's exact texts);
 // - issueHeadings(code): the structure the app writes itself in an issue (## Tasks, Related:,
 //   Decision (owner):, the Findings headings, the epic body lines), English for a language without
@@ -83,13 +83,12 @@
     if (agentsCode === ENGLISH && issuesCode === ENGLISH) return ENGLISH_LINE;
     const tail = ' code follows the project\'s conventions; closing keywords stay English (Closes #n).'
       + ' This line overrides what CLAUDE.md, AGENTS.md or a skill say about language.';
-    // #420: the repository's language (its .craftorio/project.yaml) for everything that goes into it; the
-    // documents' source file only when it is English (the documents flow writes an English source and a
-    // translation, write-doc.yaml): another repository language leaves the documents with the agents' language
+    // #420: the repository's language (its .craftorio/project.yaml) for everything that goes into it, the
+    // documents' source file included (#795: whatever the agents' language; write-doc.yaml writes the document in
+    // the language the project declares, a translation next to it with #580)
     if (settings?.language?.repository) {
-      const docs = issuesCode === ENGLISH;
-      return `[Language] Write chat replies, the prose of step outputs, handoff notes${docs ? '' : ', decision logs'} and ${docs ? 'decision logs' : 'documents'} in ${labelOf(agentsCode)};`
-        + ` issues, issue comments, PR/MR descriptions, commit messages, branch names${docs ? ' and documents (their source file)' : ''} in ${labelOf(issuesCode)}, the repository's language (.craftorio/project.yaml).`
+      return `[Language] Write chat replies, the prose of step outputs, handoff notes and decision logs in ${labelOf(agentsCode)};`
+        + ` issues, issue comments, PR/MR descriptions, commit messages, branch names and documents (their source file) in ${labelOf(issuesCode)}, the repository's language (.craftorio/project.yaml).`
         + ' Keep JSON keys and enum values exactly as the schema names them, and paths, test ids and labels unchanged;'
         + tail;
     }
@@ -102,8 +101,16 @@
   const OUTPUT_ENGLISH = 'Your final message must end with that JSON object, written in English (string values included), '
     + 'whatever language the project instructions or the conversation use. A summary in prose does not replace it.';
 
-  /** Ends a step's prompt with an output schema: the JSON first, whatever the language (#94). */
-  function outputInstruction(code) {
+  /**
+   * Ends a step's prompt with an output schema: the JSON first, whatever the language (#94).
+   * #795 docsCode: the language of the document the JSON carries (`source_text`), when it is not the agents' one.
+   */
+  function outputInstruction(code, docsCode) {
+    if (docsCode && codeOf(docsCode) !== codeOf(code)) {
+      return 'Your final message must end with that JSON object: keep its keys and enum values exactly as the schema names them,'
+        + ` write the document's source text (\`source_text\`) in ${labelOf(codeOf(docsCode))} and its other prose string values in ${labelOf(codeOf(code))},`
+        + ' whatever language the project instructions or the conversation use. A summary in prose does not replace it.';
+    }
     if (codeOf(code) === ENGLISH) return OUTPUT_ENGLISH;
     return 'Your final message must end with that JSON object: keep its keys and enum values exactly as the schema names them'
       + ` and write its prose string values in ${labelOf(code)}, whatever language the project instructions or the conversation use.`

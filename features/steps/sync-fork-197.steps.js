@@ -158,7 +158,8 @@ Then("the project page's Sync with the original button is disabled with the reas
 Then('the project page says nothing about syncing with an original', async ({ e2e }) => {
   const page = projectPage(e2e.window);
   await expect(page).toBeVisible({ timeout: LOAD_TIMEOUT });
-  await expect(page.getByRole('tablist')).toBeVisible({ timeout: LOAD_TIMEOUT });
+  // drawn: one of its screens shows (#985: the page has no tabs)
+  await expect(visible(page.locator('[id^="project-panel-"]')).first()).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect(page.getByTestId('project-upstream-status')).toHaveCount(0);
   await expect(page.getByTestId('project-sync-fork')).toHaveCount(0);
   await expect(page.getByRole('button', { name: SYNC })).toHaveCount(0);

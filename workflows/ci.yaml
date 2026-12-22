@@ -140,7 +140,7 @@ providers:
     skill_args: ["--add-dir", "{{ skill_dir }}"]
 
 x-tools:
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:go, bash:mvn, bash:gradle, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   vcs: &vcs [bash:git, bash:gh, bash:glab]
 
 defaults:
@@ -186,11 +186,14 @@ agents:
       You are the developer of a CI pipeline and release-process change. You edit the pipeline files
       (GitHub Actions workflows, GitLab CI), the release tooling's configuration and the project's
       release settings on the run's branch, following the project's conventions. Never write a secret
-      value into a file: refer to it by name and list it for the owner. Never write under docs/work/.
+      value into a file: refer to it by name and list it for the owner.{% if worktree_dir | project_has('docs/work') %} Never write under docs/work/.{% endif %}
       Never push, except a fix the owner asks for on the waiting pull request. You run unattended: when something is ambiguous, record your assumption and go on.
-      Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
+      {% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's recent
+      commits, with the issue's number (#<n>).
+      {% else %}Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
       convention: this run's start with `{{ commit_prefix('ci') }}`, e.g.
       `{{ commit_prefix('ci') }}: publish a release candidate on every merge (#<n>)`.
+      {% endif %}
   validator:
     color: "#E6C229"
     provider: claude
@@ -223,7 +226,7 @@ steps:
       {% if inputs.template %}Apply the release-flow template `{{ inputs.template }}`.
       {{ inputs.template | release_flow_template(inputs.git_platform) }}
       {% endif %}{% elif previous_step == 'ci' %}The pull request's CI failed (round {{ vars.ci_rounds or 1 }} of {{ inputs.max_ci_rounds }}). The failing job's log:
-      {{ steps.ci.output.failure_log }}
+      {{ steps.ci.output.failure_log | untrusted('ci-log') }}
       Fix the pipeline on the run's branch and commit; the run pushes it and checks CI again.
       {% elif previous_step in ['validate', 'validate_gate'] %}The local lint of the pipeline found problems:
       {{ steps.validate.output.findings }}
@@ -236,7 +239,7 @@ steps:
       Rebase the run's branch on `{{ inputs.base_branch }}`, resolve it and commit.
       {% endif %}
       The pipeline files: `.github/workflows/*.yml` on GitHub, `.gitlab-ci.yml` on GitLab ({{ 'GitLab' if inputs.git_platform == 'gl' else 'GitHub' }} here),
-      plus the release tooling's configuration (`.changeset/config.json`) and the project's release settings (`.craftorio/project.yaml`).
+      plus the release tooling's configuration{% if worktree_dir | project_has('.changeset') %} (`.changeset/config.json`){% endif %} and the project's release settings (`.craftorio/project.yaml`).
       Never write a secret value into a file: refer to it (`${{ '{{' }} secrets.NAME {{ '}}' }}` on GitHub, a masked CI/CD variable `$NAME` on GitLab) and list its name in `secrets`.
       Lint what you changed when the linter is installed (actionlint for GitHub Actions, `glab ci lint` for GitLab CI); the run lints it again next.
       Answer with the branch, a summary, the files you changed, `release_before` and `release_after` (the release
@@ -267,7 +270,7 @@ steps:
       - GitHub Actions (`.github/workflows/*.yml`): `actionlint` (when it is not installed, read the files against the
         workflow syntax and say actionlint was not available);
       - GitLab CI (`.gitlab-ci.yml`): `glab ci lint` (GitLab's CI lint API);
-      - `.changeset/config.json`: valid JSON; `.craftorio/project.yaml`: valid YAML.
+      - {% if worktree_dir | project_has('.changeset') %}`.changeset/config.json`: valid JSON; {% endif %}`.craftorio/project.yaml`: valid YAML.
       Also check that no file holds a secret value (only references such as `${{ '{{' }} secrets.NAME {{ '}}' }}`).
       Answer `valid` (true when nothing blocks) and `findings` (one line per problem with its file and line; empty when none).
     output_schema:
@@ -356,6 +359,11 @@ steps:
     fragment: pr-pipeline
     agent: ci_pusher
     transitions:
+      # #621: no draft on this repository, and no suite in this workflow to run whole first: it opens ready, said
+      - when: "output.drafts_unavailable and not output.pr_url and not vars.drafts_unavailable"
+        goto: pr_open
+        set: { drafts_unavailable: "yes" }
+        message: "The repository has no draft pull requests: the pull request opens ready for review."
       - when: "output.conflict"
         goto: change
         # never ci_gate: its "go on without CI proof" would reach release_gate without a CI run
@@ -387,7 +395,7 @@ steps:
       # without CI proof to release_gate, or stop)
       - when: "output.ci_status == 'untested'"
         goto: ci_gate
-      - when: "output.ci_status == 'failed' and output.failure_class == 'infra'"
+      - when: "output.ci_status == 'failed' and (output | failure_kind('ci_status')) != 'code'"
         goto: ci_gate
       - when: "output.ci_status == 'failed'"
         goto: change
@@ -405,6 +413,14 @@ steps:
     message: |
       {% if steps.ci.output and steps.ci.output.ci_status == 'untested' %}{% filter translated('engine.ci_gate_untested', { url: steps.ci.output.pr_url }) %}CI did not run on {{ steps.ci.output.pr_url }}: the repository's CI does not run on pull requests, so the pipeline change is not proven on the platform.{% endfilter %}
       {% filter translated('engine.ci_gate_untested_choices') %}Approve to go on to the release gate without CI proof; reject to stop the run as failed
+      (the branch and the PR/MR keep the work).{% endfilter %}
+      {% elif steps.ci.output and steps.ci.output.pr_url and steps.ci.output.checks_not_started %}{% filter translated('engine.ci_failed_not_started', { url: steps.ci.output.pr_url, reason: steps.ci.output.failure_log }) %}No check started on {{ steps.ci.output.pr_url }}: nothing is red.
+      {{ steps.ci.output.failure_log }}{% endfilter %}
+      {% filter translated('engine.ci_failed_pr_choices') %}Approve to check CI again (after a re-run or a fix of yours); reject to stop the run as failed
+      (the branch and the PR/MR keep the work).{% endfilter %}
+      {% elif steps.ci.output and steps.ci.output.pr_url and steps.ci.output.ci_status == 'pending' %}{% set none_reported = '(none reported)' | translated('engine.ci_failed_none_reported') %}{% filter translated('engine.ci_failed_no_answer', { url: steps.ci.output.pr_url, reason: steps.ci.lastRead or none_reported }) %}The run could not follow the checks of {{ steps.ci.output.pr_url }}; it does not know whether they passed.
+      Last read: {{ steps.ci.lastRead or none_reported }}{% endfilter %}
+      {% filter translated('engine.ci_failed_pr_choices') %}Approve to check CI again (after a re-run or a fix of yours); reject to stop the run as failed
       (the branch and the PR/MR keep the work).{% endfilter %}
       {% elif steps.ci.output and steps.ci.output.pr_url %}{% set none_reported = '(none reported)' | translated('engine.ci_failed_none_reported') %}{% filter translated('engine.ci_failed_pr', { url: steps.ci.output.pr_url, status: steps.ci.output.ci_status, error: steps.ci.output.failure_log or none_reported }) %}CI on {{ steps.ci.output.pr_url }} did not pass (status: {{ steps.ci.output.ci_status }}).
       Last error: {{ steps.ci.output.failure_log or none_reported }}{% endfilter %}

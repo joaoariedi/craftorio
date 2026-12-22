@@ -152,11 +152,12 @@ test('#651 write-doc declares the issues it filed from the plan (an issues outpu
   assert.equal(String(out.type), 'array');
 });
 
-test('#651 accepting a plan goes on to file its steps as issues instead of ending the run', () => {
+// #746 (owner, 2026-12-12) replaces #651's rule: accepting a plan only saves it; the Documents screen creates its
+// issues afterwards (backlog:create-issue), so no plan transition of the approval goes on to file them
+test('#651/#746 accepting a plan merges it and ends the run, filing no issue', () => {
   const wf = loadBundled('write-doc');
-  const ids = (wf.steps || []).map((s) => s?.id);
   const transitions = step(wf, 'approval')?.transitions || [];
-  const toFile = transitions.filter((t) => /plan/.test(String(t?.when || '')) && t.goto && t.goto !== 'end' && t.goto !== 'merge_blocked');
-  assert.equal(toFile.length > 0, true, `approval's transitions: ${JSON.stringify(transitions.map((t) => [t.when, t.goto]))}`);
-  assert.equal(toFile.every((t) => ids.includes(t.goto)), true, 'the target step exists');
+  const accepts = transitions.filter((t) => /accept/.test(String(t?.when || '')));
+  assert.equal(accepts.length > 0, true, `approval's transitions: ${JSON.stringify(transitions.map((t) => [t.when, t.goto]))}`);
+  assert.equal(accepts.every((t) => t.goto === 'end'), true, `approval's transitions: ${JSON.stringify(transitions.map((t) => [t.when, t.goto]))}`);
 });

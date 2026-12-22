@@ -21,7 +21,7 @@ Feature: The Oracle
   # release lane (#220): out of @quarantine, run with CRAFTORIO_E2E_SLOW=1 (release, night); rewritten:
   # the feature run stops at a human gate only in the "Validated" mode
   @issue-244 @slow
-  Scenario: A run's routine wake-up is a notice in the Oracle's chat, not a model answer
+  Scenario: A run's routine wake-up appears in Oracle Updates without calling a model
     Given the app is open
     When I open "Settings" in the sidebar
     And I open the "Oracle" settings tab
@@ -44,21 +44,20 @@ Feature: The Oracle
     When I open "Backlog" in the sidebar
     And I open the Oracle
     Then the Oracle is not paused by budget
-    And the Oracle's footer shows "Today $16.00 of $20.00 daily budget"
+    And the Oracle's footer shows "Simulation · no cost"
     When I ask the Oracle "Where do my tokens go?"
     Then the Oracle shows a simulated answer
 
   # #244: the status shows the model and whether the last turn started a fresh session or resumed it.
-  # Assumes data-testid="oracle-model" and data-testid="oracle-session-mode" (new) in the panel's status.
+  # The model badge shows the session mode in its tooltip.
   # #416: before the first question (a fresh workspace's conversation is empty) the question box has a
-  # visible label, its keyboard hint is a line below it (data-testid="oracle-question-hint", new) and not
-  # its placeholder, and the suggested questions are buttons (data-testid="oracle-suggestion").
+  # label, the keyboard hint is in its tooltip, and the suggested questions are buttons.
   @issue-244 @issue-416
   Scenario: The Oracle's status shows its model and whether the last turn resumed the session
     Given the app is open
     When I open "Backlog" in the sidebar
     And I open the Oracle
-    Then the Oracle's question box is labelled "Your question", with the hint "Enter to send, Shift+Enter for a new line" below it, not in its placeholder
+    Then the Oracle's question box is labelled "Your question" and its tooltip includes "Enter to send, Shift+Enter for a new line"
     And the Oracle starts the conversation with the suggested question "What happened overnight?" as a button
     And the Oracle starts the conversation with the suggested question "Which runs failed this week, and why?" as a button
     And the Oracle starts the conversation with the suggested question "Where do my tokens go?" as a button
@@ -70,12 +69,12 @@ Feature: The Oracle
     Then the Oracle's status shows the session "resumed"
     And the Oracle's status shows the model "Opus 5.5"
 
-  # #416: a finished run is told in the conversation as one sentence naming its issue (key and title, a
+  # #416: a finished run is shown in Updates as one sentence naming its issue (key and title, a
   # link to the run), not the run id; runs that finish together (in the same wake-up window, 30 s) are told
   # together ("2 runs finished"). A new path: the other scenarios never finish a run of an issue. The demo
   # workspace seeds no Oracle message, so the runs are the demo roadmap's one stage of two local issues
   # (as navigation.feature's #417 scenario), run in parallel as a simulation; assumes both finish within
-  # one wake-up window. Assumes data-testid="oracle-run-event" (new) on the conversation's run message.
+  # one wake-up window. Assumes data-testid="oracle-run-event" (new) on the Updates run message.
   @issue-416
   Scenario: Runs of issues that finish together are told in one Oracle message naming each issue
     Given the app is open

@@ -110,26 +110,72 @@ test('#424 the sidebar indicator reads the queue with no argument, shows "2 queu
   const btn = app.el('#nav-run-queue');
   const reads = app.callsTo('runQueue');
   assert.deepEqual(
-    [reads.length > 0, reads[0]?.length, btn.classList.contains('hidden'), String(app.el('.nrq-text').textContent)],
+    [reads.length > 0, reads[0]?.length, btn.classList.contains('hidden'), btn.title],
     [true, 0, false, '2 queued · 1 waiting'],
   );
   // a click inside the button is not a click outside the panel
   btn.contains = () => true;
   await app.click('#nav-run-queue');
   const panel = app.el('#run-queue-panel');
-  const html = String(panel.innerHTML || '');
+  const html = String(app.el('.rq-list').innerHTML || '');
   assert.deepEqual(
     [panel.classList.contains('hidden'), html.indexOf('Returning run') >= 0, html.indexOf('Returning run') < html.indexOf('New roadmap item'), html.includes('Run waiting for merge'), html.includes('PR #12')],
     [false, true, true, true, true],
   );
   app.run('window.__shown = []; window.showRun = (id) => { window.__shown.push(id); }');
-  await app.click('#rq-entry-q0', { dataset: { rq: 'q0' }, within: ['#run-queue-panel'] });
+  await app.click('#returning-run', { dataset: { rq: 'r1' }, within: ['#run-queue-panel'] });
   assert.deepEqual([Array.from(app.run('window.__shown')), panel.classList.contains('hidden')], [['r1'], true]);
 });
 
-test('#424 the sidebar indicator stays hidden when nothing is queued nor waiting', async () => {
+test('the queue keeps the issue in the title and uses the shared badge for the run PR', async () => {
+  const app = loadApp({ api: { runQueue: async () => ({ queued: [], waiting: [
+    { ...QUEUE.waiting[0], title: '#33 Run waiting for merge' },
+    { runId: 'r4', issue: 42, title: 'Review', waits: 'gate' },
+  ] }) } });
+  await app.boot();
+  await app.settle(10);
+  app.run("state.runId = 'r3'; state.view = 'run'; state.runMeta.set('r3', { pr: { number: 7, state: 'conflict' } })");
+  app.el('#run-queue-panel').classList.add('hidden');
+  await app.click('#nav-run-queue');
+  const html = String(app.el('.rq-list').innerHTML);
+  assert.match(html, /aria-current="true"/);
+  assert.match(html, />#33 Run waiting for merge</);
+  assert.match(html, />#42 Review</);
+  assert.doesNotMatch(html, /#(33|42) ·/);
+  assert.equal(html.match(/class="run-pr /g)?.length, 1);
+  assert.match(html, /run-pr-conflict/);
+  assert.match(html, /run-pr-warn/);
+  assert.match(html, />#7</);
+});
+
+test('#424 the sidebar offers history when nothing is queued nor waiting', async () => {
   const app = loadApp({ api: { runQueue: async () => ({ queued: [], waiting: [] }) } });
   await app.boot();
   await app.settle(10);
-  assert.equal(app.el('#nav-run-queue').classList.contains('hidden'), true);
+  assert.equal(app.el('#nav-run-queue').title, 'Runs');
+  assert.doesNotMatch(app.el('#nav-runs').innerHTML, /data-testid="run-queue-sidebar-item"/);
+  assert.match(app.el('#nav-runs').innerHTML, /data-all>History/);
+});
+
+test('the collapsed rail opens the empty queue in a floating panel and restores focus when closed', async () => {
+  const { loadPage } = require('../agent-chat-page-harness');
+  const page = await loadPage({ modules: [], api: { runQueue: async () => ({ queued: [], waiting: [] }) } });
+  const toggle = page.$('[data-testid="area-menu-toggle"]');
+  const rail = page.$('[data-testid="rail-queue"]');
+  const panel = page.$('#run-queue-panel');
+  const originalParent = panel.parentElement;
+  assert.equal(rail.hidden, true);
+  toggle.click();
+  assert.equal(rail.hidden, false);
+  assert.equal(rail.querySelector('strong').textContent, '');
+  rail.click();
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(rail.getAttribute('aria-expanded'), 'true');
+  assert.equal(panel.parentElement, page.sandbox.document.body);
+  assert.equal(panel.classList.contains('hidden'), false);
+  rail.click();
+  assert.equal(rail.getAttribute('aria-expanded'), 'false');
+  assert.equal(panel.parentElement, originalParent);
+  assert.equal(panel.classList.contains('hidden'), true);
+  assert.equal(page.sandbox.document.activeElement, rail);
 });

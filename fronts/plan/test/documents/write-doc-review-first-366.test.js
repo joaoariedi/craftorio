@@ -1,3 +1,4 @@
+const { readSections } = require('./reading-steps.js');
 // #366 Write doc: the draft comes out already reviewed (owner's decision). workflows/write-doc.yaml goes
 // draft (one writer, or the Arena mode's compete then draft) → review (the reviewer, at once) → edit (the
 // human_edit gate, opened with the verdict and the notes pinned to the sections). At the edit gate the
@@ -10,7 +11,7 @@
 // - the i18n keys of the Documents screen: `docs.review_again` ("Review again" / "Revisar de novo") and
 //   `docs.review_before_changes` (the verdict marked as given before the person's changes);
 // - the "Review again" button carries data-docs-gate="review_again" and data-testid="docs-review-again";
-// - with #329 (main): the verdict is drawn in #docs-verdict (docs-review-verdict, "8 / 10"), and its "before your
+// - with #329 (main): the verdict is drawn in #docs-verdict (docs-review-verdict, #567 "8 of 10"), and its "before your
 //   changes" mark goes there too; while a review note is open the sign-off waits, off with "1 open note", and "Apply 1
 //   note" is a ghost beside it (#384), so the sign-off tests below use a review with no note;
 // - #384 the bar names the intent's sign-off by where it goes: "Go to the Spec" (the gate's choice keeps its label).
@@ -32,7 +33,7 @@ const DOCS = ['intent', 'spec', 'plan'];
 function scope(wf, { document = 'intent', choice, reviewVisits = 1 } = {}) {
   const review = { visits: reviewVisits, output: { score: 8, summary: 'Clear; R2 is vague.', notes: [] } };
   return {
-    inputs: { ...inputDefaults(wf), item: '2026-12-06-export-csv', document },
+    inputs: { ...inputDefaults(wf), item: '2026-12-06-export-csv', project_path: 'sample-project', document },
     steps: { review, draft: { visits: 1, output: {} }, edit: { visits: 1, output: {} } },
     choice,
   };
@@ -49,29 +50,26 @@ function nextOf(wf, id, ctx) {
 const choiceOf = (wf, stepId, id) => (wf.steps.find((s) => s.id === stepId)?.choices || []).find((c) => c.id === id);
 
 // ---- the workflow's graph -------------------------------------------------------------------------
-test('#366 write-doc: after the draft the run goes to the review, not to the edit gate', () => {
-  const wf = load();
-  assert.equal(nextOf(wf, 'draft', scope(wf)).to, 'review');
-});
-
-test('#366 write-doc: Arena mode reaches the draft, which goes to the review', () => {
+test('#829 document drafts go to an internal review before the writer gate', () => {
   const wf = load();
   const ctx = scope(wf);
-  ctx.inputs.writers = '3';
+  assert.equal(nextOf(wf, 'draft', ctx).to, 'automatic_review');
   assert.equal(nextOf(wf, 'compete', ctx).to, 'draft');
-  assert.equal(nextOf(wf, 'draft', ctx).to, 'review');
+  assert.equal(nextOf(wf, 'automatic_review', { ...ctx, output: { fixes: [] } }).to, 'edit');
+  const fixes = [{ anchor: 'problem', text: 'Clarify the evidence already cited.' }];
+  assert.equal(nextOf(wf, 'automatic_review', { ...ctx, output: { fixes } }).to, 'automatic_apply');
+  assert.equal(nextOf(wf, 'automatic_apply', ctx).to, 'edit');
+  for (const id of ['automatic_review', 'automatic_apply']) {
+    const step = wf.steps.find((s) => s.id === id);
+    assert.equal(step.on_error, 'edit');
+    assert.equal(step.supervise, false);
+  }
 });
 
-test('#366 write-doc: the review\'s first visit opens the edit gate', () => {
+test('#829 the writer gate does not offer manual review and the legacy review still leads back to the edit', () => {
   const wf = load();
-  assert.equal(nextOf(wf, 'review', scope(wf, { reviewVisits: 1 })).to, 'edit');
-});
-
-test('#366 write-doc: the edit gate offers review_again, which runs the review again, and that review comes back to the edit gate', () => {
-  const wf = load();
-  assert.ok(choiceOf(wf, 'edit', 'review_again'), `edit choices: ${(wf.steps.find((s) => s.id === 'edit')?.choices || []).map((c) => c.id).join(', ')}`);
-  assert.equal(nextOf(wf, 'edit', scope(wf, { choice: 'review_again' })).to, 'review');
-  assert.equal(nextOf(wf, 'review', scope(wf, { reviewVisits: 2 })).to, 'edit');
+  assert.equal(choiceOf(wf, 'edit', 'review_again'), undefined);
+  assert.equal(nextOf(wf, 'review', scope(wf)).to, 'edit');
 });
 
 test('#366 write-doc: accept at the edit gate goes to the sign-off or the merge, never to a new review', () => {
@@ -79,7 +77,8 @@ test('#366 write-doc: accept at the edit gate goes to the sign-off or the merge,
   assert.ok(choiceOf(wf, 'edit', 'accept'), `edit choices: ${(wf.steps.find((s) => s.id === 'edit')?.choices || []).map((c) => c.id).join(', ')}`);
   for (const document of DOCS) {
     const { to, t } = nextOf(wf, 'edit', scope(wf, { document, choice: 'accept' }));
-    const signOff = to === 'approval' || (['end', 'file_issues'].includes(to) && t?.merge === 'local');
+    // #746: a plan's accept no longer goes on to file_issues (its issues are the Documents screen's separate step)
+    const signOff = to === 'approval' || (to === 'end' && t?.merge === 'local');
     assert.equal(signOff, true, `${document}: edit accept goes to ${to} (merge: ${t?.merge})`);
   }
 });
@@ -109,15 +108,7 @@ test('#366 every choice of the edit gate has a label_key and a help_key found in
     }
   }
   assert.deepEqual([...new Set(missing)], []);
-  assert.deepEqual(['review_again', 'accept'].filter((id) => !(edit.choices || []).some((c) => c.id === id)), []);
-});
-
-test('#366 the edit gate\'s review_again reads "Review again" in English and "Revisar de novo" in pt-BR', () => {
-  const wf = load();
-  const c = choiceOf(wf, 'edit', 'review_again');
-  assert.ok(c?.label_key, 'review_again has no label_key');
-  const key = render(c.label_key, scope(wf)).trim();
-  assert.deepEqual([catalog('en')[key], catalog('pt-BR')[key]], ['Review again', 'Revisar de novo']);
+  assert.deepEqual((edit.choices || []).map((c) => c.id), ['accept', 'stop']);
 });
 
 test('#366 the edit gate\'s message is rendered in pt-BR when the interface is in pt-BR, and no longer asks for Send to review', () => {
@@ -159,7 +150,7 @@ const EDIT_GATE = {
 
 // #362 `looked`: the person already answered "Looks good" to the change the reviewer did not read (docs:changes: none
 // unreviewed, its recorded review having read none of the changes), so none is left to review
-async function editorAtEditGate({ changed = false, lang = 'en', notes = [], looked = false } = {}) {
+async function editorAtEditGate({ changed = false, lang = 'en', notes = [], looked = false, manualReview = false } = {}) {
   const changes = changed ? [{ commit: 'c1', subject: 'Shorten the problem to one sentence' }] : [];
   const recorded = looked ? { review: { visit: 1, output: reviewDone(notes).output, reviewed: [] } } : {};
   const state = { unreviewed: looked ? [] : changes.map((c) => c.commit) };
@@ -175,6 +166,7 @@ async function editorAtEditGate({ changed = false, lang = 'en', notes = [], look
       resolveApproval: async () => ({}),
     },
   });
+  if (manualReview) app.sandbox.DocsPrimary.MANUAL_REVIEW = true;
   await app.boot();
   if (lang !== 'en') app.sandbox.I18n.setLanguage(lang);
   app.run("showView('docs')");
@@ -218,10 +210,10 @@ test('#366 at the edit gate right after the review (no change since), the primar
 });
 
 test('#366 the reviewer\'s verdict is shown at the edit gate (its score), with no Send to review click', async () => {
-  const app = await editorAtEditGate({ changed: false });
+  const app = await editorAtEditGate({ changed: false, manualReview: true });
   const verdict = String(app.el('#docs-verdict').innerHTML || '');
   assert.match(verdict, /data-testid="docs-review-verdict"/);
-  assert.match(text(verdict), /(^|[^\d.])8(\.0)?\s*\/\s*10/);
+  assert.match(text(verdict), /(^|[^\d.])8(\.0)? of 10/);
   assert.equal(/Send to review/.test(markup(app)), false, 'the editor still offers Send to review');
 });
 
@@ -242,6 +234,7 @@ test('#366 the sign-off at the edit gate answers the edit gate with accept', asy
   assert.ok(p, 'no primary button (data-docs-primary)');
   const dataset = {};
   for (const [k, v] of Object.entries(p.attrs)) if (k.startsWith('data-')) dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v;
+  await readSections(app);
   await app.click('#t-primary-366', { dataset, attrs: p.attrs, within: ['#docs-toolbar-box', '#docs-gate', '#docs-editor'] });
   await app.settle(30);
   assert.deepEqual(app.callsTo('resolveApproval').map((a) => [a[0], a[1]]), [['a3', 'accept']]);
@@ -250,7 +243,7 @@ test('#366 the sign-off at the edit gate answers the edit gate with accept', asy
 // #362 rebased: while the person has the writer's change left to review, its review is the one filled step and
 // "Review again" waits beside it, saying why; once it is answered, the sign-off is primary with Review again beside it
 test('#366 after a change since the review: the approve stays primary, "Review again" a quiet enabled link beside the verdict', async () => {
-  const app = await editorAtEditGate({ changed: true });
+  const app = await editorAtEditGate({ changed: true, manualReview: true });
   assert.deepEqual(primaries(app).map((p) => p.label), ['Approve the intention and write the spec']); // #566: changes no longer hold the approve, no "Review the next change"/"Looks good"
   const again = reviewAgain(app);
   assert.deepEqual(again.map((b) => [b.label, b.attrs['data-testid']]), [['Review again', 'docs-review-again']]);
@@ -259,7 +252,7 @@ test('#366 after a change since the review: the approve stays primary, "Review a
 });
 
 test('#366 after a change since the review, once it is looked at: the sign-off stays primary and "Review again" is the secondary', async () => {
-  const app = await editorAtEditGate({ changed: true, looked: true });
+  const app = await editorAtEditGate({ changed: true, looked: true, manualReview: true });
   assert.deepEqual(primaries(app).map((p) => p.label), ['Approve the intention and write the spec']); // #566: new label
   const again = reviewAgain(app);
   assert.deepEqual(again.map((b) => [b.label, b.attrs['data-testid']]), [['Review again', 'docs-review-again']]);
@@ -268,7 +261,7 @@ test('#366 after a change since the review, once it is looked at: the sign-off s
 });
 
 test('#366 after a change since the review the verdict is marked as given before your changes', async () => {
-  const app = await editorAtEditGate({ changed: true });
+  const app = await editorAtEditGate({ changed: true, manualReview: true });
   const marker = app.sandbox.I18n.t('docs.review_before_changes');
   assert.notEqual(marker, 'docs.review_before_changes', 'the key docs.review_before_changes is missing');
   assert.equal(markup(app).includes(marker), true, `"${marker}" not shown`);
@@ -282,6 +275,6 @@ test('#366 with no change since the review the verdict is not marked as before y
 });
 
 test('#366 in pt-BR the secondary after a change reads "Revisar de novo"', async () => {
-  const app = await editorAtEditGate({ changed: true, lang: 'pt-BR' });
+  const app = await editorAtEditGate({ changed: true, lang: 'pt-BR', manualReview: true });
   assert.deepEqual(reviewAgain(app).map((b) => b.label), ['Revisar de novo']);
 });

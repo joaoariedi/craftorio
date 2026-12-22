@@ -8,7 +8,8 @@
 // joined by descendant, `>`, `+` and `~` combinators, and events bubble from the target through its
 // ancestors to the document and the window (listeners, then the `on<type>` property). A click on a
 // disabled control does nothing; a click on a submit button inside a <form> fires the form's
-// `submit`. Form controls keep a live `value` (textarea: its text until set), `checked`, `disabled`.
+// `submit`. Form controls keep a live `value` (textarea: its text until set), `checked` (a radio checked unchecks the
+// others of its group, #767), `disabled`.
 // No layout: scrollTop is a plain number, scrollHeight / clientHeight (and the other metrics) are 0
 // unless a test sets them on an element or redefines them on classes.Element.prototype (elements the
 // code creates later get them too); scrollTo({ top }) sets scrollTop and scrollIntoView() is recorded
@@ -268,7 +269,15 @@ function createDom({ window: win = {} } = {}) {
     get defaultValue() { return this.localName === 'textarea' ? this.textContent : this.getAttribute('value') ?? ''; }
     set defaultValue(v) { if (this.localName === 'textarea') this.textContent = v; else this.setAttribute('value', v); }
     get checked() { return this._checked ?? this.hasAttribute('checked'); }
-    set checked(v) { this._checked = !!v; }
+    set checked(v) {
+      this._checked = !!v;
+      // as a browser: checking a radio unchecks the others of its group (same name, same tree)
+      const name = this.localName === 'input' && this.type === 'radio' && v ? this.getAttribute('name') : null;
+      if (!name) return;
+      let root = this;
+      while (root.parentNode) root = root.parentNode;
+      for (const other of root.querySelectorAll?.('input') || []) if (other !== this && other.type === 'radio' && other.getAttribute('name') === name) other._checked = false;
+    }
     get selected() { return this._selected ?? this.hasAttribute('selected'); }
     set selected(v) { this._selected = !!v; }
     get options() { return this.querySelectorAll('option'); }

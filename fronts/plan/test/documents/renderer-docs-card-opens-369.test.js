@@ -48,6 +48,9 @@ async function documents(lang = 'pt-BR', over = {}) {
   const app = loadApp({
     storage: { 'craftorio.currentProject': 'p1' },
     api: {
+      // This fixture exercises the mechanical sign-off path. The refined path has its own tests.
+      refinePlanIssues: undefined,
+      planIssueProgress: undefined,
       listProjects: async () => [{ id: 'p1', name: 'Project One', repo: 'https://github.com/o/r', folder: 'C:/repo' }],
       getSettings: async () => ({ lastProject: 'p1', developerMode: true }),
       listDocItems: async () => ITEMS.map((it) => ({ ...it })),
@@ -135,6 +138,67 @@ const reads = (app) => app.callsTo('readDoc').map(([, item, d]) => `${item}/${d}
 // every element's markup the page holds now (the editor's gate box, its head, the list)
 const pageHtml = (app) => [...app.elements.values(), ...app.created].map((e) => String(e.innerHTML || '')).join('\n');
 
+async function backToList(app) {
+  await app.click('#back', { attrs: { 'data-docs-back': '' }, dataset: { docsBack: '' }, within: ['#docs-editor'] });
+  await app.settle(20);
+}
+
+for (const [lang, badge] of [['en', 'Interview in progress'], ['pt-BR', 'Entrevista em andamento']]) {
+  test('#757 the card reopens the pending interview before the first draft in ' + lang, async () => {
+    const gate = { approval_id: 'a1', step_id: 'interview_answers' };
+    const app = await documents(lang, {
+      listDocItems: async () => [{ ...ITEMS.find((it) => it.item === DRAFT), runStep: gate.step_id, gate: { step: gate.step_id } }],
+      listActiveRuns: async () => [{ runId: 'r2', gates: [gate] }],
+      runEvents: async () => [{ type: 'step.finished', step_id: 'interview', output: { understanding: 'Use a dark theme', questions: [] } }],
+    });
+    await press(app, cardOf(app, DRAFT).primary);
+    assert.match(app.el('#docs-interview-box').innerHTML, /docs-interview-confirm/);
+    await backToList(app);
+    const card = cardOf(app, DRAFT);
+    assert.ok(card.text.includes(badge), card.text);
+    assert.doesNotMatch(card.text, /Draft ready|Rascunho pronto/i);
+    assert.equal(card.primary.attrs['data-action'], 'open-intent');
+    await press(app, card.primary);
+    assert.match(app.el('#docs-interview-box').innerHTML, /docs-interview-confirm/);
+    assert.equal(app.callsTo('resolveApproval').length, 0);
+    assert.equal(app.callsTo('startRun').length, 0);
+  });
+}
+
+test('#758 Back restores the same title and scroll position even after refreshing the list', async () => {
+  const app = await documents();
+  const view = app.el('#view-docs');
+  const list = app.el('#docs-list');
+  const page = app.sandbox.document;
+  const title = (selector) => {
+    const button = app.el(selector);
+    Object.assign(button.dataset, { item: SIGNED, docsOpen: 'spec', testid: 'docs-open-name' });
+    button.closest = (sel) => sel === '#docs-list-area' ? list : sel === '[data-docs-open]' ? button : null;
+    button.focus = () => { page.activeElement = button; };
+    return button;
+  };
+  const original = title('#original');
+  const refreshed = title('#refreshed');
+  const initial = app.callsTo('listDocItems').length;
+  list.querySelectorAll = () => [app.callsTo('listDocItems').length > initial ? refreshed : original];
+  let reveals = 0;
+  original.scrollIntoView = refreshed.scrollIntoView = () => { reveals++; };
+  original.focus();
+  view.scrollTop = 1375;
+  await app.click('#original', { within: ['#docs-list'] });
+  assert.equal(app.el('#docs-editor').dataset.stage, 'spec');
+  view.scrollTop = 0;
+  page.activeElement = null;
+  await backToList(app);
+  assert.equal(page.activeElement === refreshed, true);
+  assert.equal(view.scrollTop, 1375);
+  assert.equal(reveals, 1, 'only Back should reveal the card');
+  view.scrollTop = 2120;
+  app.run("DocsList.renderHome({ items: [], intents: [] }, null, '')");
+  assert.equal(view.scrollTop, 2120);
+  assert.equal(reveals, 1, 'a background refresh should not reveal the focused card again');
+});
+
 // ---- the plan-ready card ----------------------------------------------------------------------------
 test('#369 an accepted plan\'s card has one filled button and it opens the plan ("Abrir…"), no create-issues', async () => {
   const app = await documents();
@@ -144,8 +208,9 @@ test('#369 an accepted plan\'s card has one filled button and it opens the plan 
   assert.equal(card.text.includes('Criar épico e issues das fases'), false, `card text: ${card.text}`);
   assert.equal(card.buttons.length, 1, `buttons: ${card.buttons.map((b) => b.label).join(' | ')}`);
   assert.equal(card.primary?.label || '', card.buttons[0]?.label || '', 'the only button is not the filled one');
-  assert.match(card.primary?.label || '', /^Abrir\b/, `primary label: ${card.primary?.label}`);
-  assert.match(card.primary?.label || '', /plano/i, `primary label: ${card.primary?.label}`);
+  assert.equal(card.primary?.label, 'Abrir');
+  assert.equal(card.primary?.attrs.title, 'Abrir o plano');
+  assert.equal(card.primary?.attrs['aria-label'], 'Abrir o plano · Offline mode');
 });
 
 test('#369 an accepted plan\'s card in English: its one button reads Open…, no Create epic and phase issues', async () => {
@@ -153,7 +218,9 @@ test('#369 an accepted plan\'s card in English: its one button reads Open…, no
   const card = cardOf(app, PLANNED);
   assert.equal(card.text.includes('Create epic and phase issues'), false, `card text: ${card.text}`);
   assert.equal(card.buttons.length, 1, `buttons: ${card.buttons.map((b) => b.label).join(' | ')}`);
-  assert.match(card.primary?.label || '', /^Open\b/, `primary label: ${card.primary?.label}`);
+  assert.equal(card.primary?.label, 'Open');
+  assert.equal(card.primary?.attrs.title, 'Open the plan');
+  assert.equal(card.primary?.attrs['aria-label'], 'Open the plan · Offline mode');
 });
 
 test('#369 the accepted plan\'s card opens the plan in the editor and starts nothing (no PO request, no run)', async () => {
@@ -243,20 +310,21 @@ test('#369 an accepted intent: its one button opens the intent and starts no run
 // the Product Owner's request), never a request that ignores them
 const READS = /^(list|get|read|planSignoff|projectInputHints|on[A-Z])/;
 test('#369 Create the issues on an accepted plan with no run uses the sign-off\'s language, epic and roadmap stage', async () => {
-  const app = await documents();
+  const app = await documents('pt-BR', { listProjects: async () => [{ id: 'p1', name: 'Project One', repo: 'https://github.com/o/r', folder: 'C:/repo', manifest: { language: 'en' } }] });
   await press(app, cardOf(app, PLANNED).primary);
   await app.settle(20);
   const signoff = fragment(pageHtml(app), 'data-testid="signoff-preview"');
   assert.notEqual(signoff, '', 'no plan sign-off (signoff-preview) in the editor');
-  assert.equal(signoff.includes('data-docs-signoff-lang="en"'), true, 'no English choice in the sign-off');
+  assert.doesNotMatch(signoff, /data-docs-signoff-lang/);
   assert.equal(signoff.includes('data-docs-signoff-stage='), false, 'a roadmap stage choice in the sign-off'); // #566: no stage choice, the stage is 'none' by default
-  await app.click('#docs-editor', { dataset: { docsSignoffLang: 'en' } });
-  await app.settle(10);
   const sent = await createIssues(app);
   assert.notEqual(sent, '', 'Create the issues sent nothing');
-  assert.match(sent, /"en"|issues_language: en|\bEnglish\b/, `the language chosen (en) is not in the request: ${sent}`);
-  assert.match(sent, /"none"|stage: none|not? (put )?on the roadmap/i, `the stage chosen (none: off the roadmap) is not in the request: ${sent}`);
-  assert.match(sent, /Offline mode/, `the epic (new epic: Offline mode) is not in the request: ${sent}`);
+  // #746 "Create issues" calls backlog:create-issue once per issue: the English titles (the language chosen), the
+  // new epic first (its `epic` label), and no `stage` (off the Roadmap: its own step after)
+  const calls = sent.split('\n').filter((l) => l.startsWith('createBacklogIssue ')).map((l) => JSON.parse(l.slice('createBacklogIssue '.length)));
+  assert.deepEqual(calls.map((c) => c[1]), ['Offline mode', 'Offline mode: Sync engine', 'Offline mode: Conflict screen'], `the calls: ${sent}`);
+  assert.deepEqual(calls[0][3], ['epic'], `the epic's call: ${sent}`);
+  assert.equal(calls.every((c) => c[5] == null), true, `a call asks for a roadmap stage: ${sent}`);
 });
 
 // clicks the editor's primary action (Create the issues) and returns what it sent: the non-read api calls and the
@@ -287,9 +355,11 @@ test('#369 Create the issues with no run and a running Roadmap leaves them off t
   const signoff = fragment(pageHtml(app), 'data-testid="signoff-preview"');
   assert.equal(signoff.includes('data-docs-signoff-stage="next"'), false, `a "next open stage" choice: ${text(signoff)}`); // #566: the roadmap stage choice left the sign-off
   const sent = await createIssues(app);
-  assert.match(sent, /stage: none/, `the request does not leave the issues off the Roadmap: ${sent}`); // #566: the stage defaults to 'none'
-  assert.equal(/stage: (new|next)\b/.test(sent), false, `the request still asks for a stage: ${sent}`); // #566: no stage chosen at sign-off
-  assert.match(sent, /Sync engine/, `the plan's issues are not in the request: ${sent}`);
+  // #746 one backlog:create-issue call per issue, none with a roadmap stage (its 6th argument)
+  const calls = sent.split('\n').filter((l) => l.startsWith('createBacklogIssue ')).map((l) => JSON.parse(l.slice('createBacklogIssue '.length)));
+  assert.equal(calls.length, 3, `the calls: ${sent}`);
+  assert.equal(calls.every((c) => c[5] == null), true, `a call asks for a roadmap stage: ${sent}`);
+  assert.match(sent, /Sync engine/, `the plan's issues are not created: ${sent}`);
 });
 
 // review of #369: a plan whose every step already names an issue files none; the Product Owner never gets a request

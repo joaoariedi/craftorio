@@ -8,16 +8,17 @@ Feature: Artifacts
   # change" (Screenshots & images); test-results.json (Tests); review-report.md (Reports); handoffs/
   # developer-1.md, decisions.tsv and logs/develop-1.log (Process); internal files that are never listed:
   # owner.json, a seeded skill under scratch/ (SKILL.md) and a seeded workflow (software-development.yaml)
-  # journey (#220): a run's Artifacts tab on what it produced, then Show all
+  # journey (#220): a run's Deliveries tab on what it produced, then Show all
   @issue-225
   Scenario: The run's artifacts open on what it produced, its result summary first, and Show all adds its process files but never its internal files
     Given the app is open
     And a finished demo run "res00225" with a result summary, screenshots, tests, reports, process and internal files
     When I open the demo run "res00225"
-    And I open the run's Artifacts tab
+    And I open the run's artifact list in Deliveries and comparison
     Then the artifacts show "Produced"
     And the first artifact is "result.md"
-    And the artifact categories are "Result, Screenshots & images, Tests, Reports"
+    And the screenshot "Dashboard after the change" shows only its modified image
+    And the artifact categories are "Result, Tests, Reports"
     And the artifacts do not list "developer-1.md"
     And the artifacts do not list "develop-1.log"
     And the artifacts do not list "SKILL.md"
@@ -57,7 +58,7 @@ Feature: Artifacts
     Given the app is open
     And a finished demo run "new00185" with a new-element screenshot and a failed screenshot
     When I open the demo run "new00185"
-    And I open the run's Artifacts tab
+    And I open the run's artifact list in Deliveries and comparison
     Then the run's screenshot summary mentions "1 new element (no original)"
     And no screenshot error mentions "New export button"
     And the screenshot "New export button" shows only its modified image
@@ -74,7 +75,7 @@ Feature: Artifacts
     Given the app is open
     And the demo run "res00225" has a report "audit-report.md" reading "The audit found no issue." with a form button "Open the report" to a local page
     When I open the demo run "res00225"
-    And I open the run's Artifacts tab
+    And I open the run's artifact list in Deliveries and comparison
     And I open the artifact "audit-report.md"
     Then the artifact shows "The audit found no issue."
     And the artifact shows no "Open the report" button
@@ -87,7 +88,7 @@ Feature: Artifacts
     Given the app is open
     And the demo run "res00225" has a report "audit-report.md" reading "The audit found no issue." with a link "the full log" to a local page
     When I open the demo run "res00225"
-    And I open the run's Artifacts tab
+    And I open the run's artifact list in Deliveries and comparison
     And I open the artifact "audit-report.md"
     Then the artifact shows "the full log" with no link to a local page
     When I click the words "the full log" in the artifact

@@ -22,6 +22,8 @@ async function sections(t, language, lastGroup) {
   for (const id of ['develop', 'pr_open']) emit({ type: 'step.started', step_id: id, visit: 1, step_type: 'agent' });
   app.run("state.runId = 'r1'; showView('run')");
   await app.settle(30);
+  // Overview renders the grouped steps on demand from the metrics link.
+  app.run('renderSteps()');
   assert.deepEqual(app.errors.map((e) => String(e.message)), [], 'the page drew without errors');
   return [...String(app.el('#steps').innerHTML).matchAll(/data-group="([^"]*)"[\s\S]*?<b>([^<]*)<\/b>/g)].map((m) => [m[1], m[2]]);
 }

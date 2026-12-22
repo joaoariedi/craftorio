@@ -9,13 +9,16 @@
 //
 // Normalized items emitted via onItem():
 //   { kind: 'spawn' | 'session' | 'thinking' | 'text' | 'tool_call' | 'tool_result' | 'usage' | 'stderr' | 'raw', ... }
+//
+// #1013: a CLI turn that fails (command or folder missing, spawn error, error result, non-zero exit, time limit) is recorded once as
+// provider.turn.failed (@craftorio/shared/event-record) with opts.runId as its run, and rejects with the same error
+// (err.partial kept); the run ending on it adds no second occurrence (R18). A cancel and the mock record nothing.
 
 require('../domains/workspace/legacy-env'); // MULTIAGENT_* → CRAFTORIO_* for scripts and shells written before the rename (T2b)
 const {
   execFile,
   execSync,
   spawn,
-  spawnSync,
 } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -25,11 +28,14 @@ const readline = require('readline');
 const {
   e2eCiNoPr,
   refuseReal,
+  refuseRealOracle,
 } = require('./simulation');
 const { AGENT_ENV } = require('./capabilities');
 const { childEnv } = require('./child-env');
+const { mergeLoginShellPath, warmLoginShellPath } = require('./login-path');
 const { applyMockInterview } = require('./mock-interview');
 const { applyMockPlan } = require('./mock-plan');
+const { applyMockSpec } = require('./mock-spec');
 const { applyMockTasks } = require('./mock-tasks');
 const { runShim } = require('../domains/machine/shell');
 const { setBrewLookup } = require('../domains/machine/install-commands');
@@ -42,8 +48,11 @@ const {
   isCreditsOut,
   isQuotaError,
   quotaResetAt,
+  STDERR_TAIL,
 } = require('./provider-limits');
+const { followAccounts, runOnAccount, turnAccountName } = require('./turn-account');
 const { emptyUsage } = require('@craftorio/shared/providers/usage');
+const { recordFailure } = require('@craftorio/shared/event-record');
 
 function sleep(ms, signal) {
   return /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
@@ -92,57 +101,6 @@ function refreshWindowsPathAsync() {
     mergeRegistryPaths(values);
   });
   return pathRefreshing;
-}
-
-// macOS and Linux (#316): an app opened from Finder or the Dock inherits PATH=/usr/bin:/bin:...,
-// without Homebrew, ~/.local/bin, nvm... Once per process, the login shell's PATH goes first and
-// the process's own entries follow. A shell that fails, hangs (3 s) or prints no PATH changes
-// nothing. Its stdout goes to a file, not a pipe: a child the shell leaves behind would
-// keep a pipe open past the timeout. SIGKILL: an interactive bash or zsh ignores SIGTERM.
-// fish expands "$PATH" with spaces, so it joins the list with colons itself.
-// The shell runs in a session of its own (LOGIN_SHELL_HELPER: a Node child that spawns it detached, so
-// setsid, and kills its process group after 3 s): an interactive shell started from a process that has a
-// controlling terminal (the engine or the tests launched from a terminal, or through wsl) takes that
-// terminal's foreground, and the kernel then stops the process that started it (SIGTTOU/SIGTTIN), whose
-// own timeout can no longer fire: the engine, or an E2E worker, hung for good.
-const LOGIN_SHELL_HELPER = [
-  "const { spawn } = require('child_process');",
-  "const fs = require('fs');",
-  'const [shell, command, file] = process.argv.slice(1);',
-  "const fd = fs.openSync(file, 'w');",
-  "const c = spawn(shell, ['-ilc', command], { stdio: ['ignore', fd, 'ignore'], detached: true });",
-  "const end = () => process.exit(0);",
-  "const timer = setTimeout(() => { try { process.kill(-c.pid, 'SIGKILL'); } catch { /* gone */ } end(); }, 3000);",
-  "c.on('exit', () => { clearTimeout(timer); end(); });",
-  "c.on('error', () => { clearTimeout(timer); end(); });",
-].join('\n');
-let loginPathMerged = false;
-function mergeLoginShellPath() {
-  if (process.platform === 'win32' || loginPathMerged) return;
-  loginPathMerged = true;
-  const shell = process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/sh';
-  const mark = '__CRAFTORIO_PATH__';
-  let dir;
-  let out = '';
-  try {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'login-path-'));
-    const file = path.join(dir, 'out');
-    const value = path.basename(shell) === 'fish' ? '(string join : $PATH)' : '"$PATH"';
-    // ELECTRON_RUN_AS_NODE: in the app, process.execPath is Electron's binary
-    spawnSync(process.execPath, ['-e', LOGIN_SHELL_HELPER, shell, `printf '${mark}%s${mark}' ${value}`, file], {
-      stdio: 'ignore', timeout: 5000, killSignal: 'SIGKILL', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-    });
-    out = fs.readFileSync(file, 'utf8');
-  } catch { /* no shell: PATH stays as it was */ }
-  if (dir) fs.rmSync(dir, { recursive: true, force: true });
-  // The marked PATH's absolute folders, else a last line made only of absolute folders (a shell
-  // that ignores -c); anything else is noise.
-  const m = new RegExp(`${mark}(.*?)${mark}`, 's').exec(out);
-  const entries = (m ? m[1] : out.trim().split('\n').pop() || '').split(path.delimiter).filter(Boolean);
-  const login = m ? entries.filter((p) => path.isAbsolute(p)) : entries.every((p) => path.isAbsolute(p)) ? entries : [];
-  if (!login.length) return;
-  const current = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
-  process.env.PATH = [...new Set([...login, ...current])].join(path.delimiter);
 }
 
 // The folders the CLIs install to that are often missing from PATH (macOS and Linux); #196: Craftorio's own
@@ -479,7 +437,19 @@ function cliInvocation({ provider, model, effort, providerSessionId, prompt, ext
   return { args, prompt: attachments.length ? `${prompt}\n\n${attachmentsBlock(attachments, provider.type)}` : prompt, promptFile };
 }
 
+// #1013: every way a CLI turn fails (the command or folder missing, a spawn that throws, an error result, a
+// non-zero exit, a timeout) is recorded once here as provider.turn.failed, with the run's id; the rejection is
+// the same error (with err.partial when the turn started). A cancel the person asked for is no failure.
 function runCli(opts, parser) {
+  let turn;
+  try { turn = startCli(opts, parser); } catch (e) { turn = Promise.reject(e); }
+  return turn.catch((err) => {
+    if (err?.message !== 'Cancelled') recordFailure(err, { name: 'provider.turn.failed', module: 'providers', scope: { projectId: opts.projectId || null, runId: opts.runId || null } });
+    throw err;
+  });
+}
+
+function startCli(opts, parser) {
   const { provider, providerSessionId, cwd, timeoutMs, signal, onItem, agentEnv, accountEnv: account, envPlatforms, envPassthrough } = opts;
   const { args, prompt, promptFile } = cliInvocation(opts);
 
@@ -547,7 +517,7 @@ function runCli(opts, parser) {
       if (acc.cut && !opts.hint?.maxRequests) acc.error ||= 'Claude returned an error: error_max_turns (the --max-turns of its args)';
       // #860: the tail of what the CLI printed on stderr says why the turn failed
       const tail = stderr.trim() ? stderr.slice(-800).trim() : '';
-      if (acc.error) return finish(new Error(tail ? `${acc.error}\n\nstderr: ${tail}` : acc.error));
+      if (acc.error) return finish(new Error(tail ? `${acc.error}${STDERR_TAIL}${tail}` : acc.error));
       if (code !== 0 && !acc.text && !acc.cut) return finish(new Error(`Process exited with code ${code}. ${stderr.slice(-800)}`));
       finish(null, { ...turnResult(acc), exitCode: code });
     });
@@ -669,6 +639,7 @@ function mockScenarios(h, statuses = []) {
 // asks for one, the ui_reviewer's dismissed deterministic findings (#387) always; #203: the review's
 // security_findings (a generated one would be a critical blocker and send every simulation back)
 const EMPTY_UNLESS_ASKED = ['preexisting_failures', 'security_findings', 'ui_findings'];
+const signedPlanList = (key, step) => step === 'plan_to_issues' && ['conflicts', 'mockup_differences', 'suggestions', 'reconciliations'].includes(key);
 const mockEmptyList = (key, h) => key === 'dismissed' || (EMPTY_UNLESS_ASKED.includes(key) && !h.sequences?.[key]);
 // The developer's screens to capture (#144): one valid entry of the screenshot command; #57:
 // sequences.screenshots: [[...screens of visit 1], ...] (the last repeating, [] no screen listed)
@@ -737,7 +708,7 @@ function mockValue(s, key, h) {
     // sequences.left_out_not_mine: true: the developer also declares the issue's Tests and Measure tasks (#173)
     // sequences.ui_findings: true: the ui_reviewer (code_review, #151) returns a (blocking) UI finding
     case 'array': {
-      if (mockEmptyList(key, h)) return [];
+      if (mockEmptyList(key, h) || signedPlanList(key, h.stepId)) return [];
       // sequences.files_changed: [[...files of visit 1], ...] (#340: the languages a run changed)
       const files = key === 'files_changed' && h.sequences?.files_changed;
       if (Array.isArray(files) && files.length) return [...files[Math.min(h.visit - 1, files.length - 1)]];
@@ -781,13 +752,20 @@ const MOCK_CITY_PLAN = {
 };
 
 // A schema's mock answer; its `city_plan` (#372) is mockSequences.city_plan[visit - 1] (the last
-// one repeats), else MOCK_CITY_PLAN; a plan's draft and filed issues come from mock-plan.js (#331)
+// one repeats), else MOCK_CITY_PLAN; a plan's draft and filed issues come from mock-plan.js (#331), a spec's draft from mock-spec.js (#800)
+// #568 mockSequences.answers: { <step>: [answer, ...] }: that step's n-th visit answers the n-th answer given, the
+// usual mock answer past the end (an E2E's issue filer that fails once: the GitHub CLI signed out)
 function mockAnswer(h) {
+  const step = String(h.stepId ?? '').split(':')[0];
+  const given = h.sequences?.answers?.[step];
+  const n = h.visit || h.call || 1;
+  if (Array.isArray(given) && n <= given.length) return structuredClone(given[n - 1]);
   // #79: the E2E hook of a CI step that opened no pull request (simulation.e2eCiNoPr)
-  const noPr = String(h.stepId ?? '').split(':')[0] === 'ci' && h.schema?.properties?.pr_url ? e2eCiNoPr() : null;
+  const noPr = step === 'ci' && h.schema?.properties?.pr_url ? e2eCiNoPr() : null;
   if (noPr) return noPr;
   const out = mockValue(h.schema, '', h);
   applyMockPlan(out, h.prompt);
+  applyMockSpec(out, h.prompt); // #800
   applyMockInterview(out, h.prompt, h.visit); // #333
   applyMockTasks(out, h.prompt); // #548
   if (!out || typeof out !== 'object' || !('city_plan' in out)) return out;
@@ -917,12 +895,14 @@ async function runMock({ prompt, providerSessionId, model, hint, signal, onItem,
 // the limits before anything runs (checkAttachments); see "Image attachments" above.
 /** @param {any} opts the turn: { provider: { type }, prompt, model, onItem, attachments, ... } @returns {Promise<TurnResult & Record<string, any>>} */
 async function runTurn(opts) {
-  if (opts.provider.type !== 'mock') refuseReal(`the ${opts.provider.type} provider`);
+  // #535: opts.oracleTurn, set by the Oracle's own turns only: an Oracle drill lets them through
+  if (opts.provider.type !== 'mock') (opts.oracleTurn ? refuseRealOracle : refuseReal)(`the ${opts.provider.type} provider`);
   // #728: a caller without an onItem (the refactor ranking did) must never crash the turn
   opts = { ...opts, attachments: checkAttachments(opts.attachments), onItem: opts.onItem || (() => {}) };
   const adapter = registry.byType(opts.provider.type);
   if (!adapter) throw new Error(`Unknown provider: ${opts.provider.type}`);
-  return adapter.cli ? runCli(opts, adapter.parse) : runMock(opts);
+  // #896: a turn outside a run gives no accountEnv: it follows Settings' accounts too
+  return adapter.cli ? runOnAccount(opts, (o) => runCli(o, adapter.parse)) : runMock(opts);
 }
 
 // A tool call refused by the agent's allowlist (cli_args) rather than a command that ran and
@@ -955,6 +935,7 @@ module.exports = {
   cliDirs,
   cliInvocation,
   emptyUsage,
+  followAccounts,
   gitConfigEnv,
   homebrewInstalled,
   imageInput,
@@ -980,6 +961,8 @@ module.exports = {
   sleep,
   sniffImage,
   storeAttachments,
+  turnAccountName,
   turnResult,
+  warmLoginShellPath,
   withCliPath,
 };

@@ -22,6 +22,7 @@ const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
 
 const LOAD_TIMEOUT = 30000;
+
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // "AI development local hero" → matches "AI Development (local hero)", "ai-development-local-hero"…
 const workflowRe = (name, { whole = false } = {}) => {
@@ -91,11 +92,8 @@ Then('every run row shows the workflow {string}', async ({ e2e }, name) => {
     .filter((text) => !re.test(text)), { timeout: LOAD_TIMEOUT, message: `rows not of the workflow "${name}"` }).toEqual([]);
 });
 
-Then('the run list shows the run {string}', async ({ e2e }, fragment) => {
-  await expect(runRow(e2e.window, fragment).first()).toBeVisible({ timeout: LOAD_TIMEOUT });
-});
-
-Then('the run list does not show the run {string}', async ({ e2e }, fragment) => {
+Then(/^the run list (shows|does not show) the run "([^"]+)"$/, async ({ e2e }, mode, fragment) => {
+  if (mode === 'shows') return expect(runRow(e2e.window, fragment).first()).toBeVisible({ timeout: LOAD_TIMEOUT });
   await listedRows(e2e.window);
   await expect(runRow(e2e.window, fragment)).toHaveCount(0);
 });

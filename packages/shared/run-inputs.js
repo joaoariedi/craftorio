@@ -24,7 +24,8 @@
 //   enum is skipped (the next source is); another kind's values never apply, except #573 a project-wide
 //   input (`PROJECT_WIDE`, the push after a local merge): only Feature's value (saved, then repository),
 //   for every workflow, also one with no kind; savedKind(kind, key): the kind a value is saved under
-//   (Feature for a project-wide input, whatever tab shows it);
+//   (Feature for a project-wide input, whatever tab shows it); SELF_IMPROVEMENT (#785): the project inputs Skills ›
+//   Self-improvement sets instead of Settings › Workflow parameters;
 // - chosen(inputs, defs, project): the inputs worth saving on an item: never a blank one, never one equal
 //   to what is shown anyway; an input the workflow does not declare stays;
 // - toBoolean(k, v), startValue(k, def, v), startNames(defs, given): the start's own rules, which
@@ -54,6 +55,11 @@
     'push_after_merge',
   ];
   const PROJECT_WIDE_KIND = 'feature';
+  // #785: project inputs set in Skills › Self-improvement (Feature's, beside the automatic retrospectives), not in
+  // Settings › Workflow parameters
+  const SELF_IMPROVEMENT = [
+    'retrospective',
+  ];
   // the kind a project parameter is saved under: Feature's for a project-wide one, whatever tab shows it
   const savedKind = (kind, key) => (PROJECT_WIDE.includes(key) ? PROJECT_WIDE_KIND : kind);
 
@@ -221,6 +227,7 @@
     resolveRunInputs,
     sameValue,
     savedKind,
+    SELF_IMPROVEMENT,
     shownDefault,
     startNames,
     startValue,

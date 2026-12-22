@@ -132,9 +132,13 @@ test('a cut line whose release run was held pauses the roadmap; Resume checks th
   assert.equal(release.inputs.version, 'v1.0');
 });
 
-test('#218 a release run of a project with an e2e-suites.json keeps every E2E lane (no e2e_lanes override)', async (t) => {
+test('#218 a release run of a project with scripts/e2e.js and an e2e-suites.json keeps every E2E lane (no e2e_lanes override)', async (t) => {
   const { api, p } = await roadmapAtLine(t, 'release-lanes', '20260301-100000-rel00218', { status: 'cancelled' });
   assert.ok(p.folder, 'the project has its folder');
+  // #580: the lanes are this repository's own runner's, not any project's with a suites file
+  fs.mkdirSync(path.join(p.folder, 'scripts'));
+  fs.writeFileSync(path.join(p.folder, 'scripts', 'e2e.js'), '// --all-lanes: the @slow and @webgl scenarios too\n');
+  fs.writeFileSync(path.join(p.folder, 'package.json'), JSON.stringify({ name: 'craftorio', scripts: { 'test:e2e': 'node scripts/e2e.js' } }));
   fs.writeFileSync(path.join(p.folder, 'e2e-suites.json'), JSON.stringify({ suites: [] }));
   await api['roadmap:start']({ projectId: p.id, simulated: true });
   await api['roadmap:start']({ projectId: p.id, simulated: true });

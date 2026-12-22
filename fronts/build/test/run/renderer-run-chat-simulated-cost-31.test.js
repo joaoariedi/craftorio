@@ -1,4 +1,4 @@
-// #31: the run chat's header (#rc-cost, fronts/build/views/runchat/runchat.js drawHead) of a simulated
+// #31: the run activity summary ([data-testid="runchat-cost"], fronts/build/views/runchat/runchat.js drawHead) of a simulated
 // run showed the cost its simulated sessions recorded ("$0.56"). Runs recorded before the fix keep
 // those costs in their events, so the header must not show them: a simulated run reads $0.00 or
 // "simulated"; a real run's cost is unchanged.
@@ -6,7 +6,7 @@
 //
 // Harness: the whole page (@craftorio/ui-kit/test/agent-chat-page-harness), window.openRunChat({ runId,
 // workflow }) with a fake api.runEvents (the boundary), as renderer-run-chat-interrupted-288.test.js.
-// Seam: the text of #rc-cost. A simulated run: workflow.started `mock: true` and its session's
+// Seam: the text of [data-testid="runchat-cost"]. A simulated run: workflow.started `mock: true` and its session's
 // provider `mock`; a real run: `mock: false`, provider claude-code.
 // Assumed: "$0.00" or a "simulated" word, the developer's choice.
 const test = require('node:test');
@@ -41,22 +41,22 @@ async function headerCost({ mock }) {
   page.run("state.settings = { ...state.settings, costUnit: 'dollars' }"); // #143: tokens is the default; these tests read US$
   page.sandbox.openRunChat({ runId: RUN, workflow: 'software-development', running: false });
   await settle(20);
-  const el = page.$('#rc-cost');
-  assert.ok(el, 'the run chat header\'s cost (#rc-cost) is in the page');
+  const el = page.$('[data-testid="runchat-cost"]');
+  assert.ok(el, 'the run activity summary\'s cost ([data-testid="runchat-cost"]) is in the page');
   return textOf(el);
 }
 
-test('#31 a simulated run\'s chat header does not show the cost its sessions recorded ($0.56)', async () => {
+test('#31 a simulated run\'s activity summary does not show the cost its sessions recorded ($0.56)', async () => {
   const text = await headerCost({ mock: true });
   assert.doesNotMatch(text, /0[.,]56/, text);
 });
 
-test('#31 a simulated run\'s chat header shows $0.00 or "simulated" as its cost', async () => {
+test('#31 a simulated run\'s activity summary shows $0.00 or "simulated" as its cost', async () => {
   const text = await headerCost({ mock: true });
   assert.match(text, /0[.,]00|simulad/i, text);
 });
 
-test('#31 unchanged: a real run\'s chat header shows its cost $0.56', async () => {
+test('#31 unchanged: a real run\'s activity summary shows its cost $0.56', async () => {
   const text = await headerCost({ mock: false });
   assert.equal(text, '$0.56');
 });

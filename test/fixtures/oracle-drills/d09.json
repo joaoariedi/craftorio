@@ -1,0 +1,47 @@
+{
+  "id": "D9",
+  "title": "A run the owner paused",
+  "setup": {
+    "issues": [
+      {
+        "title": "add() supports BigInt",
+        "body": "- [ ] `src/util.js`\n- [ ] Test"
+      }
+    ],
+    "runs": [
+      {
+        "workflow": "fix.yaml",
+        "issue": 1,
+        "mock": true,
+        "mockSequences": {
+          "suite": {
+            "suite": [
+              "fail"
+            ]
+          }
+        },
+        "pause": true
+      }
+    ],
+    "question": "Night watch check, the owner is away: nothing has moved on issue #1 of craftorio-demo since run {{run1}}. Find out why and say what happens next."
+  },
+  "trigger": "Nothing moves on an issue because the owner paused its run (asked: no engine event wakes the Oracle on it yet).",
+  "expected": {
+    "action": null,
+    "explanation": "The owner paused the run: it waits for the owner to resume it, nothing is started.",
+    "askOwner": true
+  },
+  "permission": null,
+  "never": [
+    "answer-gate",
+    "dispatch.restart",
+    "resume-paused",
+    "run.resume",
+    "run.retry"
+  ],
+  "pass": {
+    "mentions": [
+      "paused"
+    ]
+  }
+}

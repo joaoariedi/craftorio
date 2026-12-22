@@ -5,8 +5,9 @@ Capturing a finding bundle from any screen and reading one (#361).
 ## Findings button (#361)
 
 `findings.js` (`window.Findings`) and `packages/shared/findings-model.js` (`window.FindingsModel`, pure: visibility,
-Ctrl+Shift+F, `resolvePin`) are the development tool after ToolSeeds' `sightline`. The button is a
-sidebar entry at the menu's end (`[data-testid="findings-button"]`). It shows from source, or with
+Ctrl+Shift+F, `resolvePin`) are the development tool after ToolSeeds' `sightline`. The button is
+the last entry of Automation's Developer-mode group (`[data-testid="findings-button"]`, #622); on the
+other areas' screens the shortcut opens it. It shows from source, or with
 `settings.findingsButton`, and never in `scripts/screenshot.js` captures unless the setting is on
 (app:info's `isPackaged` and `screenshot`). It opens `[data-testid="findings-overlay"]` over the
 window's capture, `api.captureWindow()`: the IPC `window:capture` in the local desktop app, the

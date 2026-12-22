@@ -25,7 +25,7 @@
 
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
-const { runTab } = require('../support/run-screen');
+const { openRunSessions, closeRunSessions } = require('../support/run-screen');
 
 const LOAD_TIMEOUT = 30000;
 // the CLI checks (each CLI's --version and auth status)
@@ -252,10 +252,7 @@ Then("Agents & CLIs warns that the Codex account lacks Codex's models and will u
 // (data-agent="<id>", "Developer" → developer). Its badges read the provider and the model.
 Then("the Run screen's {string} session runs on {string} with the model {string}", async ({ e2e }, name, provider, model) => {
   const page = e2e.window;
-  // #407: the session cards show beside the Sessions tab's panel (one tab row)
-  const sessions = runTab(page, 'Sessions');
-  await expect(sessions).toBeVisible({ timeout: LOAD_TIMEOUT });
-  if ((await sessions.getAttribute('aria-selected')) !== 'true') await sessions.click();
+  await openRunSessions(page);
   const selector = name === 'Orchestrator'
     ? '[data-testid="run-session-card"][data-id="orchestrator"]'
     : `[data-testid="run-session-card"][data-agent="${name.trim().toLowerCase().replace(/\s+/g, '_')}"]`;
@@ -264,4 +261,5 @@ Then("the Run screen's {string} session runs on {string} with the model {string}
   await expect(card).toContainText(new RegExp(`${escRe(provider)}[\\s\\S]*${escRe(model)}`, 'i'), { timeout: LOAD_TIMEOUT });
   // none of Claude's models left on it
   await expect(card).not.toContainText(/claude-(opus|sonnet|haiku|fable)-/);
+  await closeRunSessions(page);
 });

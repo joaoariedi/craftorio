@@ -45,6 +45,94 @@ test('#312 an account switch and a run waiting for credits are notified with the
   assert.equal(wait.body, 'Project: demo\nNo claude account has credits left. The run waits: add or enable an account, or stop the run.');
 });
 
+// ---- #926: with Accounts v2 the notices say why, never the provider's own message -------------------------------
+// accountNotice reads the new fields: agent.account_switch's choice_reason (why the new account was chosen) and
+// run.waiting_credits's reason (why the run waits: notify.account_wait_title / notify.account_wait_body). The words come
+// from run.account_reason.<code> and run.account_wait.<code> (an unknown code: .other). The tests read en.json at test
+// time and check each literal part of the key's text (what is between its {placeholders}), so the wording is free.
+const EN = () => JSON.parse(fs.readFileSync(path.join(__dirname, '../../../shared/i18n/en.json'), 'utf8'));
+const RAW_926 = 'RAW-PROVIDER-926 You have hit your limit · resets 3pm';
+const CHOICES_926 = ['below-threshold', 'unknown-quota', 'reserve', 'within-limits', 'next-in-turn', 'exclusive-use'];
+const WAITS_926 = ['usage-limit', 'out-of-credits', 'account-limit', 'none-eligible', 'no-accounts'];
+/** The literal parts of an en.json text (fails when the key is missing). */
+function parts926(key) {
+  const text = EN()[key];
+  assert.equal(typeof text, 'string', `en.json has ${key}`);
+  return text.split(/\{[^}]*\}/).map((p) => p.replace(/^[\s.,:;·—-]+|[\s.,:;·—-]+$/g, '')).filter((p) => p.length >= 3);
+}
+function says926(said, key) {
+  const found = parts926(key);
+  assert.ok(found.length > 0, `${key} has words`);
+  for (const part of found) assert.ok(said.toLowerCase().includes(part.toLowerCase()), `"${said}" says ${key} ("${part}")`);
+}
+const switch926 = (choice) => runNotice({
+  type: 'agent.account_switch', run_id: 'r1', agent: 'writer', step_id: 'write', provider: 'claude', from: 'Claude A', to: 'Claude B',
+  from_id: 'acc-a', to_id: 'acc-b', reason: RAW_926, choice_reason: choice, until: '2026-12-01T15:00:00.000Z',
+}, RUN);
+const wait926 = (reason, more = {}) => runNotice({
+  type: 'run.waiting_credits', run_id: 'r1', agent: 'writer', step_id: 'write', provider: 'claude', until: '2026-12-01T15:00:00.000Z',
+  reason, next_attempt: '2026-12-01T15:00:00.000Z', ...more,
+}, RUN);
+
+for (const choice of CHOICES_926) {
+  test(`#926 an account switch (Accounts v2) says why the new account was chosen: ${choice}`, () => {
+    const n = switch926(choice);
+    assert.equal(n.event, 'fallback');
+    assert.deepEqual(n.target, { runId: 'r1', workflow: 'software-development' });
+    for (const name of ['Claude A', 'Claude B', 'writer']) assert.ok(n.body.includes(name), `the body names ${name}: ${n.body}`);
+    says926(n.body, `run.account_reason.${choice}`);
+    for (const said of [n.title, n.body]) {
+      assert.equal(said.includes(choice), false, `no raw code in "${said}"`);
+      assert.equal(said.includes('RAW-PROVIDER-926'), false, `no provider message in "${said}"`);
+    }
+  });
+}
+
+test('#926 an account switch with an unknown choice code says the general reason, never the code', () => {
+  const n = switch926('a-new-choice-926');
+  says926(n.body, 'run.account_reason.other');
+  assert.equal(`${n.title}\n${n.body}`.includes('a-new-choice-926'), false, n.body);
+  assert.equal(`${n.title}\n${n.body}`.includes('RAW-PROVIDER-926'), false, n.body);
+});
+
+for (const reason of WAITS_926) {
+  test(`#926 a run waiting for an account (Accounts v2) says why it waits: ${reason}`, () => {
+    const n = wait926(reason);
+    assert.equal(n.event, 'fallback');
+    assert.deepEqual(n.target, { runId: 'r1', workflow: 'software-development' });
+    assert.ok(n.title.includes('software-development'), n.title);
+    says926(n.title, 'notify.account_wait_title');
+    says926(n.body, 'notify.account_wait_body');
+    says926(n.body, `run.account_wait.${reason}`);
+    // not today's "No claude account has credits left" (flag off, #312)
+    assert.equal(/credits left/i.test(n.body), false, n.body);
+    for (const said of [n.title, n.body]) {
+      assert.equal(said.includes(reason), false, `no raw code in "${said}"`);
+      assert.equal(said.includes('RAW-PROVIDER-926'), false, `no provider message in "${said}"`);
+    }
+  });
+}
+
+test('#926 a wait with an unknown reason code says the general reason, never the code', () => {
+  const n = wait926('a-new-wait-926');
+  says926(n.body, 'notify.account_wait_body');
+  says926(n.body, 'run.account_wait.other');
+  assert.equal(`${n.title}\n${n.body}`.includes('a-new-wait-926'), false, n.body);
+});
+
+test('#926 a wait from exclusive use or with a limited account says its reason and never quotes the provider', () => {
+  const n = wait926('usage-limit', { exclusive_use: 'acc-a', limited_until: '2026-12-01T18:00:00.000Z', message: RAW_926 });
+  says926(n.body, 'run.account_wait.usage-limit');
+  assert.equal(`${n.title}\n${n.body}`.includes('RAW-PROVIDER-926'), false, n.body);
+  assert.equal(/credits left/i.test(n.body), false, n.body);
+});
+
+test('#926 a wait without a reason (Accounts v2 off) keeps today\'s notice', () => {
+  const n = runNotice({ type: 'run.waiting_credits', run_id: 'r1', agent: 'writer', step_id: 'write', provider: 'claude', until: null }, RUN);
+  assert.equal(n.title, 'Waiting for credits: software-development');
+  assert.equal(n.body, 'Project: demo\nNo claude account has credits left. The run waits: add or enable an account, or stop the run.');
+});
+
 test('a run\'s display title (#84) is shown with its workflow; without one the workflow alone is used', () => {
   const titled = { ...RUN, title: 'Notifications, 2nd try after conflict' };
   const started = runNotice({ type: 'workflow.started', run_id: 'r1', workflow: 'software-development' }, titled);

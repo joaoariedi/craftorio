@@ -65,6 +65,8 @@ const RunKitEntry = {
   gateDependenciesHtml,
   /** A check_environment gate's cause in the interface language; '' for another gate (#30). */
   gateEnvironmentText,
+  /** Maps boolean approvals and choice IDs to their gate keys. */
+  gateKeyOf,
   /** The feedback field under a gate's answers. */
   gateFeedbackHtml,
   /** A gate's Confirm and its collapsed Details (#290). */
@@ -77,6 +79,8 @@ const RunKitEntry = {
   gatePickOption,
   /** The answer button of the selected option; null when none is selected. */
   gatePickedButton,
+  /** The recommendation block of a gate's card: the option and who recommends it, the Oracle included (#767). */
+  gateRecommendationHtml,
   /** A gate's report and the rest of its message (#290). */
   gateReportParts,
   /** A gate's shape: what its card shows. */
@@ -125,6 +129,8 @@ const RunKitEntry = {
   openResumeDialog,
   /** Opens the Supervisor on the shown run. */
   openSupervisorForCurrent,
+  /** Opens an interactive terminal in the worktree of a pending developer check. */
+  openWorktreeTerminal,
   /** Run App's state on every gate shown. */
   paintGateApps,
   /** Parses an amount: "12.5", "12,5", "$50", "1.5M", "200k" (empty → null, invalid → NaN). */
@@ -135,6 +141,8 @@ const RunKitEntry = {
   prBadge,
   /** The avatar of a run's progress chip. */
   progressAvatar,
+  /** Closes a run reader and clears buffered events, even if the pane closed before its id arrived. */
+  releaseRunTerminal,
   /** A CSV or TSV text as a table. */
   renderDelimited,
   /** A JSON text, highlighted. */
@@ -159,8 +167,12 @@ const RunKitEntry = {
   runAppCommandHtml,
   /** A run's total cost as people read it (#117). */
   runCostText,
+  /** A separate price for token totals when the run has a known cost. */
+  runPriceHtml,
   /** "title · workflow · project" of a run, for toasts, dialogs and tooltips. */
   runLabel,
+  /** The pull request currently associated with a run, including refreshed PR metadata. */
+  runPr,
   /** A run's pull request badge, as HTML: prBadge, set as `window.runPrBadge` (run-meta.js). */
   runPrBadge: prBadge,
   /** A run's title. */

@@ -93,7 +93,7 @@ test('language input: spaces and repeated values are normalised ("rust, js, rust
   assert.equal(newRun(t, { language: 'rust, js, rust' }).inputs.language, 'rust,js');
   assert.equal(newRun(t, { language: ' js ,rust' }).inputs.language, 'js,rust');
   assert.equal(newRun(t, { language: 'rust' }).inputs.language, 'rust');
-  assert.equal(newRun(t, {}).inputs.language, 'js');
+  assert.equal(newRun(t, {}).inputs.language, 'other'); // #577: never js in silence
 });
 
 test('language input: an unknown item or a value with no language is refused with the allowed list', (t) => {

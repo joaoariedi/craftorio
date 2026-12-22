@@ -1,10 +1,10 @@
 // #347: reviewer and developer look for an existing helper before adding a rule or mapping.
 // skills/code-review gets a reuse pass before the verdict: for each new function, constant or
 // mapping table of the diff, search the repository (name, mapped literal values, the rule it
-// computes); a rule or table found elsewhere is a `major` finding naming both places and the one
+// computes); a rule or table found elsewhere gets a finding naming both places and the one
 // to keep (plain copied lines stay `minor`). The developer is told the same up front and names in
 // its handoff what it reused. A review fixture (test/fixtures/review-reuse/) keeps the case of a
-// second provider mapping table: its expected finding is `major` with both paths, and the skill
+// second provider mapping table: its expected finding is `minor` with both paths, and the skill
 // states every rule the fixture needs. Read from the bundled skills and workflow YAML.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -51,7 +51,7 @@ test('#347 the reuse pass searches the repository for each new function, constan
   assert.match(body, /\brule\b/i);
 });
 
-test('#347 a rule or table found elsewhere is major, naming both places, the one to keep and the helper to call; copied lines stay minor', () => {
+test('#347 a rule or table found elsewhere is assessed for impact, naming both places, the one to keep and the helper to call; copied lines stay minor', () => {
   const { body } = reusePass();
   assert.match(body, /`?major`?/);
   assert.match(body, /both places/i);
@@ -60,11 +60,25 @@ test('#347 a rule or table found elsewhere is major, naming both places, the one
   assert.match(body, /copied lines[^.]*`?minor`?|`?minor`?[^.]*copied lines/i);
 });
 
-test('#347 the severity table no longer keeps every duplication minor: a duplicated rule or mapping is major', () => {
+test('#347 the severity table no longer keeps every duplication minor: a divergent rule or mapping can be major', () => {
   const text = skill('code-review');
   const majorRow = text.split('\n').find((l) => l.startsWith('| `major`'));
   assert.ok(majorRow, 'the severity table has its major row');
   assert.match(majorRow, /rule|mapping/i, 'the major row names a duplicated rule or mapping');
+});
+
+test('review distinguishes duplicate policies from trivial helpers and preserves mandatory checks on follow-up', () => {
+  const text = reviewerText();
+  assert.match(text, /second source of truth.*?is `major` even when both copies agree today/);
+  assert.match(text, /trivial helpers or formatting is `minor`/);
+  assert.match(text, /Order findings by impact, highest first/);
+  assert.match(text, /reachable input produces a material divergence/);
+  assert.match(text, /stale remote base/);
+  assert.match(text, /trigger, expected and observed behaviour, impact and evidence/);
+  assert.match(text, /Verify pending fixes, the new diff and regressions/);
+  assert.match(text, /missing mandatory requirement still counts in any round/);
+  assert.match(text, /flag the external dependency/);
+  assert.match(text, /separate security policy/);
 });
 
 test('#347 the reuse pass runs unattended: it records an assumption, never asks', () => {

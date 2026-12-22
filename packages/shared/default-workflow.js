@@ -37,7 +37,8 @@
 //   (also project-run-defaults.js); variantTestOrder(variant): the test order it runs (code_first |
 //   e2e_first | null, project-run-defaults.js and the project's Workflows cards); installedFile(name, files): a workflow name's file, an old name's
 //   through its alias; kindTarget(entry, files) → { file, inputs }: what a kind's entry runs;
-//   KIND_ENTRIES (#278: every kind): the kinds with an entry of their own, the map's keys;
+//   KIND_ENTRIES (#278: every kind): the kinds with an entry of their own, the map's keys; #775 BUILTIN_WORKFLOWS: the
+//   built-in workflows a manifest may name in `default` and `kinds` without listing them (each kind's, release, ci);
 //   #267 SETTINGS_KINDS (feature, fix, release, ci: the kinds a project's Settings tune), kindWorkflowName(project,
 //   manifest, kind) (a kind's workflow name: the entry's, release.yaml's and ci.yaml's by name, #285) and
 //   kindOfFile(project, manifest, file) (the kind a workflow file serves, or null; #571: chore and refactor too): the engine's run start,
@@ -291,6 +292,9 @@
 
   // #267: the kinds a project's Settings tune: feature, fix, release (release.yaml, by its name) and ci (#285: ci.yaml, by its name)
   const NAMED_KINDS = Object.freeze(['release', 'ci']);
+  // #775: the workflows built into Craftorio that a manifest's `default` and `kinds` may name without listing them: each
+  // kind's bundled workflow (feature, fix, write-doc, deps…) and the named kinds' (release, ci)
+  const BUILTIN_WORKFLOWS = Object.freeze([...new Set([...KIND_ENTRIES.map((kind) => KIND_DEFAULTS[kind] || kind), ...NAMED_KINDS])].sort());
   const TUNED_ENTRIES = Object.freeze(['feature', 'fix']);
   const SETTINGS_KINDS = Object.freeze([...TUNED_ENTRIES, ...NAMED_KINDS]);
   /** #267: the workflow name (no .yaml) of a Settings kind for a project, or null. */
@@ -388,6 +392,7 @@
     aliasOf,
     ALIASES,
     BUILD,
+    BUILTIN_WORKFLOWS,
     chosenWorkflows,
     KIND_ENTRIES,
     KINDS,

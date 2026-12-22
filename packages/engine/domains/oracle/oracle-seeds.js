@@ -86,7 +86,7 @@ async function runSeed({ root, project, seed, oracle, mock, exec, tool, agent = 
     try { model = JSON.parse(String(out ?? '')); } catch (e) { throw new Error(`The tool's output is not JSON (${e.message}): ${tool.command}`); }
     return saveRun(root, project, seed, { html: toolPage(seed, model), model, meta: { ...base, source: 'tool', command: tool.command, costUsd: 0, tokens: {} } });
   }
-  const refused = oracle.budgetRefusal();
+  const refused = await oracle.budgetRefusal();
   if (refused) return { refused };
   // a fresh session each time: usage.jsonl reads a null startReason as a resumed one (#280)
   const res = await oracle.oneTurn({ prompt: seedPrompt({ project, seed }), model: agent?.model, effort: agent?.effort, onItem, startReason: 'seed' });

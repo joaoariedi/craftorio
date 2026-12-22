@@ -68,3 +68,22 @@ test('#420 a repository without language keeps writing its PR/MR descriptions in
   const line = await languageLineOf(t, '');
   assert.equal(/PR\/MR descriptions[^;.]*Português \(Brasil\)/.test(line), true, line);
 });
+
+// #795: write-doc's worktree is a separate documents repository (inputs.docs_repo); the language is the product's
+test('#795 a separate documents repository (no manifest, English README) takes the language of inputs.project_path', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'language-run-795-'));
+  try {
+    const project = path.join(dir, 'project');
+    const docs = path.join(dir, 'docs');
+    fs.mkdirSync(path.join(project, '.craftorio'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.craftorio', 'project.yaml'), `${MANIFEST}language: pt-BR\n`);
+    fs.mkdirSync(docs);
+    fs.writeFileSync(path.join(docs, 'README.md'), '# Documents\n\nThe product documents of the team: intents, specs and plans for every work item.\n');
+    const file = path.join(__dirname, '..', '..', '..', '..', 'workflows', 'write-doc.yaml');
+    const r = new WorkflowRun({ file, inputs: { project_path: project, docs_repo: docs, item: '2026-12-13-x' }, mock: true, runsDir: path.join(dir, 'runs') });
+    r.ctx.worktree_dir = docs;
+    assert.equal(r.repositoryLanguageCode(), 'pt-BR');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

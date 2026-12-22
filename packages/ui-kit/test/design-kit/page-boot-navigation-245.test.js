@@ -67,7 +67,8 @@ test('#245 showView(\'settings\', { tab: \'budget\' }) opens Settings on its Bud
   page.run('showView("settings", { tab: "budget" })');
   await settle(20);
   assert.equal(page.run('state.view'), 'settings');
-  assert.deepEqual(activeOf(page, '.settings-tab', 'data-stab'), ['budget']);
+  assert.deepEqual(activeOf(page, '#sidebar-menu .nav-item[data-view="settings"]', 'data-tab'), ['budget']);
+  assert.equal(page.$('[data-spage="budget"]').classList.contains('hidden'), false, 'the section is shown');
 });
 
 test('#245 showView(\'workflows\', { tab }) opens Workflows on that tab, and again on another one', async () => {

@@ -50,6 +50,8 @@ describe('#611 fix.yaml (remote): an urgent fix of a two-branch project', { conc
       assert.ok(transitions.includes('ci>pr_monitor') || transitions.includes('pr_open>pr_monitor'), transitions.join(' '));
       assert.ok(!transitions.includes('pr_monitor>end'), `the first PR's merge does not end the run: ${transitions.join(' ')}`);
       assert.ok(startedSteps(events).includes(second), `${second} is started: ${transitions.join(' ')}`);
+      // #787: right after the first PR's merge the hotfix runs the whole suite (hotfix_verify), then the second PR
+      assert.ok(transitions.includes('pr_monitor>hotfix_verify') && transitions.includes('hotfix_verify>bring_pr'), transitions.join(' '));
       assert.equal(transitions[transitions.length - 1], `${second}>end`, transitions.join(' '));
       // production (protected or not) gets the fix by PR only: Remote never merges or pushes to it itself
       assert.ok(!transitions.some((x) => /push_main|resolve_merge|merge_blocked/.test(x)), `no local merge in remote mode: ${transitions.join(' ')}`);

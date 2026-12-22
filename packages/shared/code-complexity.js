@@ -58,6 +58,8 @@
   }
 
   const FUNCTIONS = new Set(['ArrowFunctionExpression', 'FunctionDeclaration', 'FunctionExpression']);
+  // whether a syntax node is a function (declaration, expression or arrow)
+  const isFunction = (n) => Boolean(n) && FUNCTIONS.has(n.type);
   const BRANCHES = new Set(['CatchClause', 'ConditionalExpression', 'DoWhileStatement', 'ForInStatement', 'ForOfStatement', 'ForStatement', 'IfStatement', 'LogicalExpression', 'WhileStatement']);
   // the children of a node that sit one nesting level deeper
   const NESTED_BODIES = {
@@ -143,7 +145,7 @@
 
   // Walks one function's own code: branch points and nesting; nested functions go to `state.inner`.
   function walk(node, parent, depth, state) {
-    if (FUNCTIONS.has(node.type) && node !== state.fn) {
+    if (isFunction(node) && node !== state.fn) {
       state.inner.push({ node, name: functionName(node, parent, state.name) });
       return;
     }
@@ -180,8 +182,11 @@
   // Whether the core measures the file at `file` (by its extension)
   const measures = (file) => MEASURED.test(String(file || ''));
 
-  // `parse` (Node only) is also the format-only proof's parser (packages/engine/engine/format-only.js, #282)
+  // `parse` (Node only) is also the format-only proof's parser (packages/engine/engine/format-only.js, #282);
+  // `parse`, `children` and `isFunction` are the event coverage's walker too (scripts/event-coverage.js, #1012)
   const api = {
+    children,
+    isFunction,
     measures,
     measureSource,
     parse,

@@ -4,6 +4,7 @@
 require('../../domains/run').useRunComposition(); // #179: the run's own machine steps come with its composition too
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { afterCapture } = require('../helpers/after-capture');
 const { RULE, commit, defaults, git, load, plainGit, project } = require('../helpers/fake-gitleaks');
 const { WorkflowRun } = require('../../engine/workflow');
 const { commitRange } = require('../../engine/secret-scan');
@@ -64,14 +65,19 @@ for (const name of ['feature']) {
     const scope = (vars, previous) => ({ inputs: { ...defaults(wf), mode: 'validated', validation: 'validated', task: 't', screenshots: 'changed' }, vars, output: { status: 'pass' }, choice: 'continue', previous_step: previous, worktree_dir: '', steps: { develop: { output: { committed: false, screenshots: [{}], issues: [] } } } });
     for (const previous of ['develop', 'secret_found', 'secret_scan_error']) {
       assert.equal(through(scope({ after_scan: 'gate' }, previous)).goto, 'developer_check', previous);
-      for (const next of ['review', 'ui_review']) assert.equal(through(scope({ after_scan: next }, previous)).goto, 'code_review', previous);
+      assert.equal(through(scope({ after_scan: 'review' }, previous)).goto, 'code_review', previous);
     }
-    // the ui_reviewer runs after the captures, as it did before the scan, never after another check
-    const ui = (vars, previous) => Boolean(evalExpr(at('code_review').agent_when.ui_reviewer, scope(vars, previous)));
-    assert.deepEqual([ui({ after_scan: 'ui_review' }, 'secret_scan'), ui({ after_scan: 'gate' }, 'developer_check'), ui({ after_scan: 'review' }, 'secret_scan')], [true, true, false]);
+    // #1078: where the round goes says nothing of the UI review: it runs for a captured UI change, whatever ran before
+    const ui = (state) => Boolean(evalExpr(at('code_review').agent_when.ui_reviewer, state));
+    for (const previous of ['secret_scan', 'developer_check', 'dependency_gate']) {
+      for (const next of ['gate', 'review']) {
+        const { vars } = afterCapture(wf, scope({}, 'develop'));
+        assert.deepEqual([ui(scope({ ...vars, after_scan: next }, previous)), ui(scope({ after_scan: next }, previous))], [true, false], `${previous}, ${next}`);
+      }
+    }
     // every route to the scan says where it goes
     for (const step of wf.steps.filter((s) => !s.id.startsWith('secret_'))) {
-      for (const tr of (step.transitions || []).filter((x) => x.goto === 'secret_scan')) assert.equal(['gate', 'review', 'ui_review'].includes(tr.set?.after_scan), true, `${step.id}: ${tr.when}`);
+      for (const tr of (step.transitions || []).filter((x) => x.goto === 'secret_scan')) assert.equal(['gate', 'review'].includes(tr.set?.after_scan), true, `${step.id}: ${tr.when}`);
     }
     const gap = at('requirements_left_out').transitions.find((x) => x.goto === 'secret_scan');
     assert.deepEqual(Object.keys(gap.set).sort(), ['accepted_gaps', 'after_scan']);

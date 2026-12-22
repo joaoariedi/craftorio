@@ -61,6 +61,8 @@
 #   fan-out of the reviewer and the ui_reviewer (ui-conventions + design-system skills) in parallel.
 #   Code findings and blocking `ui_findings` go back to develop together; the UI once. The fix round
 #   is captured and reviewed again before test/suite/E2E/build. No UI change: the reviewer alone.
+#   A capture stays due for its UI review through the checks, the corrections they ask for and the
+#   gates, until a code_review visit takes it (#1078, vars.ui_review_pending).
 #   Declared gaps (`left_out`: requirements of the task the developer did not implement): never
 #   reviewed. The first time, develop ─► develop with the list (no reviewer call); still there
 #   after that ─► requirements_left_out (human gate: continue without them / stop). An entry led
@@ -82,7 +84,7 @@
 #     the rebase in progress (#252). Then only what the resolution changed is checked again (`vars.recheck ==
 #     'resolution'`): code_review reviews the rebase against the last approved commit (git
 #     range-diff), test runs the tests related to the files the resolution touched plus a smoke
-#     check (the full suite past 5 files), build runs, evidence is kept, verify_change re-checks only the claims
+#     check, the suite runs whatever the number of files (#578), build runs, evidence is kept, verify_change re-checks only the claims
 #     whose files were touched, and the merge is attempted right after. A resolution that changes
 #     behaviour (`behaviour_changed`) goes through the full review, suite and verification. Merges of
 #     concurrent runs go one at a time. At most 3 rounds; only what the developer can't fix (e.g.
@@ -231,16 +233,17 @@ inputs:
     required: true
     description: Local repository path (a git repository; no remote needed).
   # Picks the unit-test-writer-<language>, e2e-test-writer-<language> and build-audit-<language> skills. The app prefills it
-  # from the project's files (package.json, pyproject.toml, go.mod, pom.xml, *.csproj, Cargo.toml; every one found, main first).
+  # from the project's files (package.json, pyproject.toml, go.mod, pom.xml, *.csproj, Cargo.toml, composer.json, Gemfile;
+  # every one found, main first). #577 none of them: `other`, the general skills, never js in silence.
   language:
     label: "Language"
     # #431: the Product Owner drawer draws its options under these group labels, `main: true` first
     group: Project
     type: string
-    enum: [js, python, go, java, csharp, rust]
-    default: js
+    enum: [js, python, go, java, csharp, rust, php, ruby, other]
+    default: other
     multiple: true
-    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust }
+    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust, php: PHP, ruby: Ruby, other: "Other (general skills)" }
     description: The project's languages, main one first, for its tests and build checks. A repository that mixes several (e.g. JavaScript and Rust) takes them all; a run loads the skills of the languages whose files it changed.
   base_branch:
     label: "Base branch"
@@ -461,7 +464,7 @@ inputs:
     project: true
     show_if: "e2e_tests == 'write_and_run'"
     options: { full: Whole suite, changed: Changed screens, smoke: Smoke only }
-    description: "Whole suite: every scenario of the project (its E2E command with no --changed and no --grep). Changed screens: the issue's scenarios, the @smoke journeys and the suite of each screen the branch changed (the command gets --changed <base branch>, read by scripts/e2e.js; needs an e2e-suites.json). Smoke only: the issue's scenarios and @smoke."
+    description: "Whole suite: every scenario of the project (its E2E command with no --changed and no --grep). Changed screens: the issue's scenarios, the @smoke journeys and the suite of each screen the branch changed (the command gets --changed <base branch>: only for an E2E command that reads it; needs an e2e-suites.json). Smoke only: the issue's scenarios and @smoke."
   # #205: the evidence screenshots (the Product Owner's Cost step sets it on a roadmap item:
   # Economy off, Balanced changed, Generous all)
   screenshots:
@@ -473,7 +476,7 @@ inputs:
     project: true
     main: true
     options: { "off": "Off", changed: Changed screens, all: All }
-    description: "All: the developer's UI states before your check and the evidence's captures. Changed: only the screens the issue changes, original and modified. Off: no screenshot step and no npm run screenshot by any agent; the evidence is the diff, the logs and the test results (cheapest: the evidence step costs about $0.3-1.5 and 5-10 min of a run)."
+    description: "All: the developer's UI states before your check and the evidence's captures. Changed: only the screens the issue changes, original and modified. Off: no screenshot step and no screenshot taken by any agent; the evidence is the diff, the logs and the test results (cheapest: the evidence step costs about $0.3-1.5 and 5-10 min of a run)."
   # #588: where the project's UI and its E2E step definitions live. #80: no default of this repository's
   # own: the project's run defaults read them from its files (./ for pages at the root), else empty
   ui_folders:
@@ -482,7 +485,7 @@ inputs:
     project: true
     type: array
     default: []
-    description: "The project's UI folders, repository-relative (one per line; ./ for pages at the root). A change under one of them takes its screenshots and the UI review; the test id check looks for the ids there. Empty: a changed page or component (.html, .jsx, .tsx, .vue, .svelte) counts as a UI change."
+    description: "The project's UI folders, repository-relative (one per line; ./ for pages at the root). A change under one of them takes its screenshots and the UI review; the test id check looks for the ids there. Empty: a changed page or component (.html, .jsx, .vue, .astro, or a .php, .jsp, .ejs, .cshtml or other template that outputs markup...) counts as a UI change."
   steps_folders:
     label: "Step definition folders"
     group: Tests
@@ -503,7 +506,7 @@ inputs:
     default: ""
     label: Whole-round test command
     group: Tests
-    description: "What the suite step runs for its whole round, when an Affected selection reaches the whole suite (e.g. npm run test:affected in a Turborepo monorepo: every test of the workspaces the change reaches, from the cache where nothing changed). Empty: the test command runs whole."
+    description: "What the suite step runs for its whole round, when an Affected selection reaches the whole suite (e.g. npx turbo run test --affected in a Turborepo monorepo: every test of the workspaces the change reaches, from the cache where nothing changed). Empty: the test command runs whole."
   # #175 (owner 2026-11-29): module tests the changed modules' tests and their direct consumers'; it falls
   # back to affected without packages/engine/modules.json. #521 (owner 2026-12-09): a selection is the run's gate.
   # #571 (owner 2026-12-10): the whole suite is the default; a selection is a project setting a project
@@ -516,7 +519,7 @@ inputs:
     group: Tests
     project: true
     options: { full: Whole suite, module: By module, affected: Affected }
-    description: "Whole suite: every round runs the whole suite (the default). By module: each round runs the tests of the changed modules and of the modules that use them directly (packages/engine/modules.json; only their contract tests when the changed module's contract hash is unchanged and they use only its entry); a project without that map, or a changed file in no module, selects as Affected. Affected: the test files the change reaches through imports. Either selection is the run's gate and says how many of the suite's test files it ran: the whole suite runs only when the selection reaches more than half of the test files or none of the changed code, or cannot be computed, and at release and at night. Turn a selection on only when the project's modules have contracts and a described map."
+    description: "Whole suite: every round runs the whole suite (the default). By module: each round runs the tests of the changed modules and of the modules that use them directly (the project's modules.json; only their contract tests when the changed module's contract hash is unchanged and they use only its entry); a project without that map, or a changed file in no module, selects as Affected. Affected: the test files the change reaches through imports. Either selection is the run's gate and says how many of the suite's test files it ran: the whole suite runs only when the selection reaches more than half of the test files or none of the changed code, or cannot be computed, and at release and at night. Turn a selection on only when the project's modules have contracts and a described map."
   # #404: the project's fast rule checks, run after each develop commit (rule_check)
   check_command:
     type: string
@@ -600,7 +603,7 @@ providers:
 # Allowed commands, shared by the agents below (YAML anchors, used in capabilities.tools).
 x-tools:
   # every supported language toolchain: the language skill says which one to use
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:pip-audit, bash:osv-scanner, bash:go, bash:govulncheck, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:pip-audit, bash:osv-scanner, bash:go, bash:govulncheck, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   # gh / glab: called bare, in the Bash tool, one command per call. That is the only form this
   # allowlist accepts: no PowerShell, no full or 8.3 paths, no PATH edits, no ;/&&/pipes, no body
   # files (use --body). The engine refreshes PATH, so bare gh works inside runs.
@@ -725,7 +728,9 @@ agents:
       {% if inputs.issue or (inputs.issues | length) %}End every commit message with one line per issue this run implements,
       `Closes #<number>` (the numbers from: {{ inputs.issue }}{% for u in inputs.issues %} {{ u }}{% endfor %}):
       GitHub closes them when the local {{ inputs.base_branch }} is pushed.
-      {% endif %}Commit messages: `{{ commit_prefix('feature') }}: <imperative subject> (#<n>)` (commit-message skill), or the project's own convention.
+      {% endif %}{% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's recent commits, with the issue's number (#<n>).
+      {% else %}Commit messages: `{{ commit_prefix('feature') }}: <imperative subject> (#<n>)` (commit-message skill), or the project's own convention.
+      {% endif %}
       When you finish a requested fix, report the commit hash.
 
   reviewer:
@@ -769,7 +774,8 @@ agents:
     system_prompt: |
       You are the CI Pusher. You push the branch, make sure a PR/MR is open and watch CI until it
       passes. When CI fails, you fetch the failure log and summarize the root cause so the
-      orchestrator can hand it to the developer. You do not fix code and you do not merge.
+      orchestrator can hand it to the developer. You do not fix code and you do not merge. Rewording the run's
+      own commits when CI is red only on their messages is not a code fix: the step's instruction allows it (#703).
 
   # #151: the visual review of the UI, in parallel with the reviewer (code_review's fan-out), on the
   # screenshots developer_screenshots takes right after develop; it never runs on a change without UI
@@ -924,7 +930,7 @@ groups:
   - name: Validate
     steps: [test, suite, e2e, heal, check_failed, check_environment, test_failed, build, build_failed, evidence, verify_change, verify_failed, migration_notes, breaking_gate]
   - name: Merge
-    steps: [clean_history, resolve_merge, merge_blocked, push_main, ci, ci_failed, pr_open, stack_follow, pr_monitor]
+    steps: [clean_history, resolve_merge, merge_blocked, push_main, ci, ci_failed, whole_suite, pr_open, stack_follow, pr_monitor]
 
 # -----------------------------------------------------------------------------
 steps:
@@ -950,13 +956,33 @@ steps:
       {% if ((inputs.docs_folder or 'docs/work') ~ '/') in (inputs.task or '') %}The task is an accepted document's path (#648, enrich-issue){% if inputs.docs_repo %} in the documents repository {{ inputs.docs_repo }}{% endif %}: read it, it is the task; the images and HTML files of its folder are the mockups of its screens.{% endif %}
       {% if inputs.issues | length > 1 %}This run implements these issues together: {% for u in inputs.issues %}{{ u }} {% endfor %}{% endif %}
 
-      {% if steps.red_check.output and steps.red_check.output.status == 'broken' %}
+      {% if not delegation and steps.red_check.output and steps.red_check.output.status == 'broken' %}
       The orchestrator ran your acceptance tests and some cannot run at all:
-      {{ steps.red_check.output.message }}
+      {{ steps.red_check.output.message | untrusted('suite-output') }}
       Fix those files (a syntax error, a wrong import path, a crash before the tests) on the same
       branch, commit, and answer again in full. They must load and fail on the missing behaviour.
       {% endif %}
-      {% if previous_step == 'developer_check' %}
+      {% if delegation %}
+      {# #1128: the owner handed the developer's question to you (develop's delegation) #}
+      {% set prev = steps.acceptance_tests.output %}
+      The {{ delegation.agent }} could not finish a change because it needs a file only you may edit
+      (an acceptance test or its support files), and the owner handed the request to you. Its question:
+      {{ delegation.question | untrusted('agent-text') }}
+      {% if delegation.paths | length %}The files involved: {{ delegation.paths | join(', ') }}.
+      {% endif %}{% if delegation.owner %}The owner adds:
+      <owner_request>
+      {{ delegation.owner }}
+      </owner_request>
+      {% endif %}{% if steps.rule_check.output and steps.rule_check.output.status == 'fail' %}The rule checks that fail:
+      {{ steps.rule_check.output.message | untrusted('suite-output') }}
+      {% endif %}
+      Make only that change, in your test and support files (never production code: this turn refuses
+      it), keep what the tests check, commit it on the run's branch (it already exists: stay on it,
+      never fetch, pull or push) and set `committed: true` with the hash in `commit`. The rule checks
+      run again on your commit, then the developer. When the request is wrong or you cannot make it,
+      change nothing, set `committed: false` and say why in `summary`: the owner sees it.
+      Keep `tests_added`{% if inputs.e2e_tests != 'off' %} and `e2e_files`{% endif %} the complete lists: so far {{ ((prev.tests_added if prev else []) or []) | join(', ') or 'none' }}{% if inputs.e2e_tests != 'off' %}; {{ ((prev.e2e_files if prev else []) or []) | join(', ') or 'none' }}{% endif %}.
+      {% elif previous_step == 'developer_check' %}
       {% set prev = steps.acceptance_tests.output %}
       This visit comes from the owner's validation gate: the owner tried the developer's change and
       asks for changes (change request {{ steps.developer_check.visits }}):
@@ -1063,9 +1089,9 @@ steps:
         path and tag it {{ tags or '`@issue-<n>`' }} too; a new scenario only for a new path, in the
         screen's feature file, never a feature file named after the issue. Given/When/Then, reusing
         the existing step definitions first (list the ones you add in `e2e_note`); new steps go next
-        to the existing ones; `npm run check` refuses a suite over its budget. Locate by role
-        and `data-testid`: a new step may use a `data-testid` that does not exist yet (the
-        developer adds it). A visual check (`toHaveScreenshot`) only for the screens the issue
+        to the existing ones; the project's check may refuse a suite over its budget. Locate by role
+        and accessible name, and by `data-testid` when the project already uses test ids: a new step may
+        then use one that does not exist yet (the developer adds it). A visual check (`toHaveScreenshot`) only for the screens the issue
         changes: the developer creates or updates its baseline with the change.
       - Check that they parse (the E2E skill's dry run); never start the app or Electron here: the
         orchestrator runs them after the review ({% if inputs.e2e_tests == 'write_and_run' %}{% if inputs.e2e_selection == 'full' %}the whole E2E suite, {{ tags or '`@issue-<n>`' }} included{% else %}{{ tags or '`@issue-<n>`' }} plus the @smoke journeys{% endif %}{% else %}not in this run: the E2E release workflow runs them{% endif %}).
@@ -1255,6 +1281,15 @@ steps:
     agent: developer
     # #567: the developer may ask the owner (needs_human) when a choice is theirs to make
     ask_human: true
+    # #1128: a fix that needs a file the developer may not edit (an acceptance test, e2e-suites.json): its
+    # question asks for the hand-off (needs_human.delegate: test_writer) and the engine offers the owner its
+    # own choice; the test writer's commit goes back through the rule checks (rule_check), develop does not
+    # run before. One per check round; otherwise the gate says why and offers check_failed or stop
+    delegation:
+      test_writer: acceptance_tests
+      then: rule_check
+      blocked: check_failed
+      when: "not no_test_command"
     # {{ test_map }}: the checkout's code → tests map (#219), for the tests of the files it changes
     test_map: true
     # #49: only on the turn a finding sends back, as the prompt below: on every turn it would push the develop
@@ -1318,16 +1353,17 @@ steps:
       disagree with: say why). Keep `screenshots` listing the states to capture: they are taken
       again and the UI Reviewer looks once more.
       {% endif %}
-      {# #670: the issue's mockups are the specification of its screens #}
-      {% set mocks = inputs.task | mockups(inputs.docs_folder) %}
+      {# #670: the issue's mockups are the specification of its screens; #938 the run's start read them (issue_mockups) #}
+      {% set mocks = issue_mockups or (inputs.task | mockups(inputs.docs_folder)) %}
       {% if mocks | length %}
       The issue's mockups are the specification of its screens: the screens you build or change
       match them (layout, icons, texts, controls, order, states); what this issue's phase does not
-      do yet stays visible and disabled, as in the mockup. Copy each one into
-      `{{ run_dir }}/evidence/mockups/` first (a repository path: copy the file; a link: download
-      it), so you and the UI Reviewer look at the same files:
-      {% for m in mocks %}- `{{ m.file }}`: {{ m.ref }}
+      do yet stays visible and disabled, as in the mockup. Open each one; the UI Reviewer looks at the
+      same files:
+      {% for m in mocks %}- `{{ m.file }}`: {{ m.path or m.ref }}
       {% endfor %}
+      Where the issue says a signed decision differs from a mockup (it names the document and the
+      decision), follow the decision.
       List in `screenshots` every screen a mockup shows. The UI Reviewer compares each screenshot
       with its mockup: every difference is blocking and comes back here; one you made on purpose (a
       later phase) cites the issue's line that says so in `summary`.
@@ -1431,7 +1467,7 @@ steps:
       {% if acc and (acc.tests_added or []) | length %}
       Acceptance tests ({{ 'written after your code' if inputs.test_order == 'code_first' else 'written before the code' }}, from the task): {{ acc.tests_added | join(', ') }}.
       {% if rc and inputs.test_order == 'code_first' %}{% if rc.red_check and (rc.red_check.red or []) | length %}Code first: these acceptance tests fail after your code, a gap in it to close: make them pass ({{ rc.red_check.red | join(', ') }}).
-      {% endif %}{% elif rc %}{{ rc.message }}
+      {% endif %}{% elif rc %}{{ rc.message | untrusted('suite-output') }}
       {% if rc.red_check and (rc.red_check.green | length) %}An already-green test passes before any change: it guards existing behaviour (keep it passing) or it is wrong (say which in `summary`; never edit it).
       {% endif %}{% endif %}
       Existing tests to keep green, from the code → tests map (through what the acceptance tests
@@ -1465,39 +1501,35 @@ steps:
       the branch (the reviewer approves it). Their run's screenshots and traces are the evidence of
       the states they cover: in `screenshots`, list only the states no scenario covers.{% else %}They run at release time (E2E release workflow), not in this run.{% endif %}
       {% endif %}
-      In `test_notes`, list the tests you added yourself and anything the acceptance tests do not
-      cover (behaviours, edge cases, files).
-      In `evidence_plan`, say per issue how to show the change working, for the evidence step (it
-      does not read the code): the screen and the screenshot options (view, tab, clicks), or the
-      request, command or mock run whose output shows it; `none` and why when nothing is observable.
-      For a UI change, list the interaction states to capture (the default view, then each edit
-      form, empty state and error state the change adds, with the clicks that open them) and make
-      the screenshot demo data cover the fields the change introduces (ui-conventions skill).
+      In `test_notes`, list your tests and gaps in acceptance coverage (behaviours, edge cases, files).
+      In `evidence_plan`, give the evidence step a way to verify each issue without reading code:
+      the screen and screenshot options (view, tab, clicks), or a request, command or mock run and
+      its expected output. If nothing is observable, give `none` and the reason.
+      For UI changes, list the default view and new edit, empty and error states, with the clicks
+      to reach them, and make the screenshot demo data cover the fields the change introduces (ui-conventions skill).
       {% if inputs.screenshots == 'off' %}
       Screenshots are off in this run (input `screenshots`): `screenshots` is an empty list, and
       the evidence plan shows the change with the diff, commands, logs or test results, never with
-      `npm run screenshot`.
+      a screenshot.
       {% else %}
       {% if inputs.screenshots == 'changed' %}Screenshots: only the screens this issue changes (input `screenshots`), at most the
       default view and one state per changed screen.
       {% endif %}
-      In `screenshots`, list the same UI states as exact options of the project's screenshot command
-      (`npm run screenshot -- …`), one entry each: `name` a plain file name
+      {% set shot = worktree_dir | screenshot_command %}In `screenshots`, list the same UI states as exact options of the project's screenshot command
+      {% if shot %}(`{{ shot }} -- …`){% else %}(it has none yet: the states as you would name them){% endif %}, one entry each: `name` a plain file name
       `<issue>-<screen>-<state>`, `caption` one sentence, `args` the options as a list (e.g.
       ["--view", "backlog", "--mode", "roadmap", "--click", "[data-rm-edit]"]), never --out, --name,
       --side, --ref or --caption (the capture sets them). The engine captures each one, original and
       modified, before the owner tries the change. An empty list when the change has no UI; a
       change to files under the UI folders always lists its screens (nothing visible changed, e.g. a
       test id: `screenshots: []` and a one-sentence `no_screens_reason`).
-      Never run `npm run screenshot` yourself (ui-conventions).
+      {% if shot %}Never run `{{ shot }}` yourself (ui-conventions).{% endif %}
       {% endif %}
       Never run a dev server or watcher in the foreground (long-commands).
-      In `left_out`, list each requirement of the task (its acceptance criteria, each task of the
-      issue) that you did not implement, with the reason: never leave one only in prose; an empty
-      list when everything was done. A list that is not empty sends you back here, not to the review.
-      Tasks that are not yours never go in `left_out`: tests (the test writer writes and runs them
-      after the review; describe them in `test_notes`) and measurements that need real runs or the
-      owner (say in `summary` what to measure and how).{% if inputs.issues | length > 1 %}
+      In `left_out`, list every unmet acceptance criterion or issue task, with its reason. Use an
+      empty list when done. Any entry returns you here before review. Describe the test writer's
+      tests in `test_notes` and explain in `summary` what to measure in real runs or with the owner
+      and how.{% if inputs.issues | length > 1 %}
       A whole issue you could not do goes in `issues` (`done: false`), not in `left_out`.{% endif %}
       {% if vars.accepted_gaps %}
       The owner chose to continue without these requirements; do not list them again: {{ vars.accepted_gaps }}
@@ -1508,9 +1540,9 @@ steps:
       impossible in this run, each with the reason: the owner then decides whether the run goes on
       without them.
       {% endif %}
-      Your self-review's answer (#238): `requirements`, one row per criterion and task with its
-      `file:line` or a `left_out_reason`; `reuse`, one row per Warm Up reuse item, `used` or a
-      `why_not`. A row with neither sends you back here.{% if steps.develop.output %}{% set wreuse = (steps.warm_up.output.reuse if steps.warm_up and steps.warm_up.output else none) or [] %}{% if wreuse | length %}
+      Self-review: `requirements` per criterion/task (`file:line` or `left_out_reason`), `reuse`
+      per Warm Up item (`used` or `why_not`). Start each checklist `criterion` with the issue and
+      1-based task position, then a space: `[714:2]` or `[L-8:2]`.{% if steps.develop.output %}{% set wreuse = (steps.warm_up.output.reuse if steps.warm_up and steps.warm_up.output else none) or [] %}{% if wreuse | length %}
       The Warm Up's reuse list (one `reuse` row each): {% for r in wreuse %}`{{ r.name }}` ({{ r.path }}:{{ r.line }}){% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}{% endif %}{% if previous_step == 'develop' and vars.table_returned == 'yes' and steps.develop.output | developer_table_gaps | length %}
       Your previous answer had these rows with neither evidence nor reason, so the review was not called:
       {{ steps.develop.output | developer_table_gaps | to_yaml }}
@@ -1522,13 +1554,7 @@ steps:
       With no new commit, keep `committed: true` (when it was) with the same `commit_sha`,
       `files_changed` and `screenshots`: the commit still goes through the checks and the review.
       {% endif %}
-      {% if inputs.check_command | checks_off %}The project's rule checks are turned off for this run: run none (`checks: off`).
-      {% else %}{% set checks = worktree_dir | check_command(inputs.check_command) %}Before your final answer, run the project's check command (`{{ checks or inputs.check_command or 'npm run check' }}`
-      when it has one; no check command: say so) in the foreground, output in a log, fix what it
-      reports and commit. Record the result in `checks` (`checks: pass` or the findings left). The
-      orchestrator runs it again after your commit and sends failures back here.{% if checks not in ['', 'npm run check', (inputs.check_command or '') | trim] %}
-      These are the project's own linter and type checker (#50): only what your change added goes
-      back, leave the findings the base has.{% endif %}{% endif %}
+      {{ worktree_dir | check_before_answer(inputs.check_command) }}
       Your turn ends at green acceptance tests, a commit and your tables: answer once the ```run-tests
       block passes and the change is committed. The code_review step reviews your diff next, in its
       own session: never start a sub-agent to review your diff.
@@ -1694,8 +1720,9 @@ steps:
   # It is the last agent-less step after develop (after testid_check and the screenshots), just
   # before the owner's gate or the review; a project without a check command never reaches it.
   # Findings go back to the developer, at most twice per review round (a pass resets the count),
-  # then to the owner at check_failed; never to the test writer. The suite still runs every test,
-  # the rule tests included.
+  # then to the owner at check_failed; never to the test writer directly (#1128: only when the owner
+  # hands develop's question to it, develop's delegation). The suite still runs every test, the rule
+  # tests included.
   - id: rule_check
     fragment: check-pipeline
     transitions:
@@ -1760,8 +1787,8 @@ steps:
       # returns used up: the owner decides (a goto, not on_exhausted: no supervisor wake-up first)
       - when: "output.status == 'fail'"
         goto: secret_found
-      # passed or skipped: where the round was going (vars.after_scan, set by each route to the scan: gate,
-      # review, or ui_review right after its screenshots), also after one of the scan's own gates. The mode is named
+      # passed or skipped: where the round was going (vars.after_scan, set by each route to the scan: gate or
+      # review), also after one of the scan's own gates. The mode is named
       # again for the pipeline's stations: they find the mode's gate by it (workflowStations). #166: through the
       # commit check (#279) and dependency check (#166) first, which route the same way
       - when: "inputs.validation == 'validated' and vars.after_scan == 'gate'"
@@ -1904,6 +1931,13 @@ steps:
   # develop's `screenshots`, modified (the worktree) and original (--ref the base), into
   # evidence/developer/round-<n>/ (one round per visit). Never blocks: an empty list, a simulated run
   # or a failed capture is in its output's message, which developer_check and the ui_reviewer read.
+  # #1078: every way on records the UI review that is due in vars.ui_review_pending (JSON: these captures
+  # and the change they show), apart from where the round goes (vars.after_scan): no check, correction or
+  # gate after it touches it, and code_review takes it. Only a UI change makes one due (validated mode comes
+  # here for any change); a visit that captured nothing never replaces captures still to be reviewed.
+  # #1100: a file a page loads is a runtime dependency, not visual impact: the review is due for screens develop
+  # listed, captures taken, a failed capture of a UI change, or a UI file whose change is visual or uncertain
+  # (visual_impact). A change shown to be non-visual records no review and says why per file (vars.ui_review_skipped).
   - id: developer_screenshots
     display: Screenshots
     type: screenshots
@@ -1913,22 +1947,34 @@ steps:
     transitions:
       # #670: an issue with mockups: the developer looks at its screenshots next to them once
       # before the review (vars.mockup_self_check), and fixes what differs
-      - when: "inputs.task | mockups(inputs.docs_folder) | length and output.taken and vars.mockup_self_check != 'yes'"
+      - when: "(issue_mockups or (inputs.task | mockups(inputs.docs_folder))) | length and output.taken and vars.mockup_self_check != 'yes'"
         goto: develop
-        set: { mockup_self_check: "yes" }
+        set:
+          mockup_self_check: "yes"
+          ui_review_pending: &ui_captured |
+            {% set ui = steps.develop.output %}{% set before = vars.ui_review_pending | from_json %}{% set impact = (ui.files_changed or []) | visual_impact(inputs.ui_folders, inputs.base_branch, inputs.mode != 'local') %}
+            {% if ((ui.screenshots or []) | length or (output.screenshots or []) | length or ((output.errors or []) | length and impact.files | length) or impact.due) and ((output.screenshots or []) | length or not (before.captures.screenshots or []) | length) %}
+            {{ { 'captures': output, 'run_dir': run_dir, 'turn': steps.develop.visits, 'change': { 'summary': ui.summary, 'files_changed': ui.files_changed, 'evidence_plan': ui.evidence_plan, 'screenshots': ui.screenshots, 'no_screens_reason': ui.no_screens_reason } } | to_json }}
+            {% else %}{{ vars.ui_review_pending }}{% endif %}
+          ui_review_skipped: &ui_skipped |
+            {% set ui = steps.develop.output %}{% set impact = (ui.files_changed or []) | visual_impact(inputs.ui_folders, inputs.base_branch, inputs.mode != 'local') %}
+            {% if impact.files | length and not impact.due and not (ui.screenshots or []) | length and not (output.screenshots or []) | length and not (output.errors or []) | length %}No UI review: the change shows nothing new on a screen.
+            {{ impact.reasons }}{% endif %}
       # #404: the project's rule checks before the owner's gate or the review
       - when: "worktree_dir | check_command(inputs.check_command)"
         goto: rule_check
+        set: { ui_review_pending: *ui_captured, ui_review_skipped: *ui_skipped }
       # #757: the docs the issues expect
       - when: "inputs.task | expected_docs | length"
         goto: docs_check
+        set: { ui_review_pending: *ui_captured, ui_review_skipped: *ui_skipped }
       # validated mode: the owner's gate first (the same rounds as develop's transitions)
       - when: "inputs.validation == 'validated' and (vars.owner_validated != 'yes' or inputs.validate_every_round)"
         goto: secret_scan
-        set: { after_scan: "gate" }
+        set: { ui_review_pending: *ui_captured, ui_review_skipped: *ui_skipped, after_scan: "gate" }
       - when: "true"
         goto: secret_scan
-        set: { after_scan: "ui_review" }
+        set: { ui_review_pending: *ui_captured, ui_review_skipped: *ui_skipped, after_scan: "review" }
 
   # Validated mode (inputs.mode): the owner tries the developer's work before any review or test
   # token is spent. Ask for changes goes to the test writer's triage (#247), then back to the
@@ -2082,9 +2128,11 @@ steps:
 
   # After a merge conflict (vars.recheck == 'resolution', set by resolve_merge) the review covers
   # the resolution only: the rebase compared with the commit that was last approved.
-  # #151: a fan-out, the reviewer and the ui_reviewer in parallel. The ui_reviewer runs only on a
-  # round whose UI change was just captured (developer_screenshots, or the owner's gate after it);
-  # otherwise the reviewer runs alone. min_success 1 + required_agents: a failed UI Reviewer never
+  # #151: a fan-out, the reviewer and the ui_reviewer in parallel. The ui_reviewer runs only when a
+  # captured UI change waits for its review (#1078: vars.ui_review_pending, recorded by
+  # developer_screenshots, whatever ran since); otherwise the reviewer runs alone. Every transition below
+  # empties it: one visit takes the review, also when the ui_reviewer failed, so a later round has one only
+  # after a new capture. min_success 1 + required_agents: a failed UI Reviewer never
   # blocks the run, a failed reviewer fails the step as before. output.results.<agent> holds each answer.
   - id: code_review
     agents: [reviewer, second_reviewer, ui_reviewer]
@@ -2092,31 +2140,37 @@ steps:
     required_agents: [reviewer]
     agent_when:
       second_reviewer: "inputs.review == 'multi_model'"
-      ui_reviewer: "(previous_step in ['developer_screenshots', 'developer_check'] or previous_step in ['secret_scan', 'dependency_check', 'dependency_gate'] and vars.after_scan == 'ui_review') and inputs.screenshots != 'off' and ((steps.develop.output.screenshots or []) | length or (steps.develop.output.files_changed or []) | ui_files(inputs.ui_folders) | length)"
+      ui_reviewer: "inputs.screenshots != 'off' and (vars.ui_review_pending or '') != ''"
     prompt: |
       {% if agent == 'ui_reviewer' %}
-      {% set shots = steps.developer_screenshots.output %}
+      {# #1078: the captures this review is for and the change they show; a later turn may have replaced both outputs #}
+      {% set pending = vars.ui_review_pending | from_json %}
+      {% set shots = pending.captures or steps.developer_screenshots.output %}
+      {% set change = pending.change or steps.develop.output %}
       Review how the change on branch `{{ steps.develop.output.branch }}` looks and is used (base
       `{{ inputs.base_branch }}`), against the ui-conventions and design-system skills.
       Task: {{ inputs.task }}
-      Developer summary: {{ steps.develop.output.summary }}
-      Files changed: {{ steps.develop.output.files_changed | join(', ') or "(not recorded in this run: see the branch's diff)" }}
-      {% if steps.develop.output.evidence_plan %}The developer's evidence plan (the states the change adds): {{ steps.develop.output.evidence_plan }}{% endif %}
-      Screenshots: {{ shots.message if shots else 'none taken' }}{% if shots and shots.dir %}, in `{{ run_dir }}/{{ shots.dir }}`
+      Developer summary: {{ change.summary }}
+      Files changed: {{ change.files_changed | join(', ') or "(not recorded in this run: see the branch's diff)" }}
+      {% if change.evidence_plan %}The developer's evidence plan (the states the change adds): {{ change.evidence_plan }}{% endif %}
+      Screenshots: {{ shots.message if shots else 'none taken' }}{% if shots and shots.dir %}, in `{{ pending.run_dir or run_dir }}/{{ shots.dir }}`
       as `<name>.original.png` (the base) and `<name>.modified.png` (the change){% endif %}.
       {% if shots and (shots.screenshots or []) | length %}{{ shots.screenshots | to_yaml }}{% endif %}
-      {% if (steps.develop.output.no_screens_reason or '') | trim and not (steps.develop.output.screenshots or []) | length %}No screens listed: the developer says nothing a person sees changes: {{ steps.develop.output.no_screens_reason | trim }}{% endif %}
-      {% set mocks = inputs.task | mockups(inputs.docs_folder) %}
+      {% if (change.no_screens_reason or '') | trim and not (change.screenshots or []) | length %}No screens listed: the developer says nothing a person sees changes: {{ change.no_screens_reason | trim }}{% endif %}
+      {% if pending and pending.turn != steps.develop.visits %}The developer's latest turn came after that change and added no captures ({{ steps.develop.output.summary | one_line(160) }}; files: {{ steps.develop.output.files_changed | join(', ') or 'none' }}): check in the branch's diff whether it changes what these screens show.{% endif %}
+      {% set mocks = issue_mockups or (inputs.task | mockups(inputs.docs_folder)) %}
       {% if mocks | length %}
-      The issue's mockups are the specification of its screens (#670), in
-      `{{ run_dir }}/evidence/mockups/` (else at their path in the worktree, or the link):
-      {% for m in mocks %}- `{{ m.file }}`: {{ m.ref }}
+      The issue's mockups are the specification of its screens (#670):
+      {% for m in mocks %}- `{{ m.file }}`: {{ m.path or m.ref }}
       {% endfor %}
       Compare each `<name>.modified.png` with its mockup: layout, icons, texts, controls, order,
       states. Each difference from the mockup is a blocking UI finding (`rule: mockup`, `source:
       mockup`, `convention: mockup: <file>`): the run goes back to develop with it, in every mode; it
       is not a suggestion. A mockup screen with no screenshot is blocking too. A difference the
       developer says is intended (a later phase) passes only when it cites the issue's line saying so.
+      A signed decision prevails over an older mockup: where the issue names the document and the
+      decision a difference comes from, the screen that follows the decision has no finding for it
+      (one that follows the mockup there does). Without that line the difference is blocking.
       {% endif %}
       {% if inputs.mockup %}
       {# #836: the run's frozen mockup version #}
@@ -2343,6 +2397,7 @@ steps:
           ui_review_returned: "{% if (output.results.ui_reviewer.ui_findings or []) | selectattr('blocking') | list | length %}yes{% else %}{{ vars.ui_review_returned }}{% endif %}"
           # #238: a new round, so develop's review table may go back once more
           table_returned: "no"
+          ui_review_pending: ""
         loop:
           name: review_cycle
           max_iterations: 3
@@ -2360,6 +2415,7 @@ steps:
           ui_review_returned: "{% if (output.results.ui_reviewer.ui_findings or []) | selectattr('blocking') | list | length %}yes{% else %}{{ vars.ui_review_returned }}{% endif %}"
           # #238: a new round, so develop's review table may go back once more
           table_returned: "no"
+          ui_review_pending: ""
         loop:
           name: review_cycle
           max_iterations: 3
@@ -2368,7 +2424,7 @@ steps:
       # this review, never through test/suite/E2E/build
       - when: "(output.results.ui_reviewer.ui_findings or []) | selectattr('blocking') | list | length and vars.ui_review_returned != 'yes'"
         goto: develop
-        set: { ui_review_sent: "yes", ui_review_returned: "yes", table_returned: "no" }
+        set: { ui_review_sent: "yes", ui_review_returned: "yes", table_returned: "no", ui_review_pending: "" }
       # #203: unit tests written after the review → the test writer; only the existing suite → no
       # test writer. #223: the E2E scenarios were written first (acceptance_tests): the machine runs
       # them (e2e) after the suite, or right after the review when there is no suite. #522: so does a
@@ -2379,20 +2435,25 @@ steps:
       # Test files written anyway (the task adds a runner) or no_tests: ask: the routes below, as before.
       - when: "output.results.reviewer.verdict == 'approved' and no_test_command and inputs.no_tests != 'ask' and inputs.unit_tests != 'off' and (steps.acceptance_tests.output.tests_added or []) | length == 0 and (inputs | light_path(vars))"
         goto: verify_change
-        set: { tested: "no test command" }
+        set: { tested: "no test command", ui_review_pending: "" }
       - when: "output.results.reviewer.verdict == 'approved' and no_test_command and inputs.no_tests != 'ask' and inputs.unit_tests != 'off' and (steps.acceptance_tests.output.tests_added or []) | length == 0"
         goto: build
-        set: { tested: "no test command" }
+        set: { tested: "no test command", ui_review_pending: "" }
       - when: "output.results.reviewer.verdict == 'approved' and inputs.unit_tests == 'write_and_run'"
         goto: test
+        set: { ui_review_pending: "" }
       - when: "output.results.reviewer.verdict == 'approved' and inputs.unit_tests == 'run_existing'"
         goto: suite
+        set: { ui_review_pending: "" }
       - when: "output.results.reviewer.verdict == 'approved' and inputs.e2e_tests == 'write_and_run' and inputs.tests_where != 'ci' and (steps.acceptance_tests.output.e2e_scope == 'scenarios' or inputs.e2e_selection == 'full' or (inputs.e2e_selection != 'smoke' and (worktree_dir | e2e_wide(inputs.base_branch)) | length))"
         goto: e2e
+        set: { ui_review_pending: "" }
       - when: "output.results.reviewer.verdict == 'approved' and (inputs | light_path(vars))"
         goto: verify_change
+        set: { ui_review_pending: "" }
       - when: "output.results.reviewer.verdict == 'approved'"
         goto: build
+        set: { ui_review_pending: "" }
 
   - id: human_review
     type: human_approval
@@ -2465,14 +2526,14 @@ steps:
       Never start the project's whole test suite yourself: the orchestrator runs it once after
       your step (round by round) and gives you its failing tests. Run only focused tests: the
       files you touch, filtered to the tests you are writing (e.g. `--test-name-pattern`), each
-      slow one (over a minute) at most once per round. Never start a full mock run of a workflow
-      (`scripts/run.js`).
+      slow one (over a minute) at most once per round. Never start a whole simulated run of the
+      project's own by hand.
 
       {% if previous_step == 'suite' and steps.suite.output and steps.suite.output.status == 'fail' %}
       The orchestrator ran the whole suite after your last step and it failed. Only these tests
       fail (the full output is in `{{ run_dir }}/{{ steps.suite.output.log }}`: read only what
       you need, or have a sub-agent summarise it):
-      {{ steps.suite.output | suite_failures }}
+      {{ steps.suite.output | suite_failures | untrusted('suite-output') }}
       For each one: a test that is wrong or obsolete (yours or one the change made obsolete by an
       intended behaviour change) → fix the test and commit it; a failure caused by the production
       code → do NOT fix it, describe it in `failure_report` and set `tests_status: fail` (the
@@ -2489,8 +2550,8 @@ steps:
       ({{ steps.resolve_merge.output.summary }})
       Run only the tests related to those files (their own tests and the tests of what uses them),
       plus a fast smoke check of the whole project (the quickest command that loads it: a build,
-      a type check, or the test runner on one small file), NOT the full suite. Update a test only
-      when the base's change made it obsolete (not a bug); no new tests. Say
+      a type check, or the test runner on one small file); the orchestrator runs the suite next.
+      Update a test only when the base's change made it obsolete (not a bug); no new tests. Say
       which tests you ran in `summary`.
       {% elif vars.recheck == 'resolution' %}
       Your tests already passed on this change. Since then the developer rebased the branch onto
@@ -2569,12 +2630,7 @@ steps:
         goto: verify_change
       - when: "output.tests_status == 'pass' and inputs.unit_tests == 'off'"
         goto: build
-      # a small conflict resolution: the related tests and a smoke check were enough, no whole suite
-      - when: "output.tests_status == 'pass' and vars.recheck == 'resolution' and (steps.resolve_merge.output.files_changed or []) | length <= 5 and (inputs | light_path(vars))"
-        goto: verify_change
-      - when: "output.tests_status == 'pass' and vars.recheck == 'resolution' and (steps.resolve_merge.output.files_changed or []) | length <= 5"
-        goto: build
-      # the orchestrator runs the whole suite (#177)
+      # the orchestrator runs the suite (#177), after a conflict resolution of any size too (#578)
       - when: "output.tests_status == 'pass'"
         goto: suite
       - when: "output.tests_status == 'fail'"
@@ -2678,7 +2734,7 @@ steps:
           prompt: |
             The project's test suite fails on branch `{{ steps.develop.output.branch }}` (no new
             tests were written in this run: unit_tests is run_existing):
-            {{ output | suite_failures }}
+            {{ output | suite_failures | untrusted('suite-output') }}
             The whole log: {{ run_dir }}/{{ output.log }} (read only the failing tests' part).
             Fix the production code only: never change the tests (if you think a test is wrong or
             made obsolete by the intended change, say why in your answer). Run only the failing
@@ -2698,7 +2754,8 @@ steps:
   - id: e2e
     display: Run suite (E2E)
     type: suite
-    command: '{% if inputs.e2e_selection == "full" %}{{ inputs.e2e_command or "npm run test:e2e" }}{% else %}{{ inputs.e2e_command or "npm run test:e2e" }} -- {% if inputs.e2e_selection != "smoke" %}--changed "{{ inputs.base_branch or "main" }}" {% endif %}--grep "{% for n in inputs | issue_numbers %}@issue-{{ n }}(?![0-9])|{% endfor %}@smoke"{% endif %}'
+    # #580: `--` and `--changed` only for a package script; a framework's own command (`npx playwright test`) takes --grep as is
+    command: '{% set e2e = inputs.e2e_command or "npm run test:e2e" %}{% set args = e2e | script_args %}{% if inputs.e2e_selection == "full" %}{{ e2e }}{% else %}{{ e2e }} {{ args }}{% if args and inputs.e2e_selection != "smoke" %}--changed "{{ inputs.base_branch or "main" }}" {% endif %}--grep "{% for n in inputs | issue_numbers %}@issue-{{ n }}(?![0-9])|{% endfor %}@smoke"{% endif %}'
     # #571: a selection's message says "The selected E2E scenarios (37 of the 686 scenarios)"
     scenario_selection: "{{ inputs.e2e_selection }}"
     # #570: no `timeout`: a suite is never cut for its total time, only when nothing moved for 10 min
@@ -2712,6 +2769,17 @@ steps:
       # #570: stopped (nothing moved) with no failing scenario: nothing for the healer to repair
       - when: "output.status == 'fail' and output.no_failed_test"
         goto: test_failed
+      # #619, #396: red only outside the change (every failing scenario red on the base too, or reaching no
+      # changed file: in_change 0) is not this run's red: no healing round. Continue goes on as not tested green
+      - when: "output.status == 'fail' and output.in_change == 0 and inputs.suite_red_outside_change == 'continue' and (inputs | light_path(vars))"
+        goto: verify_change
+        set: { tested: "not green" }
+      - when: "output.status == 'fail' and output.in_change == 0 and inputs.suite_red_outside_change == 'continue'"
+        goto: build
+        set: { tested: "not green" }
+      - when: "output.status == 'fail' and output.in_change == 0"
+        goto: test_failed
+        set: { tested: "not green" }
       # a red scenario: the only way to an agent; 2 healing rounds, then the gate
       - when: "output.status == 'fail'"
         goto: heal
@@ -2728,7 +2796,7 @@ steps:
       Task: {{ inputs.task }}
       Branch `{{ steps.develop.output.branch }}`. The orchestrator ran {% if inputs.e2e_selection == 'full' %}the project's whole E2E
       suite{% else %}this issue's E2E scenarios and the @smoke journeys{% endif %} (`{{ steps.e2e.output.command }}`, round {{ steps.e2e.visits }}) and some are red:
-      {{ steps.e2e.output | suite_failures }}
+      {{ steps.e2e.output | suite_failures | untrusted('suite-output') }}
       The whole output: {{ run_dir }}/{{ steps.e2e.output.log }} (read only the failing scenarios' part).
       {% if steps.heal.output and steps.heal.output.heal_status == 'healed' %}
       Your previous fix did not make them pass: {{ steps.heal.output.summary }}
@@ -2746,7 +2814,7 @@ steps:
       - healed: a stale locator (a renamed role, name or test id for the same control) or a missing
         wait (the control appears after a load or an animation). Fix the step definition only:
         locate by role or `data-testid`, wait with a web-first assertion or for the state, never a
-        fixed sleep. Re-run only that scenario (`{{ inputs.e2e_command or "npm run test:e2e" }} -- --grep "<scenario name>"`),
+        fixed sleep. Re-run only that scenario (`{{ inputs.e2e_command or "npm run test:e2e" }} {{ (inputs.e2e_command or "npm run test:e2e") | script_args }}--grep "<scenario name>"`),
         then commit on the branch.
       - app: a product bug: the application does not do what the scenario checks (a control the
         issue asks for is missing, a wrong value, an error), or a visual check (`toHaveScreenshot`)
@@ -2829,6 +2897,7 @@ steps:
     # previous_step (#71): a suite that did not run is told by the other steps that lead here
     summary: |
       {% if steps.suite.output.status == 'blocked' and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_could_not_run', { reason: steps.suite.output.reason | one_line(160) }) %}The project's test suite could not run: {{ steps.suite.output.reason | one_line(160) }}{% endfilter %}
+      {% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran and previous_step not in ['test', 'e2e', 'heal'] %}{{ steps.suite.output.message }}
       {% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_no_tests') %}The suite was not run: the project has no tests.{% endfilter %}
       {% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_no_command') %}The suite was not run: no known command runs the project's test files, so nothing was tested.{% endfilter %}
       {% elif previous_step == 'suite' %}{% filter translated('engine.test_failed_suite_red', { rounds: steps.suite.visits, count: steps.suite.output.failures | length }) %}The test suite still fails after {{ steps.suite.visits }} round(s): {{ steps.suite.output.failures | length }} failing test(s) of this run.{% endfilter %}
@@ -2840,15 +2909,18 @@ steps:
       {% else %}{% filter translated('engine.test_failed_tests_red') %}Tests still fail after 3 rounds of fixes.{% endfilter %}
       - {{ steps.test.output.failure_report | one_line(120) }}
       {% endif %}
-    recommend: "{% if steps.suite.output.status == 'blocked' and previous_step not in ['test', 'e2e', 'heal'] %}stop: {% filter translated('engine.test_failed_recommend_blocked') %}set the workflow's test_command input, then resume the run.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_recommend_no_tests') %}only the owner answers (they set no_tests to ask). The project has no tests, so nothing was tested.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_recommend_no_command') %}only the owner answers (they set no_tests to ask). No known command runs the project's test files, so nothing was tested.{% endfilter %}{% else %}stop: {% filter translated('engine.test_failed_recommend_red') %}the change is not tested green; look at the failures, then resume the run.{% endfilter %}{% endif %}"
+    recommend: "{% if steps.suite.output.status == 'blocked' and previous_step not in ['test', 'e2e', 'heal'] %}stop: {% filter translated('engine.test_failed_recommend_blocked') %}set the workflow's test_command input, then resume the run.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_recommend_none_ran') %}only the owner answers (no_tests is set to ask). No test ran, so nothing was tested.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_recommend_no_tests') %}only the owner answers (they set no_tests to ask). The project has no tests, so nothing was tested.{% endfilter %}{% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_recommend_no_command') %}only the owner answers (they set no_tests to ask). No known command runs the project's test files, so nothing was tested.{% endfilter %}{% else %}stop: {% filter translated('engine.test_failed_recommend_red') %}the change is not tested green; look at the failures, then resume the run.{% endfilter %}{% endif %}"
+    # #729: the answer that goes on with a red suite (the Oracle names it only when the red is on the base)
+    lands_red: continue
     # named choices (#223), like build_failed: the same two answers as an Approve / Reject gate
     choices:
-      - { id: continue, label: "Continue to the build anyway", label_key: engine.test_failed_continue, help: "The build and the verification run; the change is reported as {% if steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}not tested: the project has no tests{% elif steps.suite.output.status == 'not_run' and previous_step not in ['test', 'e2e', 'heal'] %}not tested: no test command{% else %}not tested green{% endif %}.", help_key: "engine.test_failed_continue_help{% if steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}_no_tests{% elif steps.suite.output.status == 'not_run' and previous_step not in ['test', 'e2e', 'heal'] %}{{ '_no_command' }}{% endif %}" }
+      - { id: continue, label: "Continue to the build anyway", label_key: engine.test_failed_continue, help: "The build and the verification run; the change is reported as {% if steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran and previous_step not in ['test', 'e2e', 'heal'] %}not tested{% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}not tested: the project has no tests{% elif steps.suite.output.status == 'not_run' and previous_step not in ['test', 'e2e', 'heal'] %}not tested: no test command{% else %}not tested green{% endif %}.", help_key: "engine.test_failed_continue_help{% if steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran and previous_step not in ['test', 'e2e', 'heal'] %}{{ '_none_ran' }}{% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}_no_tests{% elif steps.suite.output.status == 'not_run' and previous_step not in ['test', 'e2e', 'heal'] %}{{ '_no_command' }}{% endif %}" }
       - { id: stop,     label: "Stop the run", label_key: engine.test_failed_stop, help: "Ends the run as failed; nothing is merged and its branch keeps the work to resume it.", help_key: engine.test_failed_stop_help }
     message: |
       {% if steps.suite.output.status == 'blocked' and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_could_not_run', { reason: steps.suite.output.reason }) %}The project's test suite could not run:
       {{ steps.suite.output.reason }}{% endfilter %}
       {% filter translated('engine.test_failed_set_command') %}Set the workflow's `test_command` input (e.g. npm test) when the project's files do not give it.{% endfilter %}
+      {% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran and previous_step not in ['test', 'e2e', 'heal'] %}{{ steps.suite.output.message }}
       {% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_no_tests_ask') %}The suite was not run: the project has no tests, so nothing was tested (the input `no_tests: ask` asks you before the run goes on).{% endfilter %}
       {% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_no_command_ask') %}The suite was not run: the project has test files but no known command to run them, so nothing was tested (the input `no_tests: ask` asks you before the run goes on). Set the workflow's `test_command` input to run them.{% endfilter %}
       {% elif previous_step == 'suite' %}{% filter translated('engine.test_failed_suite_details', { count: steps.suite.visits }) %}The project's test suite still fails after {{ steps.suite.visits }} round(s):{% endfilter %}
@@ -2860,7 +2932,7 @@ steps:
       {{ steps.test.output.failure_report }}
       {% endif %}
       {{ tests_plan | tests_plan_text(tests_plan_items) }}
-      {% if steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_answers_no_tests') %}Continue to the build anyway: the change is reported as not tested: the project has no tests. Stop the run: the run ends as failed (its branch keeps the work to resume it).{% endfilter %}{% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_answers_no_command') %}Continue to the build anyway: the change is reported as not tested: no test command. Stop the run: the run ends as failed (its branch keeps the work to resume it).{% endfilter %}{% else %}{% filter translated('engine.test_failed_answers') %}Continue to the build anyway: the change is reported as not tested green. Stop the run: the run ends as failed (its branch keeps the work to resume it).{% endfilter %}{% endif %}
+      {% if steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_answers_none_ran') %}Continue to the build anyway: the change is reported as not tested. Stop the run: the run ends as failed (its branch keeps the work to resume it).{% endfilter %}{% elif steps.suite.output.status == 'not_run' and not steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_answers_no_tests') %}Continue to the build anyway: the change is reported as not tested: the project has no tests. Stop the run: the run ends as failed (its branch keeps the work to resume it).{% endfilter %}{% elif steps.suite.output.status == 'not_run' and steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] %}{% filter translated('engine.test_failed_answers_no_command') %}Continue to the build anyway: the change is reported as not tested: no test command. Stop the run: the run ends as failed (its branch keeps the work to resume it).{% endfilter %}{% else %}{% filter translated('engine.test_failed_answers') %}Continue to the build anyway: the change is reported as not tested green. Stop the run: the run ends as failed (its branch keeps the work to resume it).{% endfilter %}{% endif %}
     transitions:
       # #81: a suite with test files but no test command, resumed at this gate: never "no tests"
       - when: "choice == 'continue' and steps.suite.output.status == 'not_run' and steps.suite.output.no_command and previous_step not in ['test', 'e2e', 'heal'] and (inputs | light_path(vars))"
@@ -2898,10 +2970,10 @@ steps:
       {% endif %}
       {% if vars.tested == 'not green' %}
       The change is not tested green (#396): {% if steps.test_failed.output.choice == 'continue' %}the owner chose to continue at the test_failed gate{% else %}the suite is red only outside the change and the owner's policy (suite_red_outside_change: continue) lets the run go on{% endif %}. The failures:
-      {% if steps.e2e.output and steps.e2e.output.status != 'pass' %}{{ steps.e2e.output | suite_failures }}{% elif steps.suite.output and steps.suite.output.status != 'pass' %}{{ steps.suite.output | suite_failures }}{% else %}{{ steps.test.output.failure_report }}{% endif %}
+      {% if steps.e2e.output and steps.e2e.output.status != 'pass' %}{{ steps.e2e.output | suite_failures | untrusted('suite-output') }}{% elif steps.suite.output and steps.suite.output.status != 'pass' %}{{ steps.suite.output | suite_failures | untrusted('suite-output') }}{% else %}{{ steps.test.output.failure_report }}{% endif %}
       Never report the change as tested green; do not try to fix these tests.
       {% elif vars.tested == 'no tests' %}
-      The suite was not run: the project has no tests (#71), so nothing was tested here. Say so in your report; never
+      {% if steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran %}{{ steps.suite.output.message }}{% else %}The suite was not run: the project has no tests (#71), so nothing was tested here.{% endif %} Say so in your report; never
       report the change as tested and write no tests.
       {% elif vars.tested == 'no test command' %}
       The suite was not run: the project has no test runner (#81, no test command), so nothing was tested here. Say so
@@ -2921,12 +2993,22 @@ steps:
         node_modules, missing permissions, network, disk): say what holds it in the report
         and never reinstall (`npm ci`): node_modules links the shared dependency cache;
         unknown = you could not tell.
+      {# #1139: the engine decides the kind from this evidence (engine/failure-kind.js), not from the label alone #}When the build or the install fails, also give the evidence: `failure_evidence` (the log's line that says
+      why, e.g. `sh: 1: cargo: not found`), `base_status` (passed | failed | not_checked: the same command in a
+      checkout of `{{ inputs.base_branch }}`, when you can run it), `base_evidence` (the base's line) and
+      `manifest_changed` (true when the branch edits a manifest or lockfile since the base). A failing install alone
+      never makes it infra: a broken manifest the branch introduced is code. `recovery`: one line, the next step.
     output_schema:
       type: object
       required: [build_status, vulnerabilities, report]
       properties:
         build_status: { type: string, enum: [success, failed] }
         failure_class: { type: string, enum: [code, infra, unknown] }
+        failure_evidence: { type: string }
+        base_status: { type: string, enum: [not_checked, passed, failed] }
+        base_evidence: { type: string }
+        manifest_changed: { type: boolean }
+        recovery: { type: string }
         vulnerabilities:
           type: object
           required: [critical, high, moderate, low]
@@ -2945,8 +3027,9 @@ steps:
         goto: verify_change
       - when: "output.build_status == 'success' and output.vulnerabilities.critical == 0 and output.vulnerabilities.high == 0"
         goto: evidence
-      # the environment, not the code: a developer round can't change it, a human can
-      - when: "output.build_status == 'failed' and output.failure_class == 'infra'"
+      # the environment, not the code: a developer round can't change it, a human can. #1139: unknown neither
+      # (engine/failure-kind.js reads the evidence: the base, the manifests, the missing tool)
+      - when: "output.build_status == 'failed' and (output | failure_kind('build_status')) != 'code'"
         goto: build_failed
       - when: "true"
         delegate:
@@ -2963,18 +3046,20 @@ steps:
         max_visits: 3
         on_exhausted: build_failed
 
-  # Reached by an infra failure (at once) or a build still blocked after 3 fix rounds.
+  # Reached by an environment or unknown failure (at once, #1139) or a build still blocked after 3 fix rounds.
   - id: build_failed
     type: human_approval
     kind: escalation   # the supervisor on call tries first
-    # from the build's failure_class: infra (the environment) or still blocked after the fix rounds
+    # from the build's kind (engine/failure-kind.js): environment, unknown, or still blocked after the fix rounds
     summary: |
-      {% if steps.build.output.build_status == 'failed' and steps.build.output.failure_class == 'infra' %}{% filter translated('engine.feature_build_failed_what_infra') %}The build failed because of the environment, not the code (no fix round was spent).{% endfilter %}{% else %}{% filter translated('engine.feature_build_failed_what') %}The build is still blocked after 3 rounds of fixes.{% endfilter %}{% endif %}
-      - Build {{ steps.build.output.build_status }}{% if steps.build.output.failure_class %} ({{ steps.build.output.failure_class }}){% endif %}: {{ steps.build.output.report | one_line(120) }}
-    recommend: "{% if steps.build.output.build_status == 'failed' and steps.build.output.failure_class == 'infra' %}retry: {% filter translated('engine.feature_build_failed_recommend_infra') %}fix the environment first (stop what holds the worktree's files), then build again.{% endfilter %}{% else %}stop: {% filter translated('engine.feature_build_failed_recommend') %}the fix rounds ran out; read the build report before resuming the run.{% endfilter %}{% endif %}"
+      {% set kind = steps.build.output | failure_kind('build_status') %}{% if kind == 'environment' %}{% filter translated('engine.feature_build_failed_what_infra') %}The build failed because of the environment, not the code (no fix round was spent).{% endfilter %}{% elif kind == 'unknown' %}{% filter translated('engine.feature_build_failed_what_unknown') %}The build failed and the run cannot tell the environment from the change (no fix round was spent).{% endfilter %}{% else %}{% filter translated('engine.feature_build_failed_what') %}The build is still blocked after 3 rounds of fixes.{% endfilter %}{% endif %}
+      - Build {{ steps.build.output.build_status }}{% if kind %} ({{ kind }}){% endif %}: {{ steps.build.output.report | one_line(120) }}
+      {% if kind %}- {{ steps.build.output | failure_brief('build_status', 'build again' | translated('engine.failure_again_build')) }}{% endif %}
+    recommend: "{% set kind = steps.build.output | failure_kind('build_status') %}{% if kind == 'environment' or kind == 'unknown' %}retry: {% filter translated('engine.feature_build_failed_recommend_infra') %}fix the environment first (stop what holds the worktree's files), then build again.{% endfilter %}{% else %}stop: {% filter translated('engine.feature_build_failed_recommend') %}the fix rounds ran out; read the build report before resuming the run.{% endfilter %}{% endif %}"
     message: |
-      {% if steps.build.output.build_status == 'failed' and steps.build.output.failure_class == 'infra' %}The build failed because of the environment, not the code (no fix round was spent):{% else %}The build is still blocked after 3 rounds of fixes:{% endif %}
-      {{ steps.build.output.report }}
+      {% set kind = steps.build.output | failure_kind('build_status') %}{% if kind == 'environment' %}The build failed because of the environment, not the code (no fix round was spent):{% elif kind == 'unknown' %}The build failed and the run cannot tell the environment from the change (no fix round was spent):{% else %}The build is still blocked after 3 rounds of fixes:{% endif %}
+      {% if kind %}{{ steps.build.output | failure_brief('build_status', 'build again' | translated('engine.failure_again_build')) }}
+      {% endif %}{{ steps.build.output.report }}
       Building again only helps once the environment is fixed (e.g. the process holding a file
       of the worktree is stopped: the orchestrator stops the ones started from the worktree).
     choices:
@@ -3017,10 +3102,10 @@ steps:
       (kind `log`, its result from the log), with the screenshots and trace links the run kept
       under .test-output/e2e/artifacts/ (the `trace:` paths of a red round, the screenshots of the
       scenarios' visual checks under features/__screenshots__/). Do not capture again a state a
-      scenario covers: `npm run screenshot` only for the states without a scenario.
+      scenario covers: the project's screenshot command only for the states without a scenario.
       {% endif %}
       {% if inputs.screenshots == 'off' %}
-      Screenshots are off in this run (input `screenshots`): never run `npm run screenshot` or start the
+      Screenshots are off in this run (input `screenshots`): never run the project's screenshot command or start the
       app. The evidence is the diff (`git diff --stat`), the logs and the test results. Say
       "Screenshots: off" in `note`.
       {% elif inputs.screenshots == 'changed' %}
@@ -3031,7 +3116,9 @@ steps:
       implementation-evidence skill: pick the kind per issue (UI screenshots original/modified into
       `{{ evidence_dir }}` as `<issue>-<screen>-<state>.original.png` / `.modified.png`, HTTP
       request and response, CLI output, log lines of a simulated run), local and simulated only,
-      and stay read-only on the working tree. Nothing observable, or no way to capture it: say why in `note`.
+      and stay read-only on the working tree. In `note`, list each requested screen or interaction state
+      still missing a capture, why it is missing, and what a reviewer can check by hand. Use the repository
+      language. Do not label uncaptured states as verified, even when separate unit tests passed.
       You collect evidence only: the UI was already reviewed in code_review (#151), so do not judge
       the screenshots against UI rules.
     output_schema:
@@ -3110,11 +3197,11 @@ steps:
       {% endif %}
       {% if vars.tested == 'not green' %}
       The change is not tested green (#396): {% if steps.test_failed.output.choice == 'continue' %}the owner chose to continue at the test_failed gate{% else %}the suite is red only outside the change and the owner's policy (suite_red_outside_change: continue) lets the run go on{% endif %}. The failures:
-      {% if steps.e2e.output and steps.e2e.output.status != 'pass' %}{{ steps.e2e.output | suite_failures }}{% elif steps.suite.output and steps.suite.output.status != 'pass' %}{{ steps.suite.output | suite_failures }}{% else %}{{ steps.test.output.failure_report }}{% endif %}
+      {% if steps.e2e.output and steps.e2e.output.status != 'pass' %}{{ steps.e2e.output | suite_failures | untrusted('suite-output') }}{% elif steps.suite.output and steps.suite.output.status != 'pass' %}{{ steps.suite.output | suite_failures | untrusted('suite-output') }}{% else %}{{ steps.test.output.failure_report }}{% endif %}
       Say "not tested green" in your summary; these failures are not a reason for not_verified on their own.
       {% elif vars.tested == 'no tests' %}
-      The suite was not run: the project has no tests (#71), so nothing was tested here. Say "not tested:
-      the project has no tests" in your summary; it is not a reason for not_verified on its own.
+      {% if steps.suite.output.status == 'not_run' and steps.suite.output.no_test_ran %}{{ steps.suite.output.message }} Say "not tested: no test ran"{% else %}The suite was not run: the project has no tests (#71), so nothing was tested here. Say "not tested:
+      the project has no tests"{% endif %} in your summary; it is not a reason for not_verified on its own.
       {% elif vars.tested == 'no test command' %}
       The suite was not run: the project has no test runner (#81), so nothing was tested here. Say "not tested:
       no test command" in your summary; it is not a reason for not_verified on its own.
@@ -3169,6 +3256,7 @@ steps:
   - id: verify_failed
     type: human_approval
     kind: escalation   # the supervisor on call tries first
+    lands_red: approve   # #729: Merge anyway lands unverified code; the Oracle names it only when the red is on the base
     # the verifier's verdict per issue (verify_change.output.issues), else its claim and evidence
     summary: |
       {% filter translated('engine.feature_verify_failed_what') %}Verification failed after 2 rounds of fixes: the change does not do everything the task asked.{% endfilter %}
@@ -3397,6 +3485,9 @@ steps:
   - id: stack_follow
     fragment: pr-pipeline
     agent: ci_pusher
+  # #621: the whole suite here, when the repository has no draft pull requests
+  - id: whole_suite
+    fragment: pr-pipeline
 
 outputs:
   branch:

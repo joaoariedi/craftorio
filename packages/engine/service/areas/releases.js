@@ -37,6 +37,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readStore: readBaseHealth } = require('../../engine/base-health-store');
+const { packageScript } = require('../../engine/package-script');
 const simulation = require('../../engine/simulation');
 const { loadWorkflow } = require('../../engine/workflow');
 const backlog = require('../../domains/backlog/backlog');
@@ -57,10 +58,14 @@ const {
   docsLocation,
   noBaseBranch,
   projectBaseBranch,
+  projectBaseBranchNow,
   projectBranches,
 } = require('../../domains/project');
 const { readManifest } = require('../../domains/project/project-manifest');
-const { hasE2eSuites } = require('../../domains/project/project-run-defaults');
+const {
+  detectE2eCommand,
+  ownE2eRunner,
+} = require('../../domains/project/project-run-defaults');
 const projects = require('../../domains/project/projects');
 const releases = require('../../domains/releases');
 const {
@@ -80,7 +85,7 @@ const roadmaps = require('../../domains/roadmap/roadmap');
 const { withReleaseVersionBack } = require('../../domains/roadmap/roadmap-release-remove');
 const runs = require('../../domains/run/runs');
 const {
-  runDefaultsNow,
+  projectRunMode,
   withProjectParams,
 } = require('../seed-runs');
 const { isRelease } = require('@craftorio/shared/roadmap-model');
@@ -91,7 +96,7 @@ const CI_WORKFLOW = 'ci.yaml';
 // the Releases screen fetches origin at most this often per project (owner, 2026-12-04: it should see a main that moved)
 const FETCH_EVERY_MS = 5 * 60 * 1000;
 // #267: the release inputs releaseInputs reads from the project's files (a detected value, not the run's own)
-const DETECTED_RELEASE_INPUTS = ['e2e_lanes', 'e2e_suite', 'exploratory_suite'];
+const DETECTED_RELEASE_INPUTS = ['e2e_command', 'e2e_lanes', 'e2e_suite', 'exploratory_suite', 'release_ci'];
 // #274: how often the screen's open reads the platform's releases again (a Refresh reads them at once), how long
 // it waits for them (then the tags alone, as offline), and how many merged PRs are looked for in the tags
 const PLATFORM_EVERY_MS = 10 * 60e3;
@@ -119,7 +124,7 @@ function cardStore() {
 module.exports = (ctx) => {
   const idOf = (projectId) => path.basename(String(projectId));
   const isReleaseRun = (r) => path.basename(String(r?.file || '')) === RELEASE_WORKFLOW;
-  const projectRuns = (project) => runs.runsForProject(runs.listRuns(ctx.ws.runs), project);
+  const projectRuns = (project) => runs.runsForProject(runs.listRuns(ctx.ws.runs), project).map((r) => (r.pr && ctx.withPrState ? { ...r, pr: ctx.withPrState(r.pr, r.mock) } : r)); // PR read state (run-meta.js withPrState): merged by PR counts
   // the roadmap's first release entry (#555) that has not shipped: { stage (its id), ...the entry }, or null
   function waitingLine(projectId) {
     const entry = roadmaps.readRoadmap(ctx.ws.backlog, projectId).stages.find((s) => isRelease(s) && s.status !== 'shipped');
@@ -200,7 +205,19 @@ module.exports = (ctx) => {
     const shas = mergedPrRuns(projectRuns(project)).map((r) => r.pr.mergedCommit).filter((sha) => !(sha in known));
     out.containing = { ...known, ...(await releases.containingTags(project.folder, shas, products, git)) };
     saveImport(project.id, out);
+    if (platform && reader) await refreshLabels(project, out, { platform, repo, reader, wait: force ? REFRESH_WAIT_MS : PLATFORM_WAIT_MS });
     return out;
+  }
+
+  // #686: a backlog that is not synced has no labels: the next release's issues with none there read theirs from the
+  // platform once (one not answered is asked again next time; a commit's type is only a stand-in), into the cache
+  async function refreshLabels(project, out, { platform, repo, reader, wait }) {
+    const asked = out.issueLabels || {};
+    const labelled = new Set((backlog.readBacklog(ctx.ws.backlog, project.id)?.issues || []).filter((i) => i.labels?.length).map((i) => Number(i.number)));
+    const missing = nextOf(project).issues.map((i) => i.number).filter((n) => !labelled.has(n) && !(n in asked));
+    if (!missing.length) return;
+    out.issueLabels = { ...asked, ...(await withTimeout(releases.readIssueLabels({ platform, repo, reader, numbers: missing }), wait).catch(() => ({}))) };
+    saveImport(project.id, out);
   }
 
   /**
@@ -226,13 +243,21 @@ module.exports = (ctx) => {
 
   // The next release of a project: what merged locally since the last one (#274: the newest release by semver,
   // imported ones too), named by the cut line waiting.
+  // #686: and what merged by pull request (no release tag holds it yet, cache.containing), the base's commits since the
+  // last tag that close or name an issue, and the labels an unsynced backlog's issues have on the platform (refreshImport)
   function nextOf(project, list = projectRuns(project)) {
     const { ws } = ctx;
+    const history = mergedHistory(project, releases.readReleases(ws.releases, project.id), list);
+    const cache = readImport(project.id);
     return releases.nextRelease({
-      history: mergedHistory(project, releases.readReleases(ws.releases, project.id), list), runs: list, local: backlog.readLocal(ws.backlog, project.id),
+      history, runs: list, local: backlog.readLocal(ws.backlog, project.id),
       issues: backlog.readBacklog(ws.backlog, project.id)?.issues || [], version: waitingLine(project.id)?.name || '',
+      released: cache?.containing || null, commits: baseCommits(project, history), platformLabels: cache?.issueLabels || null,
     });
   }
+  // #686: the base's commits since the last release tag that close or name an issue (read synchronously, like commitsUpTo)
+  const baseCommits = (project, history) => (project?.folder && fs.existsSync(path.join(project.folder, '.git'))
+    ? releases.baseCommitsSince(project.folder, releases.lastRelease(history)?.tag, projectBaseBranchNow(project, gitOut) || 'HEAD', gitOut) : []);
 
   // #280: the commits since the last stable tag up to a candidate's commit, read synchronously for the screen, so
   // its suggestion is the one promoteRelease (intentSince) gives; none without a folder, a tag or a commit
@@ -291,6 +316,20 @@ module.exports = (ctx) => {
     };
   }
 
+  // #613: what the next version of a two-branch project takes to production (origin's work branch against origin's
+  // production), the issues titled from the Backlog; null for one branch or no git. `fetch`: both branches fetched
+  // first (refreshLocal fetches only the base the local runs merge into); offline, the last reading
+  async function goesUpOf(project, base, fetch) {
+    if (!project.folder || !base || !fs.existsSync(path.join(project.folder, '.git'))) return null;
+    const branches = projectBranches(project, { manifest: readManifest(project.folder), base });
+    if (!branches.twoBranches) return null;
+    const read = (o) => releases.whatGoesUp({ repo: project.folder, work: base, production: branches.production, ...o }).catch(() => null);
+    const up = (fetch && await read({ fetch: true })) || await read({ fetch: false });
+    if (!up) return null;
+    const titles = new Map((backlog.readBacklog(ctx.ws.backlog, project.id)?.issues || []).map((i) => [Number(i.number), i.title || '']));
+    return { commits: up.commits, issues: up.issues.map((n) => ({ number: n, title: titles.get(n) || '' })) };
+  }
+
   // #270: what the Releases screen draws → release-overview.js buildOverview's shape
   // when releasesOverview last fetched origin, per project (in memory: a restart fetches again)
   const lastFetch = new Map();
@@ -298,15 +337,17 @@ module.exports = (ctx) => {
     // the commits the local base has that origin has not, read again from git (no fetch: quick), so work merged by
     // hand since the last push or release is counted (owner, 2026-12-04: it said "nothing to push" with 11 commits)
     // and, at most every FETCH_EVERY_MS per project, after fetching origin: a main that moved on GitHub shows as behind
+    let fetch = false;
     if (projectId && ctx.refreshLocal) {
       const id = idOf(projectId);
-      const fetch = Date.now() - (lastFetch.get(id) || 0) >= FETCH_EVERY_MS;
+      fetch = Date.now() - (lastFetch.get(id) || 0) >= FETCH_EVERY_MS;
       if (fetch) lastFetch.set(id, Date.now());
       await ctx.refreshLocal(id, { fetch }).catch(() => null);
     }
-    // #274: the project's existing releases (tags, platform) read again; a Refresh reads the platform at once
+    // #274: the project's existing releases (tags, platform) read again; a Refresh reads the platform at once; its runs' unread PRs first (PLATFORM_WAIT_MS at most; failed: as before)
     if (projectId) {
       const one = (() => { try { return projects.readProject(ctx.ws.projects, idOf(projectId)); } catch { return null; } })();
+      if (one && ctx.refreshPr) await withTimeout(Promise.all(projectRuns(one).filter((r) => r.pr?.url && r.pr.state == null).map((r) => ctx.refreshPr(r.pr).catch(() => null))), PLATFORM_WAIT_MS).catch(() => null);
       await refreshImport(one, { force: !!refresh }).catch((e) => console.error('releases import:', projectId, e.message));
     }
     const list = listReleases({ projectId });
@@ -322,7 +363,9 @@ module.exports = (ctx) => {
     const ahead = last ? await readCommitsSinceTag(project.folder, last.tag, releaseBase, git) : null;
     // #280: the commits' prefixes and the pending changesets since that tag, for the version suggestion
     const intent = last ? await releases.intentSince(project.folder, last.tag, releaseBase) : null;
-    const overview = buildOverview({ list, project, roadmap: roadmaps.readRoadmap(ctx.ws.backlog, project.id), code, now: Date.now(), ahead, intent, base: releaseBase });
+    const goesUp = await goesUpOf(project, releaseBase, fetch);
+    // #687 `mode`: the mode the release run takes (its runs'), said on the screen before Run checks
+    const overview = buildOverview({ list, project, roadmap: roadmaps.readRoadmap(ctx.ws.backlog, project.id), code, now: Date.now(), ahead, intent, base: releaseBase, goesUp, mode: projectRunMode(ctx, project) });
     // #274: a fork's upstream (no release run here) and a platform that could not be read (the tags still list)
     return { ...overview, upstream: list.upstream || null, importError: list.importError || null, platformLabel: list.platformLabel || null };
   }
@@ -430,8 +473,16 @@ module.exports = (ctx) => {
     const file = summaryFile(release);
     let text = null;
     try { text = file && fs.readFileSync(file, 'utf8'); } catch { /* no summary */ }
+    // #685: a release run whose suites were green at once has no review turn: its summary is made from the run
+    const run = !text && file ? readSummary(path.basename(path.dirname(file))) : null;
+    if (run?.steps) text = releases.releaseRunSummary({ tag: release.tag || version, steps: run.steps });
     if (!text) throw new Error(`The release run of ${version} left no release summary.`);
     return { version, runId: path.basename(path.dirname(file)), text };
+  }
+
+  // #685: a shipped run with no review turn (every suite green at once) gets its summary made from the run, listed
+  function leaveSummary(runId, summary) {
+    try { releases.leaveRunSummary(path.join(ctx.ws.runs, path.basename(String(runId))), summary); } catch (e) { console.error(`release ${runId}: no release summary written:`, e.message); }
   }
 
   // A release run's stations on the Roadmap (#291): the rounds of each group of the release workflow
@@ -504,9 +555,11 @@ module.exports = (ctx) => {
     return listReleases({ projectId });
   }
 
-  // #218: --all-lanes is scripts/e2e.js's; a project without e2e-suites.json runs its command as is
+  // #218: --all-lanes is Craftorio's own runner's; #580: only that runner gets every lane (ownE2eRunner, shared with
+  // the run defaults): any other E2E command runs as is
   function e2eLanesInput(wf, folder) {
-    return wf.inputs?.e2e_lanes && !hasE2eSuites(folder) ? { e2e_lanes: 'default' } : {};
+    if (!wf.inputs?.e2e_lanes) return {};
+    return { e2e_lanes: ownE2eRunner(folder) ? 'all' : 'default' };
   }
 
   // #500: the branch a release starts from: the project's default branch, as the project page and new runs read
@@ -525,23 +578,27 @@ module.exports = (ctx) => {
     const local = backlog.readLocal(ws.backlog, project.id);
     const name = String(version || '').trim();
     const { products } = readManifest(project.folder);
-    // the default E2E command is an npm script: a project without it has no E2E suite to run (a
-    // missing script would read as a red suite and call the developer for nothing)
-    // (#735: an empty default command falls back to that npm script)
-    const e2eDefault = wf.inputs?.e2e_command?.default;
-    const noE2e = !!wf.inputs?.e2e_suite && (!e2eDefault || e2eDefault === 'npm run test:e2e') && !npmScript(project.folder, 'test:e2e');
+    // #580 the project's E2E command, its script or its framework's (detectE2eCommand); a project with neither has no
+    // E2E suite to run (a missing command would read as a red suite and call the developer for nothing)
+    // (#735: a workflow copy's default `npm run test:e2e` reads as empty)
+    const e2eDefault = String(wf.inputs?.e2e_command?.default || '').trim().replace(/^npm run test:e2e$/, '');
+    const e2eCommand = e2eDefault ? '' : detectE2eCommand(project.folder) || '';
+    const noE2e = !!wf.inputs?.e2e_suite && !e2eDefault && !e2eCommand;
     // #222: the exploratory suite (after the whole E2E suite) is off by default (release.yaml): turned on only
     // for a project with the script, said as skip otherwise
     const hasExploratory = !!wf.inputs?.exploratory_suite;
     const noExploratory = hasExploratory && !wf.inputs?.exploratory_command?.default && !npmScript(project.folder, 'test:e2e:exploratory');
     const next = nextOf(project, list);
     const inputs = {
-      task: `Check the release${name ? ` ${name}` : ''} of ${project.name}: the whole unit suite${noE2e ? ' (the project has no test:e2e script: no E2E suite)' : ' and the whole E2E suite'}, then Ship or Hold.`,
+      task: `Check the release${name ? ` ${name}` : ''} of ${project.name}: the whole unit suite${noE2e ? ' (the project has no E2E script nor E2E framework: no E2E suite)' : ' and the whole E2E suite'}, then Ship or Hold.`,
       version: name,
       history: releases.historyText(next, { runsDir: ws.runs, commits: local?.commits || [] }),
       // #224: the merged issues' real titles, for the release notes
       issue_titles: (next?.issues || []).filter((i) => i?.number && i.title).map((i) => `#${i.number} ${i.title}`).join('\n'),
+      // #685: the notes the owner edited on this screen are the changelog section the run writes (generated ones: drafted)
+      ...(next && !next.generated && next.notes ? { release_notes: next.notes } : {}),
       ...(noE2e ? { e2e_suite: 'skip' } : {}),
+      ...(e2eCommand && wf.inputs?.e2e_command ? { e2e_command: e2eCommand } : {}),
       ...e2eLanesInput(wf, project.folder),
       ...(hasExploratory ? { exploratory_suite: noExploratory ? 'skip' : 'run' } : {}),
       // #46: the screen and the cut line release the main product
@@ -564,10 +621,17 @@ module.exports = (ctx) => {
         if (branches.twoBranches) inputs[k] = branches.production;
       } else if (k === 'production_landing') {
         // #588: a team working by pull request (Remote or Fork mode) takes a version up by a pull request; else a
-        // merge (a protected production refusing it opens the pull request too, release-production.js); the mode as a
-        // run's start reads it (runDefaultsNow: the owner's setting, the wizard's pick, the saved profile)
-        const { mode } = runDefaultsNow(ctx, project);
+        // merge (a protected production refusing it opens the pull request too, release-production.js); #687 the mode
+        // its runs take (projectRunMode: its Feature / Fix parameters, the repository's kinds, then the run defaults)
+        const { mode } = projectRunMode(ctx, project);
         if (mode === 'remote' || mode === 'fork') inputs[k] = 'pull_request';
+      } else if (k === 'mode') {
+        // #613: Remote and Fork make the version from origin's work branch (release.yaml orchestrator.worktree.remote)
+        inputs[k] = projectRunMode(ctx, project).mode;
+      } else if (k === 'release_ci') {
+        // #687: a CI file a version tag starts (.github/workflows on push tags, .gitlab-ci.yml on $CI_COMMIT_TAG): the run
+        // waits for it after Ship; the project's or the repository's own choice still wins (DETECTED_RELEASE_INPUTS)
+        if (project.folder && releases.ciOnTag(project.folder)) inputs[k] = 'wait';
       } else if ((def?.type || 'string') === 'string' && /path|dir/i.test(k)) inputs[k] = project.folder;
     }
     return inputs;
@@ -603,8 +667,10 @@ module.exports = (ctx) => {
     const own = releaseInputs(wf, project, name, from);
     // #588: production as origin has it now, so the run's first gate sees a production changed by hand
     // (best effort: offline, the Ship's own fetch says it)
+    // #613: and the work branch as origin has it, so the run's remote_ahead and Ship gates see the team's merges
     if (own.production_branch && !simulated && project.folder) {
-      await git(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${own.production_branch}:refs/remotes/origin/${own.production_branch}`], project.folder, { timeout: 60e3, auth: true }).catch(() => null);
+      const refs = [own.production_branch, own.base_branch].filter(Boolean).map((b) => `+refs/heads/${b}:refs/remotes/origin/${b}`);
+      await git(['fetch', '--quiet', '--no-tags', 'origin', ...refs], project.folder, { timeout: 60e3, auth: true }).catch(() => null);
     }
     const computed = Object.keys(own).filter((k) => DETECTED_RELEASE_INPUTS.includes(k));
     const run = Object.fromEntries(Object.entries(own).filter(([k]) => !computed.includes(k)));
@@ -630,9 +696,10 @@ module.exports = (ctx) => {
     } catch (e) { console.error('roadmap removed releases:', run.projectId, e.message); }
   }
 
-  // Whether the project's package.json has this npm script.
+  // The project's package.json script of that name (its command, truthy), else '' (#580: e2eLanesInput reads the command).
   function npmScript(folder, script) {
-    try { return !!JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8')).scripts?.[script]; } catch { return false; }
+    const command = packageScript(`npm run ${script}`, folder);
+    return typeof command === 'string' ? command : '';
   }
 
   const readSummary = (runId) => {
@@ -685,10 +752,14 @@ module.exports = (ctx) => {
     const { ws } = ctx;
     // a real release that went out (it has its commit) is shipped whatever the run did next (a build
     // that failed after the push and the tag); a simulated one only when its run succeeded
-    const shipped = summary.release && (summary.release.commit || summary.status === 'success') ? summary.release : null;
+    // #613: a version still waiting for its pull request (the run stopped during the wait) is not shipped
+    const shipped = summary.release && !summary.release.waiting && (summary.release.commit || summary.status === 'success') ? summary.release : null;
     const outcome = shipped ? 'shipped' : summary.status === 'cancelled' ? 'held' : 'failed';
     const line = roadmaps.readRoadmap(ws.backlog, projectId).stages.find((s) => isRelease(s) && s.runId === runId);
-    if (shipped && !summary.mock) recordShipped(projectId, runId, summary, line);
+    if (shipped && !summary.mock) {
+      leaveSummary(runId, summary);
+      recordShipped(projectId, runId, summary, line);
+    }
     if (shipped && line && line.status !== 'shipped') {
       roadmaps.setRelease(ws.backlog, projectId, line.id, { status: 'shipped', shippedAt: summary.finished_at || new Date().toISOString() });
     } else if (!shipped && line?.status === 'running') {
@@ -811,14 +882,14 @@ module.exports = (ctx) => {
     return { ...analysis, findings };
   }
 
-  // #286: the open type:ci issue of the backlog (synced and local, backlog.readBacklog) titled `title`, or null: an
-  // Apply already filed it, so Apply answers it instead of filing a duplicate
+  // #286: the open issue of the backlog (synced and local, backlog.readBacklog) titled `title`, or null: an Apply
+  // already filed it, so Apply answers it instead of filing a duplicate. #580: found by its title, the type:ci one
+  // first: a repository without `type:` labels gets it unlabelled
   function openSuggestionIssue(id, title) {
     const label = IssueTypes.typeLabel('ci');
-    const issues = backlog.readBacklog(ctx.ws.backlog, id)?.issues || [];
-    return issues.find((i) => i.title === title
-      && String(i.state || 'open').toLowerCase() !== 'closed'
-      && localBacklog.labelsOf(i.labels).some((l) => l.name === label)) || null;
+    const open = (backlog.readBacklog(ctx.ws.backlog, id)?.issues || [])
+      .filter((i) => i.title === title && String(i.state || 'open').toLowerCase() !== 'closed');
+    return open.find((i) => localBacklog.labelsOf(i.labels).some((l) => l.name === label)) || open[0] || null;
   }
 
   // #286: the owner's Apply on a finding (`finding`, its id) or a "change flow" (`flow`, a RELEASE_FLOWS flow): one
@@ -854,8 +925,11 @@ module.exports = (ctx) => {
     }
     const platform = synced?.platform || platformId;
     const exec = simulation.simulationOnly() ? simulatedExec({ backlogDir: ctx.ws.backlog, projectId: id, platform, repo }) : backlog.execCli;
-    const known = await ensureLabel({ platform, repo, label: IssueTypes.labelOf('ci'), exec, optional: true });
-    const labels = !known || known.includes(label) ? [label] : [];
+    // #580: type:ci only on a repository that already uses `type:` labels (one that reads none: as before)
+    const names = await backlog.repoLabels({ platform, repo, exec });
+    const typed = !names || IssueTypes.usesTypeLabels(names);
+    const known = typed ? await ensureLabel({ platform, repo, label: IssueTypes.labelOf('ci'), exec, known: names || undefined, optional: true }) : names;
+    const labels = typed && (!known || known.includes(label)) ? [label] : [];
     const file = path.join(ctx.ws.cache || path.join(path.dirname(ctx.ws.releases), 'cache'), 'release-suggestions', `${id}-${Date.now()}.md`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, body);

@@ -2,10 +2,10 @@
 // that reads a project's backlog and proposes which issues to run together, which must not run in
 // parallel, in what order, how big each group is and which issues to enrich first.
 //
-// One agent call per question, read-only, in the project folder (it may grep the code to estimate
-// the files an issue touches). The context is bounded: issue bodies are clipped unless the question
-// names the issue, the whole report is capped (MAX_REPORT), and only the last exchanges of the
-// conversation are repeated. The answer is structured (ANSWER_SCHEMA); sizes, estimates and size
+// One agent call per question (guarded, #913: accounts/agent-turn.js), read-only, in the project folder (it may grep the code to estimate
+// the files an issue touches). The context is bounded (po-backlog-report.js): the report is capped, with
+// every open issue listed and the bodies that fit (#307: the turn reads the others from files), and only the
+// last exchanges of the conversation are repeated. The answer is structured (ANSWER_SCHEMA); sizes, estimates and size
 // warnings are computed here from the issues' `complexity:n` labels (#162: else the answer's own
 // estimate from the issue's content, po-size.js) and past runs, not left to the model. It never starts
 // runs and never answers a gate: the Backlog's Assign and Add to roadmap buttons apply a proposal only
@@ -44,7 +44,7 @@
 // (well written, injection suspected, the lines), recorded with the backlog; a suspected one is in no group.
 // Registering an issue (#117, mode 'issue'): the same conversation drafts an issue with the owner,
 // like the issue-tracker workflow's analyze + write steps in one turn (skills issue-triage and
-// issue-writing, the code analyzer's cheaper model: ISSUE_AGENT); the draft carries its clarity score
+// issue-writing, the issue writing model: issueModel, #885); the draft carries its clarity score
 // (#166, skill clarity-score) with each gap as an open question. It may ask at most two short
 // questions over the whole thread; each new message revises the whole draft (ISSUE_SCHEMA). The
 // owner files it with a click (fileDraft: a new issue, or the addition appended to an existing
@@ -84,13 +84,20 @@ const agentInbox = require('../agents/agent-inbox');
 const agentsUsage = require('../agents/agents-usage');
 const backlog = require('../backlog/backlog');
 const { filedIssue } = require('../backlog/local-backlog');
-const { isArchived } = require('@craftorio/shared/backlog-archive');
 const costEstimate = require('../usage/cost-estimate');
 const DefaultWorkflow = require('@craftorio/shared/default-workflow');
 const discoveryCommit = require('../discovery/discovery-commit');
 const epics = require('../backlog/epics');
 const poCalibration = require('@craftorio/shared/po-calibration');
 const RoadmapModel = require('@craftorio/shared/roadmap-model');
+const {
+  backlogReport,
+  BODY_NAMED,
+  clip,
+  MAX_REPORT,
+  plannable,
+  withIssueTexts,
+} = require('./po-backlog-report'); // #307: the report and the issues' whole texts
 const poSplit = require('./po-split');
 const poMockups = require('./po-mockups');
 const poChosen = require('./po-chosen-inputs');
@@ -113,6 +120,7 @@ const {
 const poFileIssues = require('./po-file-issues');
 const { decongestIssue } = poFileIssues;
 const { draftCommand } = require('./po-draft-command');
+const { sendDraft, settleTriage } = require('./po-triage-labels');
 const { separateSharedFiles } = require('./po-hot-files');
 const { mockSteps, partialText } = require('../chat');
 const {
@@ -120,21 +128,13 @@ const {
   readConflictMap,
   withConflictMap,
 } = require('../project/conflict-map');
-const { conflictsOf } = require('../project/repo-performance');
 const { storeFor } = require('../workspace/store');
-const { readEvents } = require('../supervisor/supervisor');
+const { logFacts, warmLogs } = require('./po-run-logs');
 const I18n = require('@craftorio/shared/i18n');
 const Language = require('@craftorio/shared/language');
 const TimeZone = require('../analytics/time-zone');
 
-const MAX_REPORT = 60000;
-const BODY_CLIP = 600;
-const BODY_NAMED = 4000;
 const HISTORY_RUNS = 20;
-// the conflict map's section of the report (#150, packages/engine/domains/project/conflict-map.js): its rows and its size
-const CONFLICT_MAP_FILES = 15;
-const CONFLICT_MAP_LINES = 10;
-const CONFLICT_MAP_CAP = 4000;
 const PREVIOUS_EXCHANGES = 3;
 // how to enrich an issue: the README's Write doc section (#648: the Backlog's Enrich starts write-doc)
 const ENRICH_GUIDE = 'https://github.com/eduardogalbiati/craftorio#write-doc-workflowswrite-docyaml';
@@ -261,7 +261,8 @@ const ANSWER_SCHEMA = {
 };
 
 const RULES = [
-  'You are the Product Owner of this project\'s backlog, inside the orchestrator\'s Backlog screen. The owner asks you a question; answer it from the backlog report below and, when you need to, from the project\'s code (your working directory, read-only: docs/agents/code-map.md, grep).',
+  'For each issue proposed from a spec, apply issue-writing and issue-triage, verify files and use the actual base commit for the final Refined against the code on YYYY-MM-DD (base sha) line. Put ## Technical part after owner decisions.',
+  'You are the Product Owner of this project\'s backlog, inside the orchestrator\'s Backlog screen. The owner asks you a question; answer it from the backlog report below and, when you need to, from the project\'s code (your working directory, read-only: the code map the project\'s instructions name when it has one, grep).',
   'Propose groups of issues to implement in one run (same files, same feature, one reuses the other), pairs or sets that must not run in parallel (overlapping files, a repo-wide refactor or reformat), the order to run the groups in (`stage`: 1 first; groups of one stage may run in parallel), and the issues too vague to implement that should be enriched first. The report\'s Dependencies section (the issues\' `## Depends on` links) is the order: an issue goes to a later stage than what it depends on, or into its group; a spec issue that needs another one names its number in `dependsOn`.',
   'Use only issue numbers and workflow files listed in the report. Leave a list empty when the question is not about it.',
   'Classify each issue (`issue_kinds`: one of the kinds the section "The project\'s workflow of each kind of issue" lists, with a one-line reason; a `type:<t>` label names the kind, a `bug` label suggests fix and a `refactor` label suggests refactor, the content decides when a label is missing or wrong) and never put two kinds in one group: a Fix and a Feature never share a run. A group gets its kind\'s workflow and inputs (the section "The project\'s workflow of each kind of issue"), else the default workflow (marked "(default)" in the report\'s Workflows), unless an issue needs another one; then say why in the group\'s `reason`.',
@@ -282,22 +283,9 @@ const SELECTION_RULES = [
   'Leave the attached issues that are closed out of every group.',
 ].join('\n');
 
-// `more`: the cut's note; a prompt keeps the English, a text the owner reads passes the interface language's (#41)
-const clip = (s, n, more = (count) => `… (${count} more characters)`) => { s = String(s ?? '').trim(); return s.length > n ? `${s.slice(0, n)}${more(s.length - n)}` : s; };
 const minutes = (ms) => Math.round((ms || 0) / 60e3);
 
-// Whether a run hit the context limit (the engine's "context limit: ..." logs) or a test step ran out
-// of time (a timeout on a step whose id names tests): a split signal for issues of its size (#124).
-function limitsOf(runDir) {
-  let hitContext = false;
-  let hitTestTime = false;
-  for (const e of readEvents(runDir)) {
-    const msg = String(e.message || e.error || '');
-    if (e.type === 'log' && /^context limit/i.test(msg)) hitContext = true;
-    if (/test/i.test(String(e.stepId || e.step || '')) && /timed? ?out|time budget|ran far longer/i.test(msg)) hitTestTime = true;
-  }
-  return { hitContext, hitTestTime };
-}
+const inHistory = (runs) => (runs || []).filter((r) => !r.mock && r.status !== 'interrupted' && r.finishedAt).slice(0, HISTORY_RUNS);
 
 /**
  * The project's finished runs, newest first (at most HISTORY_RUNS, simulated runs left out): issues,
@@ -305,9 +293,7 @@ function limitsOf(runDir) {
  */
 function runHistory(runs, issues) {
   const byNumber = new Map((issues || []).map((i) => [RoadmapModel.issueKey(i), i])); // #207: by issueKey
-  return (runs || [])
-    .filter((r) => !r.mock && r.status !== 'interrupted' && r.finishedAt)
-    .slice(0, HISTORY_RUNS)
+  return inHistory(runs)
     .map((r) => {
       // a ref that says what it is (`local`, `url`) keeps its key; a bare number resolves against the backlog
       const nums = (r.issues || []).filter((i) => Number(i?.number ?? i)).map((i) => RoadmapModel.issueKeyOf(i?.local || i?.url ? i : Number(i?.number ?? i), { issues }));
@@ -321,8 +307,7 @@ function runHistory(runs, issues) {
         agentMinutes: minutes((r.durationMs || 0) - (r.gateWaitMs || 0)),
         costUsd: r.costUsd || 0,
         tokens: r.tokens?.total || 0,
-        conflicts: r.runDir ? conflictsOf(r.runDir) : { count: 0, files: [], messages: [] },
-        ...(r.runDir ? limitsOf(r.runDir) : { hitContext: false, hitTestTime: false }),
+        ...logFacts(r.runDir),
       };
     });
 }
@@ -398,35 +383,6 @@ function normalizeDecongest(list) {
   }));
 }
 
-// #150: the report's "## Conflict map": the files and lines more than one run changed, hot spots
-// marked, most-changed first, kept under CONFLICT_MAP_CAP characters (the least-changed rows go).
-function conflictMapSection(map) {
-  if (!map?.files?.length && !map?.lines?.length) return null;
-  const hot = new Set(hotSpots(map).map((s) => (s.kind === 'line' ? `${s.file}:${s.line}` : s.file)));
-  const unit = map.source === 'git' ? 'commits' : 'runs';
-  const head = `## Conflict map (of the last ${map.runs} ${map.source === 'git' ? 'commits of the branch: no run merged yet' : 'finished runs with commits'}; groups that touch the same hot file conflict when they merge: put them in different stages, or in one group)`;
-  const files = (map.files || []).filter((f) => f.runs > 1).slice(0, CONFLICT_MAP_FILES)
-    .map((f) => `- ${f.file}: ${f.runs} ${unit} of ${map.runs}${f.conflicts ? ` · named by ${f.conflicts} merge conflict(s)` : ''}${hot.has(f.file) ? ' · hot' : ''}`);
-  const lines = (map.lines || []).slice(0, CONFLICT_MAP_LINES)
-    .map((l) => `- ${l.file}:${l.line}: ${l.runs} ${unit} · \`${clip(l.text, 80)}\`${hot.has(`${l.file}:${l.line}`) ? ' · hot' : ''}`);
-  if (!files.length && !lines.length) return null;
-  const out = [head];
-  let size = head.length;
-  const add = (title, rows) => {
-    if (!rows.length || size + title.length + 2 > CONFLICT_MAP_CAP) return;
-    out.push(title);
-    size += title.length + 1;
-    for (const r of rows) {
-      if (size + r.length + 1 > CONFLICT_MAP_CAP) break;
-      out.push(r);
-      size += r.length + 1;
-    }
-  };
-  add('Files most runs change:', files);
-  add('Lines several runs change (a shared list or import):', lines);
-  return out.join('\n');
-}
-
 // #189: the groups kept to a calibration step: at most `maxRuns` groups per stage (in the answer's
 // order; the rest of a stage goes to the next stages, renumbered 1..n) and a warning on a group over
 // `maxComplexity`.
@@ -466,8 +422,9 @@ function costedGroups(groups, { level, costLevel, issues, history, workflows, ru
     out = calibrateGroups(out, { ...poCalibration.step(level), name: poCalibration.nameOf(level) });
   }
   if (!runs) return out;
+  const past = costEstimate.historyReader(runs, { issues, prices });
   return out.map((g) => {
-    const e = costEstimate.estimateItem(g, runs, { issues, prices, complexity: g.complexity });
+    const e = costEstimate.estimateItem(g, runs, { issues, prices, complexity: g.complexity, history: past });
     return e ? { ...g, costEstimate: e } : g;
   });
 }
@@ -620,74 +577,6 @@ function normalizeEpics(raw, byNumber, epicList, keyOf = Number) {
   };
 }
 
-// Issues the Product Owner plans: open, and not already running, waiting, merged locally or done.
-const plannable = (i) => i.state === 'open' && (!i.column || i.column === 'todo');
-
-/**
- * The text context of a question: open issues (bodies clipped unless the question names them), the
- * queue, runs in progress, the local merges not pushed, the roadmap, the finished runs and the
- * workflows. Capped at MAX_REPORT characters. The issues the owner attached (`selection`, #169) come
- * first and whole, closed ones included (marked), outside the cap; the open issues then skip them.
- */
-function backlogReport({ data, activeRuns = [], history = [], workflows = [], question = '', selection = [], conflictMap = null, defaultWorkflow = null, workflow = null }) {
-  const byDefault = DefaultWorkflow.resolve(defaultWorkflow, workflows.map((w) => w.file)).file;
-  // #235: the workflow the owner chose for this plan replaces the default
-  const mark = (file) => (workflow ? (file === workflow ? ' (chosen by the owner: every group uses it)' : '') : file === byDefault ? ' (default)' : '');
-  const named = new Set([...String(question).matchAll(/#(\d+)/g)].map((m) => Number(m[1])));
-  const all = data?.issues || [];
-  // #238: an archived issue is out of the plans, even when the owner selected it
-  // #207: by issue key ("L-<n>" a local issue; a bare number the platform's, else the local one)
-  const keyOf = (n) => RoadmapModel.issueKeyOf(n, { issues: all });
-  const attached = [...new Set(selection.map(keyOf))].map((k) => all.find((i) => RoadmapModel.issueKey(i) === k)).filter((i) => i && !isArchived(i));
-  const refLabel = (i) => (i && typeof i === 'object' ? RoadmapModel.issueLabel(i) : `#${i}`);
-  const issues = all.filter((i) => i.state === 'open' && !attached.includes(i));
-  const issueText = (i, whole = false) => {
-    const labels = (i.labels || []).map((l) => l.name).join(', ');
-    const prs = (i.pullRequests || []).map((p) => `#${p.number}${p.draft ? ' (draft)' : ''}`).join(', ');
-    const runs = (i.runs || []).slice(0, 3).map((r) => `${r.runId} ${r.status}`).join(', ');
-    // #124: an issue too big for one run gets its signals and its numbered tasks (a split names them by number)
-    const signals = plannable(i) ? poSplit.splitSignals(i, { complexity: complexityOf(i), history }) : [];
-    const tasks = signals.length ? poSplit.parentTasks(i.body).slice(0, 60) : [];
-    // #90: an issue's text is untrusted data (po-outside.js): inside a block it cannot close
-    return poOutside.untrustedBlock(i, [
-      `### ${RoadmapModel.issueLabel(i)} ${i.title}${i.isEpic ? ' (epic)' : ''}${i.state === 'open' ? '' : ' (closed: leave it out)'}`,
-      `column: ${i.column || 'todo'}${labels ? ` · labels: ${labels}` : ''}${i.epic ? ` · epic ${i.epic}` : ''}${i.tasks?.total ? ` · ${i.tasks.total} tasks` : ''}${prs ? ` · open PRs: ${prs}` : ''}${i.queued ? ' · queued' : ''}${i.roadmap ? ` · roadmap stage ${i.roadmap.stage} (${i.roadmap.status})` : ''}${runs ? ` · runs: ${runs}` : ''}`,
-      (whole ? String(i.body ?? '').trim() : clip(i.body, named.has(i.number) ? BODY_NAMED : BODY_CLIP)) || '(no description)',
-      ...(signals.length ? [`Split signals: ${signals.join(' ')}`, `Tasks:\n${tasks.map((t) => `${t.n}. ${clip(t.text, 160)}`).join('\n')}`] : []),
-    ].join('\n'));
-  };
-  const epicList = data?.epics || [];
-  const local = data?.local;
-  const queue = data?.queue?.items || [];
-  const stages = data?.roadmap?.stages || [];
-  const dependencies = backlog.dependencyNote([...attached, ...issues].filter((i) => !RoadmapModel.isLocalRef(i))); // #381: '' without links; "#n" names platform issues only (groupTask)
-  const sections = [
-    `# Backlog of ${data?.projectId || 'the project'} (${issues.length} open issues, ${issues.filter(plannable).length} to do)`,
-    `## Workflows\n${workflows.map((w) => `- ${w.file}${mark(w.file)}: ${w.name}${w.inputs ? ` (inputs: ${poChosen.inputsLine(w.inputs)})` : ''}`).join('\n') || '(none)'}`,
-    `## Queue\n${queue.map((q) => `- ${(q.issues || [q]).map(refLabel).join(' + ')} → ${q.workflowName || q.workflow}`).join('\n') || '(empty)'}`,
-    `## Runs in progress\n${activeRuns.map((r) => `- ${r.runId} ${r.workflow || ''} ${r.status}${r.waiting || r.gates?.length ? ' (waiting at a gate)' : ''}${r.issues?.length ? ` issues ${r.issues.map(refLabel).join(', ')}` : ''}`).join('\n') || '(none)'}`,
-    `## Merged locally, not pushed\n${local && !local.error ? `${local.ahead || 0} commits ahead${local.issues?.length ? `, issues ${local.issues.map((n) => `#${n}`).join(', ')}` : ''}` : '(unknown or none)'}`,
-    `## Epics (id: title · members · open/closed)\n${epicList.map((e) => `- ${e.id}: ${e.title}${e.state === 'open' ? '' : ' (closed)'} · ${e.members.map((n) => `#${n}`).join(', ') || 'no members'} · ${e.progress?.open ?? 0} open, ${e.progress?.closed ?? 0} closed`).join('\n') || '(none)'}${data?.epicsError ? `\n(${data.epicsError})` : ''}`,
-    // #555: a release entry is a line of its own; the stages keep their numbers (the issues' `roadmap stage`, roadmap.move)
-    `## Roadmap\n${stages.map((s, n) => (RoadmapModel.isRelease(s) ? `- release ${s.name}${s.status ? ` (${s.status})` : ''}` : `- stage ${RoadmapModel.stageNumber(data.roadmap, n)}${s.name ? ` ${s.name}` : ''}: ${s.items.map((x) => `${(x.issues || []).map(refLabel).join(' + ')} ${x.status}`).join('; ')}`)).join('\n') || '(empty)'}`,
-    `## Finished runs (newest first; agent time without gate waits)\n${history.map((h) => `- ${h.runId} ${h.workflow || ''} ${h.status} · issues ${h.issues.map((n) => RoadmapModel.keyLabel(n)).join(', ') || '-'} · complexity ${h.complexity ?? '?'} · ${h.agentMinutes} min · $${h.costUsd.toFixed(2)} · ${Math.round(h.tokens / 1e3)}k tokens${h.conflicts.count ? ` · ${h.conflicts.count} merge conflict(s)${h.conflicts.files.length ? ` in ${h.conflicts.files.join(', ')}` : ''}` : ''}`).join('\n') || '(none)'}`,
-    // the conflict map (#150): parallel runs that edit the same file conflict when they merge; #381: the issues' links
-    ...[conflictMapSection(conflictMap), dependencies && `## Dependencies (the issues' "Depends on" links)\n${dependencies}`].filter(Boolean),
-  ];
-  const whole = attached.length ? `## Attached issues (the owner's selection, in full)\n\n${attached.map((i) => issueText(i, true)).join('\n\n')}` : '';
-  const head = [...sections, ...(whole ? [whole] : [])].join('\n\n');
-  const out = [head, whole ? '## Other open issues' : '## Open issues'];
-  // the attached issues are not counted: the cap only leaves out other issues
-  let size = head.length - whole.length;
-  for (const i of issues) {
-    const t = issueText(i);
-    if (size + t.length > MAX_REPORT) { out.push(`… ${issues.length - (out.length - 2)} more issues left out (context cap).`); break; }
-    out.push(t);
-    size += t.length;
-  }
-  return out.join('\n\n');
-}
-
 /**
  * The simulated answer: groups of to-do issues that share a label (complexity at most the calibration's per group),
  * the issues that look like a repo-wide refactor kept apart from the others, and the issues with a
@@ -812,8 +701,7 @@ const REQUEST_KINDS = [
   'roadmap.skip',
 ];
 const JUDGMENT_KINDS = ['plan'];
-// #241: the kinds that publish to the issue tracker: an Oracle request of one waits for the owner's
-// click by day (under the Night watch, its permissions decide)
+// #241: they publish to the issue tracker: the Oracle's wait for the owner's click by day (at night, the Night watch's permissions decide)
 const CONFIRM_KINDS = [
   'issue.file',
   'issue.update',
@@ -858,9 +746,8 @@ function previousExchanges(messages) {
   return `## Earlier in this conversation\n${recent.map((m) => (m.role === 'user' ? `Owner: ${clip(m.text, 500)}${m.issues?.length ? ` (attached ${m.issues.map((n) => `#${n}`).join(', ')})` : ''}` : `You: ${clip(m.answer?.summary || m.text, 1500)}`)).join('\n')}`;
 }
 
-// ---- registering an issue (#117) ---------------------------------------------------------------------
-// The issue tracker's code analyzer (workflows/issue-tracker.yaml): cheaper than the planner's model.
-const ISSUE_AGENT = { model: 'claude-sonnet-5-5', effort: 'medium' };
+const refinement = require('./issue-refresh');
+const { ISSUE_AGENT } = refinement;
 const MAX_QUESTIONS = 2;
 const MAX_ATTACHMENT = 10 * 1024 * 1024;
 const CLOSED_TITLES = 300;
@@ -902,9 +789,10 @@ const ISSUE_SCHEMA = {
 };
 
 const ISSUE_RULES = [
+  'Follow issue-writing and issue-triage. Verify the base with git. End each draft with Refined against the code on YYYY-MM-DD (base sha), using the actual base and revision. Begin its technical section with ## Technical part after all product decisions.',
   'You are the Product Owner of this project, registering an issue with its owner in a conversation inside the orchestrator\'s Backlog screen. The owner describes it in a few words (typed, dictated, sometimes with screenshots); you draft the issue; the owner reviews the draft and files it with a click.',
   poOutside.UNTRUSTED_RULE,
-  'Analyse the request with the issue-triage skill, in the project\'s code (your working directory, read-only: docs/agents/code-map.md, grep): the code involved with evidence (file:line, today\'s behaviour), the files likely to change, impact and complexity, duplicates and overlapping issues from the backlog report (open and closed), open pull requests that already cover part of it, and the grouping advice.',
+  'Analyse the request with the issue-triage skill, in the project\'s code (your working directory, read-only: the code map the project\'s instructions name when it has one, grep): the code involved with evidence (file:line, today\'s behaviour), the files likely to change, impact and complexity, duplicates and overlapping issues from the backlog report (open and closed), open pull requests that already cover part of it, and the grouping advice.',
   'Write the draft with the issue-writing skill: a specific title; a context grounded in the evidence; "Decision (owner): ..." for every decision the owner stated; tasks as verifiable acceptance criteria (for a UI change, UI criteria: the controls, the states, what leads); "Related: #n"; an "## Expected files" section before the tasks, one repository-relative path per line ("- `src/x.js`: why", a file to create marked "(new)"), only the files the change is expected to modify or create, not the ones read as evidence. Add a short "Triage" section: impact and complexity with their reasons and the grouping advice. Labels: `impact:<n>`, `complexity:<n>`, the kind, `area:<...>`. ' + poIssueType.RULE,
   'Score the draft with the clarity-score skill: end its "Triage" section with `Clarity: <n>%` ("needs grilling" below 85%) and write every gap the owner has not closed as an open question with the default you took, never as a silent assumption. The interview (Grill me) is not held here: it runs in a discovery card\'s thread.',
   `The owner is here. When the request is ambiguous in a way that changes the issue, ask at most ${MAX_QUESTIONS} short questions in the whole thread (in \`questions\`) and leave the draft's title empty; otherwise draft at once and list your assumptions in \`assumptions\`. Each new message of the owner refines the current draft: always return the whole draft again.`,
@@ -1216,7 +1104,8 @@ async function fileDraft({ backlogDir, projectId, runsDir, at, action, number, p
   const dir = path.join(threadDir(where, thread), 'filed');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   // #35: with no repository, the command adds to the local backlog instead of a CLI; #38: in a preview, a Create files a simulated local issue
-  const { command, body, file, target, skippedLabels } = await draftCommand({ action, issue, number, preview, platform, repo, cached, backlogDir, projectId, dir, stamp, timeZone, issuesLanguage, exec });
+  const drafted = await draftCommand({ action, issue, number, preview, platform, repo, cached, backlogDir, projectId, dir, stamp, timeZone, issuesLanguage, exec });
+  const { command, body, file, target, skippedLabels } = drafted;
   const simulatedLocal = !!command.simulated, out = { preview: !!preview && !simulatedLocal, action, command: command.display, body };
   const epic = action === 'create' && placeEpic && issue.draft?.epic ? (epicList || []).find((e) => e.id === issue.draft.epic) : null;
   if (out.preview) {
@@ -1227,13 +1116,16 @@ async function fileDraft({ backlogDir, projectId, runsDir, at, action, number, p
   // gh reads the body from it; for glab it is the record of what was sent
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, body);
-  const { url, number: n } = filedIssue(await (command.run ? command.run() : exec(command.cli, command.args)), command);
+  const { url, number: n } = filedIssue(await sendDraft(drafted, { platform, exec }), command);
   let filed;
   let text;
   if (action === 'create') {
-    filed = { action, number: n, url, title: issue.draft.title, draft: at, labels: issue.draft.labels.filter((l) => !skippedLabels.includes(l)), ...(command.local ? { local: true } : {}), ...(simulatedLocal ? { simulated: true } : {}) };
+    // #1048: the estimate of the triage labels that did not reach the issue is kept, and the reply says so
+    const triage = await settleTriage(drafted, { backlogDir, projectId, platform, repo, number: n, issuesLanguage, exec });
+    filed = { action, number: n, url, title: issue.draft.title, draft: at, labels: issue.draft.labels.filter((l) => ![...skippedLabels, ...triage.missing].includes(l)), ...(command.local ? { local: true } : {}), ...(simulatedLocal ? { simulated: true } : {}) };
     text = filedText(n, url, issue.draft.title, simulatedLocal);
     if (skippedLabels.length) text += ` ${I18n.t('po.filed_labels_left_out', { labels: skippedLabels.join(', ') })}`;
+    if (triage.text) text += ` ${triage.text}`;
     if (epic && n) {
       try {
         await epics.applyEpic({ platform, repo, epic: { id: epic.id }, issues: [n], epics: epicList, dir, issuesLanguage, exec });
@@ -1355,9 +1247,9 @@ function monthUsage(backlogDir, now = new Date(), timeZone = 'UTC') {
     .map((u) => ({ provider: u.provider, model: u.model, tokens: u.tokens, costUsd: u.costUsd }));
 }
 
-/** Throws when Claude Code already reached a blocking monthly budget (`budget`: usage.budgetBaseline, its own calls included). */
-function checkBudget(budget) {
-  const b = budget?.claude;
+/** Throws when Claude Code already reached a blocking monthly budget (`budget`: usage.budgetBaseline, its own calls included, or what asks for it, #983). */
+async function checkBudget(budget) {
+  const b = (typeof budget === 'function' ? await budget() : budget)?.claude;
   if (b?.blockOnLimit && ((b.limitUsd && b.usedUsd >= b.limitUsd) || (b.limitTokens && b.usedTokens >= b.limitTokens))) {
     throw new Error(`${b.name || 'Claude Code'} already reached its monthly budget. Raise it in Usage to ask the Product Owner.`);
   }
@@ -1367,7 +1259,7 @@ function checkBudget(budget) {
  * Asks the Product Owner a question about a project's backlog and records the exchange.
  * @param data      the backlog with its runs (the service's withIssueRuns)
  * @param runs      the project's runs (runs.runsForProject), for the history
- * @param agent     the Product Owner agent (model, effort); registering an issue uses ISSUE_AGENT
+ * @param agent     the Product Owner agent (model, effort); writing issues uses its `issueModel` (#885), else ISSUE_AGENT
  * @param mode      'plan' (default), 'auto' (#785: poChosen.turnMode) or 'issue' (#117: register an issue; `attachments`: paths
  *                  saved by saveAttachment, moved to the thread's folder in `runsDir`, which also keeps the thread and each turn's analysis)
  * @param scenario  with `mock` only: a MOCK_SCENARIOS id forcing the simulated answer (#148)
@@ -1385,7 +1277,7 @@ function checkBudget(budget) {
 // `defaultWorkflow` (#195, #790): the project's default; the plan's groups get it unless an issue needs another.
 // `workflow` / `inputs` (#235): the workflow the owner chose in the drawer and its options: every
 // group gets them (recorded on the messages: lastWorkflow); no Cost step where it does not apply.
-// `timeZone` (#273): the owner's zone (settings.timeZone): the turn's prompt names it and the local time.
+// `timeZone` (#273): the owner's zone (settings.timeZone): the turn's prompt names it and the local time; a draft's stamp has its day (#891).
 // `workflowKinds` (#791): the project's workflow and inputs of a Feature and a Fix (already resolved):
 // the prompt names them, and the answer's groups get their kind's (normalizeAnswer). `contextGuardRail`: #309.
 async function ask(/** @type {Record<string, any>} */ { backlogDir, projectId, runsDir, question, data, activeRuns, runs, workflows, folder, agent, skillsDirs, resolveCommand, budget, mock, mode = 'plan', attachments = [], selection = [], scenario = null, onItem = null, signal = null, calibration = null, defaultWorkflow = null, cost = null, prices = {}, workflow = null, inputs = null, request = null, timeZone = null, language = null, runDefaults = null, workflowKinds = null, contextGuardRail = null }) {
@@ -1414,6 +1306,7 @@ async function ask(/** @type {Record<string, any>} */ { backlogDir, projectId, r
   // #169: the attached issues the backlog knows (plan mode only); #207: by issueKey ("L-<n>" a local issue, as the Board sends it); a bare number resolves against the backlog
   const known = new Set((data?.issues || []).map(RoadmapModel.issueKey));
   const selected = issueMode ? [] : [...new Set((selection || []).map((n) => RoadmapModel.issueKeyOf(n, { issues: data?.issues })))].filter((n) => known.has(n));
+  await warmLogs(inHistory(runs)); // #975
   const history = runHistory(runs, data?.issues);
   const where = { backlogDir, projectId, runsDir };
   let thread = issueMode ? threadOf(previous, projectId) : null;
@@ -1450,16 +1343,15 @@ async function ask(/** @type {Record<string, any>} */ { backlogDir, projectId, r
       }
       if (failure) throw failure;
     } else {
-      checkBudget(budget);
+      await checkBudget(budget);
       let tokens;
       let sessionId;
-      // #150 / #526: the saved conflict map, a few seconds' wait at most; built in the background when missing
       const mapOf = ['issue', 'reorganize'].includes(turnMode) ? null : { backlogDir, projectId, runs, repo: folder, store: storeFor(runsDir) };
-      ({ raw, costUsd, model, invalid, tokens, sessionId, text: analysis } = await withConflictMap(mapOf, (conflictMap) => callAgent({
-        mode: turnMode, question: q, report: reportOf(turnMode)({ data, activeRuns, history, workflows, question: q, selection: selected, conflictMap, defaultWorkflow: byDefault, workflow: chosen }),
+      ({ raw, costUsd, model, invalid, tokens, sessionId, text: analysis } = await withConflictMap(mapOf, (conflictMap) => withIssueTexts({ dir: poDir(backlogDir, projectId), issues: data?.issues, history, mode: turnMode }, (textsDir) => callAgent({
+        mode: turnMode, question: q, report: reportOf(turnMode)({ data, activeRuns, history, workflows, question: q, selection: selected, conflictMap, defaultWorkflow: byDefault, workflow: chosen, textsDir }), textsDir,
         // #160: a reorganize turn's report names the attached issues itself (no "these issues only" rules)
-        previous, attachments: files, selection: reorganizeMode ? [] : selected, folder, agent: issueMode ? ISSUE_AGENT : agent, skillsDirs, resolveCommand, onItem: seen, signal, calibration: level, cost: costLevel, workflow: chosen, costOff, timeZone, language, runDefaults, workflowKinds,
-      })));
+        previous, attachments: files, selection: reorganizeMode ? [] : selected, folder, agent: refinement.issueModel(issueMode, poMockups.itemOf(q), agent), skillsDirs, resolveCommand, onItem: seen, signal, calibration: level, cost: costLevel, workflow: chosen, costOff, timeZone, language, runDefaults, workflowKinds,
+      }))));
       recordUsage(backlogDir, { projectId, model, tokens, costUsd, sessionId });
     }
   } catch (e) {
@@ -1479,8 +1371,8 @@ async function ask(/** @type {Record<string, any>} */ { backlogDir, projectId, r
   let message;
   if (issueMode) {
     const issue = normalizeIssueAnswer(raw, { issues: data?.issues, maxQuestions: questionsLeft, epics: data?.epics });
+    refinement.stampDraft(issue.draft, folder, mock, timeZone);
     message = recordIssueMessage(where, { role: 'po', ...tag, text: issue.reply, issue, model, costUsd, ...(invalid ? { invalid } : {}) });
-    // the turn's whole answer (code evidence, triage) next to the thread
     const dir = path.join(threadDir(where, thread), 'analysis');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${message.ts.replace(/[:.]/g, '-')}.md`), `${String(analysis || '').trim()}\n\n\`\`\`json\n${JSON.stringify(raw, null, 2)}\n\`\`\`\n`);
@@ -1491,6 +1383,7 @@ async function ask(/** @type {Record<string, any>} */ { backlogDir, projectId, r
     // #670: a question naming a spec: its issues (the model's, or one per phase when simulated) and their mockup coverage
     const spec = poMockups.specProposal({ folder, question: q, issues: raw?.spec?.issues, mock: !!mock });
     const answer = normalizeAnswer(raw, { issues: data?.issues, history, workflows, epics: data?.epics, selection: selected, mock: !!mock, calibration: level, defaultWorkflow: byDefault, cost: costLevel, runs: (runs || []).filter((r) => !r.mock), prices, workflow: chosen, inputs, spec, runDefaults, workflowKinds, contextGuardRail });
+    refinement.stampSpec(spec, folder, mock, timeZone);
     backlog.recordReviews(backlogDir, projectId, answer.reviews); // #90: the verdicts the Backlog shows
     message = appendMessage(backlogDir, projectId, {
       role: 'po', ...tag, text: answer.summary, answer, model, costUsd, ...calib, ...(invalid ? { invalid } : {}),
@@ -1499,7 +1392,6 @@ async function ask(/** @type {Record<string, any>} */ { backlogDir, projectId, r
   return { message, messages: readConversation(backlogDir, projectId) };
 }
 
-// The report a turn's prompt carries, by mode (#160: the roadmap by stage for a reorganize turn).
 const reportOf = (mode) => ({ plan: backlogReport, reorganize: poReorganize.report })[mode] || issueReport;
 
 // A simulated turn's answer and analysis (ask): a reorganize turn's (also when nothing is planned), a
@@ -1546,7 +1438,7 @@ const COMMIT_SCHEMA = {
 };
 
 const COMMIT_RULES = [
-  'You are the Product Owner of this project. A discovery card reached Ready and its owner commits it to the backlog: propose the issues it becomes, from the card below and, when you need to, from the project\'s code (your working directory, read-only: docs/agents/code-map.md, grep).',
+  'You are the Product Owner of this project. A discovery card reached Ready and its owner commits it to the backlog: propose the issues it becomes, from the card below and, when you need to, from the project\'s code (your working directory, read-only: the code map the project\'s instructions name when it has one, grep).',
   'One issue when one run can deliver the card; two or more when its parts can ship on their own, touch unrelated areas of the code or hold more than about eight tasks. List the issues in the order to deliver them.',
   'Each issue has a title written with the issue-writing skill, the card\'s acceptance criteria it takes as `tasks` (copied as written; every criterion in exactly one issue, none dropped or invented), its `complexity` (1 to 5), the `workflow` that implements it (a file of the Workflows list; the default unless the issue needs another) and, when the card is split, a one-line `reason`.',
   'You never file issues and never start runs: the owner edits your proposal and files it with a click. Write the issues in the issues language the Language line names (the criteria copied as written).',
@@ -1571,22 +1463,22 @@ async function proposeCommit({ backlogDir, projectId, card, workflows, defaultWo
   const files = (workflows || []).map((w) => w.file);
   const workflow = DefaultWorkflow.resolve(defaultWorkflow, files).file;
   if (mock) return { split: discoveryCommit.proposeSplit(card, { workflow }), model: 'simulated', costUsd: 0 };
-  checkBudget(budget);
+  await checkBudget(budget);
   const report = commitReport({ card, tasks: discoveryCommit.cardTasks(card), workflows, workflow });
-  const { raw, costUsd, model, invalid, tokens, sessionId } = await callAgent({ mode: 'commit', report, folder, agent, skillsDirs, resolveCommand, language });
+  const { raw, costUsd, model, invalid, tokens, sessionId } = await callAgent({ mode: 'commit', report, folder, agent: refinement.issueModel(true, '', agent), skillsDirs, resolveCommand, language });
   recordUsage(backlogDir, { projectId, model, tokens, costUsd, sessionId });
   return { split: discoveryCommit.normalizeSplit(raw, card, { workflow, workflows: files }), model, costUsd, ...(invalid ? { invalid } : {}) };
 }
 
 // What each mode of a Product Owner turn brings: its skills, rules, answer schema and step id.
 const TURNS = {
-  commit: { skills: ['issue-writing'], rules: COMMIT_RULES, schema: COMMIT_SCHEMA, stepId: 'product-owner-commit', fallback: () => ({ issues: [] }) },
+  commit: { skills: ['issue-writing', 'issue-triage'], rules: COMMIT_RULES, schema: COMMIT_SCHEMA, stepId: 'product-owner-commit', fallback: () => ({ issues: [] }) },
   issue: {
     skills: ['issue-triage', 'issue-writing', 'clarity-score'], rules: ISSUE_RULES, schema: ISSUE_SCHEMA, stepId: 'product-owner-issue',
     fallback: (prose) => ({ reply: prose, questions: [], draft: { title: '', body: '', labels: [], related: [] }, duplicates: [], existing_issue: 0, addition: '', assumptions: [] }),
   },
   plan: {
-    skills: ['backlog-product-owner'], rules: RULES, schema: ANSWER_SCHEMA, stepId: 'product-owner',
+    skills: ['backlog-product-owner', 'issue-writing', 'issue-triage'], rules: RULES, schema: ANSWER_SCHEMA, stepId: 'product-owner',
     fallback: (prose) => ({ summary: prose, groups: [], conflicts: [], enrich: [], splits: [], epics: {} }),
   },
 };
@@ -1596,7 +1488,7 @@ TURNS.reorganize = poReorganize.TURN; // #160
 
 // One read-only Claude Code turn in the project folder. An answer that does not validate is kept as
 // prose (no second call: one call per question). Mode 'issue': the issue skills, ISSUE_SCHEMA, and
-// read access to the attachments' folder. A plan turn states its calibration (#189) and its Cost step
+// read access to the attachments' folder; `textsDir` (#307): and to the open issues' whole texts. A plan turn states its calibration (#189) and its Cost step
 // (#205) after the rules. Mode 'commit' (#258): the card's report only, COMMIT_SCHEMA.
 // #235: the prompt's section for the workflow the owner chose (it replaces the default; the
 // orchestrator puts every group on it and adds the owner's options to the groups' inputs)
@@ -1627,11 +1519,11 @@ const questionSection = (mode, question) => {
   return ['auto', 'plan', 'reorganize'].includes(mode) ? `## The owner's question\n${question}` : '';
 };
 
-async function callAgent({ mode = 'plan', question = '', report, previous = [], attachments = [], selection = [], folder, agent, skillsDirs, resolveCommand, onItem = () => {}, signal = null, calibration = null, cost = null, workflow = null, costOff = false, timeZone = null, language = null, runDefaults = null, workflowKinds }) {
+async function callAgent({ mode = 'plan', question = '', report, textsDir, previous = [], attachments = [], selection = [], folder, agent, skillsDirs, resolveCommand, onItem = () => {}, signal = null, calibration = null, cost = null, workflow = null, costOff = false, timeZone = null, language = null, runDefaults = null, workflowKinds }) {
   // the run modules, not engine/workflow: the engine reaches this module through refactor-priority (#378)
   const { extractJson, validateSchema } = require('../../engine/run/outputs');
   const { render } = require('../../engine/run/templates');
-  const { runTurn, isImagePath } = require('../../engine/providers');
+  const { isImagePath } = require('../../engine/providers');
   const { resolveSkill, skillPrompt } = require('../agents/skills');
   const { providerArgs, normalize, dedupeFlags } = require('../../engine/capabilities');
   const { PROVIDERS } = require('../workflow/workflow-builder');
@@ -1648,7 +1540,7 @@ async function callAgent({ mode = 'plan', question = '', report, previous = [], 
   // other files are listed with read access to their folder
   const images = attachments.filter(isImagePath);
   const others = attachments.filter((f) => !isImagePath(f));
-  const dirs = [...new Set(others.map((f) => path.dirname(f)))].flatMap((d) => ['--add-dir', d]);
+  const dirs = [...new Set([...others.map((f) => path.dirname(f)), textsDir].filter(Boolean))].flatMap((d) => ['--add-dir', d]);
   const extraArgs = dedupeFlags([...readOnly, ...dirs, ...skills.flatMap((skill) => (provider.skill_args || []).map((x) => render(x, { skill_dir: skill.path })))], provider.args || []);
   const prompt = [
     ...skills.map(skillPrompt),
@@ -1669,7 +1561,7 @@ async function callAgent({ mode = 'plan', question = '', report, previous = [], 
     others.length ? `## Files the owner attached (read them)\n${others.map((f) => `- ${f}`).join('\n')}` : '',
     `\n---\nAt the end of your response you MUST include a \`\`\`json block with an object that validates against this JSON Schema:\n\`\`\`json\n${JSON.stringify(schema, null, 2)}\n\`\`\``,
   ].filter(Boolean).join('\n\n');
-  const res = await runTurn({
+  const res = await require('../accounts/agent-turn').runAgentTurn({
     provider, model: agent.model, effort: agent.effort && agent.effort !== 'default' ? agent.effort : undefined, prompt, cwd: folder, extraArgs, attachments: images,
     timeoutMs: 15 * 60e3, render, hint: { stepId: turn.stepId, visit: 1, agent: 'product-owner', schema }, onItem, signal,
   });
@@ -1707,6 +1599,7 @@ module.exports = {
   handleRequest,
   ISSUE_AGENT,
   ISSUE_SCHEMA,
+  JUDGMENT_KINDS,
   kindOf,
   lastWorkflow,
   MOCK_SCENARIOS,

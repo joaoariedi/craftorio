@@ -20,7 +20,7 @@
 //     open-notes, signoff, back, view-mockup, roadmap, view-issues, open-run, answer, merge, view-pr,
 //     retry, view-error, create-release, view-docs, open-site, resume, archive, and (mockup's "Ver
 //     progresso" / "Ver o rascunho") view-progress, view-draft.
-// - DocModel.filterCounts(items) → { all, you, running, done, stopped } (an item of unknown state counts in
+// - DocModel.filterCounts(items) → { all, you, running, done, stopped, paused (#859) } (an item of unknown state counts in
 //   `all` only).
 //
 // The item (docs:list's row). Existing fields: item, title, stage, docs [{ doc, file, status }], runId,
@@ -74,9 +74,9 @@ const track = (codes) => [...codes].map((c) => CODE[c]).join(' ');
 const CASES = [
   ['intent-writing', 'rtttt', false, 'running', ['view-progress'], 'Escrevendo o intent'],
   ['draft-ready', 'wtttt', true, 'you', ['edit'], 'Rascunho pronto (Abrir e editar; #369 Enviar para revisão no documento)'],
-  ['in-review', 'rtttt', false, 'running', ['view-draft'], 'Em revisão'],
+  ['in-review', 'rtttt', false, 'running', ['view-progress'], 'Em revisão'],
   ['awaiting-accept', 'wtttt', true, 'you', ['accept', 'back-to-edit'], 'Aguarda seu aceite (Aceitar intenção, Voltar para a edição)'],
-  ['sent-back', 'wtttt', true, 'you', ['open-notes'], 'Devolvido para edição (Abrir as notas)'],
+  ['sent-back', 'wtttt', true, 'you', ['edit'], 'Devolvido para edição'],
   ['spec-signoff', 'dwttt', true, 'you', ['signoff', 'back', 'view-mockup'], 'Spec aguarda sign-off (Aprovar a spec, Voltar, Ver mockup)'],
   ['spec-writing', 'srttt', false, 'running', ['view-progress'], 'Escrevendo a spec, começou pela spec'],
   ['plan-accepted', 'dddwt', true, 'you', ['roadmap', 'view-issues'], 'Pronto para o Roadmap (Pôr no Roadmap, Ver issues)'],
@@ -100,6 +100,18 @@ for (const [key, codes, waits, filter, actions, card] of CASES) {
     assert.deepEqual(s.actions, actions);
   });
 }
+
+test('#829 automatic review and application show progress before the owner can edit', () => {
+  const draft = ITEMS['in-review'];
+  for (const runStep of ['automatic_review', 'automatic_apply']) {
+    const state = DocModel.itemState({ ...draft, runStep });
+    assert.equal(state.filter, 'running');
+    assert.deepEqual(state.actions, ['view-progress']);
+  }
+  const ready = DocModel.itemState({ ...draft, runStatus: 'waiting', runStep: 'edit', gate: { step: 'edit', signoff: true } });
+  assert.equal(ready.waitsForOwner, true);
+  assert.deepEqual(ready.actions, ['edit']);
+});
 
 // #369 the card opens the document, the next step runs inside it: one action, never a step run from the list
 test('#369 itemState: a plan accepted with no issues, a signed-off spec and a draft at its edit gate name one action, no step', () => {
@@ -150,7 +162,7 @@ test('#319 itemState: a build run whose status the engine does not give is not c
 test('#319 filterCounts: the mockup\'s list counts Todos 16, Precisa de você 9, Em andamento 4, Entregues 1, Parados 1', () => {
   assert.equal(typeof DocModel.filterCounts, 'function', 'DocModel.filterCounts is not exported');
   const items = [...Object.values(ITEMS), { item: '2026-12-06-vazio', docs: [] }].map(plain);
-  assert.deepEqual(plain(DocModel.filterCounts(items)), { all: 16, you: 9, running: 4, done: 1, stopped: 1 });
+  assert.deepEqual(plain(DocModel.filterCounts(items)), { all: 16, you: 9, running: 4, done: 1, stopped: 1, paused: 0 });
 });
 
 // #331 the plan sign-off filed the issues and put them on the Roadmap (docs:list gives them from its record): the
@@ -173,6 +185,9 @@ test('#331 itemState: an accepted plan never offers create-issues from the card,
   const none = plain(DocModel.itemState({ item: '2026-12-06-exportar-para-csv', docs }));
   assert.equal(none.state, 'plan-ready');
   assert.deepEqual(none.actions, ['open-plan']);
+  const origin = plain(DocModel.itemState({ docs, issue: '#1', issueState: 'open' }));
+  assert.equal(origin.state, 'plan-ready', '#755 an origin is not a delivery');
+  assert.deepEqual(origin.actions, ['open-plan']);
   for (const roadmap of [true, false, undefined]) {
     const s = plain(DocModel.itemState({ item: '2026-12-06-exportar-para-csv', docs, issues: [{ number: 19 }], ...(roadmap === undefined ? {} : { roadmap }) }));
     assert.equal(s.actions.includes('create-issues'), false, `roadmap ${roadmap}: ${s.state} offers create-issues`);
@@ -188,5 +203,5 @@ test('#331 the new state has its words in both catalogs (badge, detail, sub-line
 
 test('#319 filterCounts: no items, every count 0', () => {
   assert.equal(typeof DocModel.filterCounts, 'function', 'DocModel.filterCounts is not exported');
-  assert.deepEqual(plain(DocModel.filterCounts([])), { all: 0, you: 0, running: 0, done: 0, stopped: 0 });
+  assert.deepEqual(plain(DocModel.filterCounts([])), { all: 0, you: 0, running: 0, done: 0, stopped: 0, paused: 0 });
 });

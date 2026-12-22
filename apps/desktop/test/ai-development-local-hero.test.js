@@ -10,6 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { WorkflowRun, loadWorkflow, evalExpr } = require('@craftorio/engine/engine/workflow');
+const { afterCapture } = require('@craftorio/engine/test/helpers/after-capture');
 process.env.CRAFTORIO_MOCK_DELAY_SCALE = '0.02';
 
 const WORKFLOW = path.join(__dirname, '..', '..', '..', 'workflows', 'feature.yaml');
@@ -112,7 +113,8 @@ const ROUTES = [
   ['issue_not_done', undefined],
 ];
 const step = (wf, id) => wf.steps.find((s) => s.id === id);
-const uiReviewerRuns = (wf, scope) => Boolean(evalExpr(step(wf, 'code_review').agent_when.ui_reviewer, scope));
+// #1078: the run's state once the capture step was visited for that change
+const uiReviewerRuns = (wf, scope) => Boolean(evalExpr(step(wf, 'code_review').agent_when.ui_reviewer, afterCapture(wf, scope)));
 
 test('ai-development-local-hero (#588): the project\'s UI folders and step definition folders are inputs, empty by default (#80)', () => {
   const wf = loadWorkflow(WORKFLOW);
@@ -207,7 +209,8 @@ test('ai-development-local-hero (#151): the design-system skill holds the app\'s
   assert.ok(fs.existsSync(skillPath), 'skills/design-system/SKILL.md exists');
   const skill = fs.readFileSync(skillPath, 'utf8');
   assert.match(skill, /^---\r?\nname: design-system\r?\n/);
-  assert.match(skill, /packages\/ui-kit\/style\.css/, 'it names where the tokens come from');
+  // #580: the skill names no path of this repository: the project's shared stylesheet, its `:root` tokens
+  assert.match(skill, /shared stylesheet[^.]*`:root`|`:root`[^.]*shared stylesheet/, 'it names where the tokens come from');
   const css = fsRead('packages', 'ui-kit', 'style.css');
   for (const token of ['--bg', '--panel', '--border', '--text', '--muted', '--accent', '--radius']) {
     assert.ok(css.includes(`${token}:`), `${token} is a style.css token`);

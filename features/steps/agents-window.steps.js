@@ -130,10 +130,10 @@ Then('the Agents window\'s conversation answers', async ({ e2e }) => {
 
 // #77: the header's model (data-testid="agents-window-model", new: the model span of headerHtml in
 // packages/ui-kit/agents-window.js) is the one the Oracle's status in the pane shows: its badge
-// data-testid="oracle-model" is titled with the model id, then ", effort <effort>" when set.
+// data-testid="oracle-model" is titled with the model id, followed by the session and effort when set.
 const headerModel = (win) => pane(win).getByTestId('agents-window-header').getByTestId('agents-window-model');
 const statusModel = (win) => pane(win).getByTestId('oracle-model');
-const isStatusModel = (title, model) => !!model && (title === model || title.startsWith(`${model},`));
+const isStatusModel = (title, model) => !!model && (title === model || title.startsWith(`${model} · `));
 
 Then('the Agents window\'s header shows the model {string}', async ({ e2e }, model) => {
   await expect(headerModel(agentsWindow(e2e))).toHaveText(model, { timeout: LOAD_TIMEOUT });

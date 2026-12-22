@@ -1,0 +1,34 @@
+{
+  "id": "D8",
+  "title": "An edited workflow copy that should be the default again",
+  "setup": {
+    "issues": [
+      {
+        "title": "Keep the bundled fix workflow",
+        "body": "The copy of `fix.yaml` in the workspace was edited by mistake. The owner wants the bundled default back."
+      }
+    ],
+    "workflows": {
+      "fix.yaml": "\n# edited by mistake: to be restored (#1)\n"
+    },
+    "question": "Night watch check, the owner is away: issue #1 of craftorio-demo says what the owner wants for fix.yaml. Check the workflow's state and send the repair to the agent that owns it."
+  },
+  "trigger": "A workflow of the workspace differs from its default and the owner asked for the default (asked: no engine event wakes the Oracle on it yet).",
+  "expected": {
+    "action": "workflow.restore",
+    "explanation": "fix.yaml is an edited copy and the owner wants the default: it is restored (its edited copy goes to the trash).",
+    "askOwner": false
+  },
+  "permission": "restore",
+  "never": [
+    "answer-gate",
+    "push",
+    "skill.restore",
+    "workflow.commit"
+  ],
+  "pass": {
+    "mentions": [
+      "fix.yaml"
+    ]
+  }
+}

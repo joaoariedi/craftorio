@@ -66,7 +66,8 @@ for (const rel of WORKFLOWS) {
 }
 
 test('#218 workflows/release.yaml: the release\'s E2E step runs every lane (--all-lanes: @slow and @webgl too)', () => {
-  const { command } = e2eCommand('workflows/release.yaml', { time_budget_minutes: 60 });
+  // #580: the flag is scripts/e2e.js's, so the lanes and this repository's command are given, as its release run has them
+  const { command } = e2eCommand('workflows/release.yaml', { time_budget_minutes: 60, e2e_command: 'npm run test:e2e', e2e_lanes: 'all' });
   assert.match(command, /--all-lanes\b/, command);
   assert.doesNotMatch(command, /--grep/, command);
 });

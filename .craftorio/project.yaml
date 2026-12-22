@@ -20,7 +20,8 @@ commit_convention: free
 language: en
 # #308 Craftorio's SDLC documents live in their own repository (#302, #305): a fresh import's Documents
 # screen offers to add it; the owner's Project Settings › Documents choice still wins over this.
-docs: { repo: eduardogalbiati/craftorio-docs, folder: intents }
+# #580 `translation`: each document keeps a pt-BR copy (docs/agents/project-rules.md); other projects keep none.
+docs: { repo: eduardogalbiati/craftorio-docs, folder: intents, translation: pt-BR }
 default: feature
 kinds:
   feature:

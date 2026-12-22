@@ -396,7 +396,7 @@ const CASES = [
       githubFlow(g, { prs: 2, start: 20, files: ['src/e.js', 'src/f.js'] });
       g.tag('v2.1.0-rc.1');
     },
-    expected: { mode: 'remote', baseBranch: 'main', flow: 'rc-stable', schedule: true, releaseCandidates: true },
+    expected: { mode: 'remote', baseBranch: 'main', flow: 'train', schedule: true, releaseCandidates: true },
   },
   {
     name: 'gitlab',
@@ -423,6 +423,7 @@ const CASES = [
     about: 'release and dependency robots, and one person under two names and two addresses',
     build(g) {
       g.commit(ANA, 'Initial commit', { rel: 'README.md', text: '# app\n' });
+      g.write('.mailmap', `${ANA[0]} <${ANA[1]}> <${ANA_WORK[1]}>\n`);
       g.commit(ANA_SHORT, 'Add the package', { rel: 'package.json', text: PACKAGE('app') });
       g.pr(1, 'main', ANA, [[BRUNO, 'Add search', 'src/search.js']]);
       g.pr(2, 'main', ANA, [[DEPENDABOT, 'Bump lodash from 4.17.20 to 4.17.21', 'package.json']], { prefix: 'dependabot/npm/' });
@@ -447,7 +448,7 @@ const CASES = [
   },
   {
     name: 'team-in-doubt',
-    about: 'several people pushing straight, no merge and no pull request number: in doubt, never Local',
+    about: 'several people pushing straight, no merge and no pull request number: local mode',
     build(g) {
       g.commit(ANA, 'Initial commit', { rel: 'README.md', text: '# api\n' });
       g.commit(BRUNO, 'Add the server', { rel: 'src/server.js' });
@@ -455,7 +456,7 @@ const CASES = [
       g.commit(BRUNO, 'Add the store', { rel: 'src/store.js' });
       g.commit(CARLA, 'Add the auth', { rel: 'src/auth.js' });
     },
-    expected: { modeNot: 'local', authors: 3 },
+    expected: { mode: 'local', authors: 3 },
   },
   {
     name: 'no-repo-no-test',

@@ -7,7 +7,8 @@
 // The contract (the developer renders exactly these):
 // - data-testid="docs-push-switch": the switch (an <input type="checkbox">, the page's `check` row), inside
 //   project-settings-section-documents, rendered (and not inside [hidden] / .hidden) only when the project's
-//   documents live in another project's repository (docs.mode 'repo'); checked when the saved docs.push is true.
+//   documents live in another project's repository (docs.mode 'repo'); checked when the saved docs.push is true,
+//   #799 and with no saved push when that repository has a remote (on by default, data-testid="docs-push-default").
 // - data-testid="docs-push-warning": a one-line warning beside it, shown only when the documents project's
 //   record says its repository is public (repoVisibility.value === 'public', projects.js #158) or does not know
 //   (no repoVisibility recorded): by the #158 decision an unknown visibility counts as public.
@@ -23,8 +24,8 @@ const APP = { id: 'p1', name: 'Shop', description: '', repo: 'https://github.com
 const DOCS = { id: 'docs', name: 'Shop docs', description: '', repo: 'https://github.com/o/shop-docs.git', folder: 'C:/p/shop-docs', exists: true, isGit: true, runDefaults: {} };
 const EXTERNAL = { mode: 'repo', project: 'docs', folder: 'intents' };
 
-async function documents({ docs = EXTERNAL, visibility = 'private' } = {}) {
-  const records = [{ ...APP, ...(docs ? { docs } : {}) }, { ...DOCS, ...(visibility ? { repoVisibility: { value: visibility, repo: 'o/shop-docs', at: '2026-12-01T00:00:00.000Z' } } : {}) }];
+async function documents({ docs = EXTERNAL, visibility = 'private', noRemote = false } = {}) {
+  const records = [{ ...APP, ...(docs ? { docs } : {}) }, { ...DOCS, ...(noRemote ? { repo: '' } : {}), ...(visibility ? { repoVisibility: { value: visibility, repo: 'o/shop-docs', at: '2026-12-01T00:00:00.000Z' } } : {}) }];
   const page = await loadPage({
     api: {
       getSettings: async () => ({ setupDone: true }),
@@ -48,10 +49,34 @@ const q = (page, testid) => page.$(`[data-testid="${testid}"]`);
 const shown = (el) => !!el && !el.closest('[hidden], .hidden');
 const inDocuments = (el) => !!el && !!el.closest('[data-testid="project-settings-section-documents"]');
 
-test('#290 Documents in another project\'s repository: the "Commit and push automatically" switch shows, off by default', async () => {
+test('#290 Documents in another project\'s repository: the "Commit and push automatically" switch shows, #799 on by default with its line', async () => {
   const page = await documents();
   const sw = q(page, 'docs-push-switch');
-  assert.deepEqual([shown(sw), inDocuments(sw), sw?.checked ?? null], [true, true, false]);
+  assert.deepEqual([shown(sw), inDocuments(sw), sw?.checked ?? null, shown(q(page, 'docs-push-default'))], [true, true, true, true]);
+});
+
+test('#799 the person\'s own choice: a saved push false shows the switch off, a saved push true on, neither with the default\'s line', async () => {
+  const off = await documents({ docs: { ...EXTERNAL, push: false } });
+  const on = await documents({ docs: { ...EXTERNAL, push: true } });
+  assert.deepEqual(
+    [q(off, 'docs-push-switch')?.checked, shown(q(off, 'docs-push-default')), q(on, 'docs-push-switch')?.checked, shown(q(on, 'docs-push-default'))],
+    [false, false, true, false],
+  );
+});
+
+test('#799 a documents repository picked in the select (not saved yet) shows the switch on with the default\'s line', async () => {
+  const page = await documents({ docs: null });
+  const select = page.$('#ps-docs');
+  select.value = 'docs';
+  select.dispatchEvent(new page.dom.classes.Event('change', { bubbles: true }));
+  await settle(20);
+  const sw = q(page, 'docs-push-switch');
+  assert.deepEqual([shown(sw), sw?.checked ?? null, shown(q(page, 'docs-push-default'))], [true, true, true]);
+  q(page, 'project-settings-save').click();
+  await settle(20);
+  const sent = page.callsTo('updateProject');
+  const docs = sent[sent.length - 1]?.[1]?.docs || null;
+  assert.deepEqual([docs?.mode, docs?.project, 'push' in (docs || {})], ['repo', 'docs', false], 'on, the default: no push key saved');
 });
 
 test('#290 Documents in the project\'s own repository: no push switch', async () => {
@@ -75,8 +100,19 @@ test('#290 an unknown visibility of the documents repository (none recorded) cou
   assert.equal(shown(q(page, 'docs-push-warning')), true);
 });
 
-test('#290 turning the switch on and saving sends docs with push: true', async () => {
+test('#799 turning the default off and saving sends docs with push: false', async () => {
   const page = await documents();
+  q(page, 'docs-push-switch').click();
+  await settle(20);
+  q(page, 'project-settings-save').click();
+  await settle(20);
+  const sent = page.callsTo('updateProject');
+  const docs = sent[sent.length - 1]?.[1]?.docs || null;
+  assert.deepEqual([sent.length, docs?.mode, docs?.project, docs?.push], [1, 'repo', 'docs', false]);
+});
+
+test('#290 turning the switch on and saving sends docs with push: true (a documents repository without a remote URL)', async () => {
+  const page = await documents({ noRemote: true });
   const sw = q(page, 'docs-push-switch');
   assert.equal(!!sw, true, 'the switch exists');
   sw.click();

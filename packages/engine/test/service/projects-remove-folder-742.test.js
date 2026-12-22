@@ -233,6 +233,18 @@ test('#742 the removed project\'s roadmap and architecture data go; another proj
   );
 });
 
+test('#746 #1048 the removed project\'s created-issue keys, no-run plan sign-offs and kept estimates go; another project\'s stay', async (t) => {
+  const { api, ws } = service(t);
+  const gone = await repoProject(t, api, ws, 'Widgets', 'acme-widgets');
+  const kept = await repoProject(t, api, ws, 'Gadgets', 'acme-gadgets');
+  fs.mkdirSync(ws.backlog, { recursive: true });
+  const files = (id) => [`${id}.created-keys.json`, `${id}.estimates.json`, `${id}.plan-signoffs.json`].map((f) => path.join(ws.backlog, f));
+  for (const p of [gone, kept]) for (const f of files(p.id)) fs.writeFileSync(f, '{}');
+  await api['projects:remove']({ id: gone.id, deleteFolder: true });
+  assert.deepEqual(files(gone.id).map((f) => fs.existsSync(f)), [false, false, false]);
+  assert.deepEqual(files(kept.id).map((f) => fs.existsSync(f)), [true, true, true]);
+});
+
 test('#742 the removed project\'s onboarding state goes', async (t) => {
   const { api } = service(t);
   const s = await api['onboarding:create']({ name: 'Field Notes', starts: 'empty', remote: null, answers: { mode: 'local', ci: 'release', release: 'milestone' } });

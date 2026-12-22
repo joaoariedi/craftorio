@@ -28,6 +28,16 @@ test('#327 decisionCount leaves out the decisions already answered (**Chosen:** 
   assert.deepEqual(['**Chosen:** yes.', '- **Escolhido:** sim', '**Recommended:** a', ''].map((s) => DocModel.isChosenLine(s)), [true, true, false, false]);
 });
 
+test('#829 a blank answer or an example in code does not answer a required product question', () => {
+  const md = [
+    '## Riscos',
+    '**D1. Qual formato?**', '**Escolhido:**', '',
+    '**D2. Qual tamanho?**', '~~~markdown', '**Escolhido:** A4', '~~~', '',
+    '**D3. Qual fonte?**', '**Escolhido:** Não sei',
+  ].join('\n');
+  assert.equal(DocModel.decisionCount(md), 2);
+});
+
 test('summaryOf returns the first paragraph under the first H2', () => {
   const md = ['# Idea', '', '## Problem', '', 'The row has', 'no name.', '', 'Second paragraph.', '## Next', 'x'].join('\n');
   assert.equal(DocModel.summaryOf(md), 'The row has no name.');

@@ -1,6 +1,1382 @@
 {
- "hash": "e82a49965f99",
+ "hash": "a5fa16c42ae3",
  "entries": [
+  {
+   "channel": "accounts:add",
+   "method": "addAccount",
+   "params": [
+    "revision",
+    "name",
+    "provider",
+    "type",
+    "dir",
+    "limits"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "name": {
+       "type": "string",
+       "maxLength": 200,
+       "title": "account name",
+       "pattern": "\\S",
+       "description": "The name the owner gives the account."
+      },
+      "provider": {
+       "type": "string",
+       "description": "claude, codex or grok."
+      },
+      "type": {
+       "type": "string",
+       "title": "account type",
+       "pattern": "^(subscription|api)$"
+      },
+      "dir": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 4096,
+       "title": "folder",
+       "pattern": "\\S",
+       "description": "The CLI's config folder; null for its own default folder. Adding without it lets the service choose."
+      },
+      "limits": {
+       "type": "object",
+       "properties": {
+        "threshold": {
+         "type": "number"
+        },
+        "minBalanceUsd": {
+         "type": "number"
+        },
+        "dailyUsd": {
+         "type": "number"
+        },
+        "weeklyUsd": {
+         "type": "number"
+        },
+        "monthlyUsd": {
+         "type": "number"
+        }
+       },
+       "additionalProperties": false,
+       "description": "The account's limits, replaced as a whole."
+      }
+     },
+     "required": [
+      "revision",
+      "name",
+      "provider",
+      "type"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "accountId": {
+       "type": "string"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force and the new account { ok: true, revision, accountId }, or a refusal { ok: false, reason, message }."
+    }
+   },
+   "hash": "f1a44f261783ea9b"
+  },
+  {
+   "channel": "accounts:approveCall",
+   "method": "approveAccountCall",
+   "params": [
+    "revision",
+    "accountId",
+    "model",
+    "confirmCharges"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      },
+      "model": {
+       "type": "string",
+       "description": "Model for one call without reliable cost."
+      },
+      "confirmCharges": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "revision",
+      "accountId",
+      "model",
+      "confirmCharges"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "fbe4491fcb04766b"
+  },
+  {
+   "event": "accounts:changed",
+   "method": "onAccountsChanged"
+  },
+  {
+   "channel": "accounts:confirmType",
+   "method": "confirmAccountType",
+   "params": [
+    "revision",
+    "accountId",
+    "type",
+    "limits"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      },
+      "type": {
+       "type": "string",
+       "title": "account type",
+       "pattern": "^(subscription|api)$"
+      },
+      "limits": {
+       "type": "object",
+       "properties": {
+        "threshold": {
+         "type": "number"
+        },
+        "minBalanceUsd": {
+         "type": "number"
+        },
+        "dailyUsd": {
+         "type": "number"
+        },
+        "weeklyUsd": {
+         "type": "number"
+        },
+        "monthlyUsd": {
+         "type": "number"
+        }
+       },
+       "additionalProperties": false,
+       "description": "The account's limits, replaced as a whole."
+      }
+     },
+     "required": [
+      "revision",
+      "accountId",
+      "type"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "dab051300dc1bcfe"
+  },
+  {
+   "channel": "accounts:endExclusiveUse",
+   "method": "endExclusiveUse",
+   "params": [
+    "revision"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      }
+     },
+     "required": [
+      "revision"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "c1b16a48e5787117"
+  },
+  {
+   "channel": "accounts:exclusiveOptions",
+   "method": "exclusiveUseOptions",
+   "params": [
+    "accountId"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      }
+     },
+     "required": [
+      "accountId"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "durations": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "available": {
+          "type": "boolean"
+         },
+         "until": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "required": [
+         "id",
+         "available",
+         "until"
+        ]
+       }
+      },
+      "blocked": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "properties": {
+        "reason": {
+         "type": "string"
+        },
+        "message": {
+         "type": "string"
+        },
+        "reasons": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        }
+       },
+       "required": [
+        "reason",
+        "message"
+       ]
+      },
+      "needsConfirmation": {
+       "type": "boolean"
+      },
+      "waiting": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "agent": {
+          "type": "string"
+         },
+         "provider": {
+          "type": "string"
+         },
+         "run": {
+          "type": [
+           "object",
+           "null"
+          ],
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "title": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "title"
+          ]
+         }
+        },
+        "required": [
+         "agent",
+         "provider",
+         "run"
+        ]
+       }
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "What a start would do now, with nothing written: durations, each with the end it would have (null: until turned off, or not available); blocked, null when the account can start, else the refusal a start would get; needsConfirmation, whether the start needs confirmCharges; waiting, the agents of other providers that will wait: { agent, provider, run }, with run { id, title } of a run in progress, { title } of the next queued one, null for an assistant. Or a refusal { ok: false, reason, message }."
+    }
+   },
+   "hash": "b2bd2d8c2c56b0b9"
+  },
+  {
+   "channel": "accounts:list",
+   "method": "listAccounts",
+   "params": [],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {},
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "distribution": {
+       "type": "object"
+      },
+      "exclusiveUse": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "properties": {
+        "accountId": {
+         "type": "string"
+        },
+        "since": {
+         "type": "string"
+        },
+        "until": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       },
+       "required": [
+        "accountId",
+        "until"
+       ]
+      },
+      "accounts": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
+      },
+      "recordedSince": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "waiting": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "runId": {
+          "type": "string"
+         },
+         "title": {
+          "type": "string"
+         },
+         "agent": {
+          "type": "string"
+         },
+         "provider": {
+          "type": "string"
+         },
+         "reason": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "nextAttempt": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "required": [
+         "runId",
+         "title",
+         "agent",
+         "provider",
+         "reason",
+         "nextAttempt"
+        ]
+       }
+      },
+      "connectionTypes": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "provider": {
+          "type": "string"
+         },
+         "type": {
+          "type": "string"
+         },
+         "offered": {
+          "type": "boolean"
+         },
+         "reason": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "required": [
+         "provider",
+         "type",
+         "offered",
+         "reason"
+        ]
+       }
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The distribution { strategy, strategyInForce, threshold, reserve, policy, order }, the exclusive use in force { accountId, since, until (null until turned off) } or null, the accounts in the owner's order { id, name, provider, type, dir, position (its index in the order of registration), state, available, reasons, limits, today (its use of the day { usd, tokens, complete, estimated }) } with windows (a subscription) or balance and periods (an API account): balance { usd (null when never given), initialUsd (optional progress reference), minUsd, source, complete }, each period { period (day, week or month), usd, capUsd, leftUsd, resetsAt, source, complete } (one per cap set; complete is false when a call they count has no known cost or the ledger has a damaged line), unpricedModels lists models needing explicit approval or pricing, approvedModels lists one-time approvals valid for up to ten minutes, and today also has models (most used first, { model, usd, tokens, share from 0 to 1 of the tokens, complete, estimated }) and tokensComplete (false when a call reported no tokens or the ledger has a damaged line); each window { usedPercent, leftPercent, source, tokens, readAt, start, end, noLimit, outdated (its percentage expired; readAt says when it was read), models (what used its tokens, most used first, { model, tokens, share from 0 to 1 }; null when its start is not known), complete (false when a call reported no tokens or the ledger has a damaged line) }, recordedSince, since when use is recorded (null when not known), waiting, the turns of the runs in progress that wait for an account { runId, title, agent, provider, reason, nextAttempt } (the last two null when not known), and connectionTypes, whether each provider can add an account of each type { provider, type (subscription or api), offered, reason (null when offered, else type-not-proved, one-account-only or one-account-on-macos) }, or a refusal { ok: false, reason, message }."
+    }
+   },
+   "hash": "2563c0ea3ae3171d"
+  },
+  {
+   "channel": "accounts:nextRun",
+   "method": "nextRunAccount",
+   "params": [],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {},
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "next": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "properties": {
+        "run": {
+         "type": "object",
+         "properties": {
+          "title": {
+           "type": "string"
+          },
+          "issue": {
+           "type": [
+            "integer",
+            "null"
+           ]
+          },
+          "projectId": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "itemId": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "parentRunId": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         },
+         "required": [
+          "title"
+         ]
+        },
+        "provider": {
+         "type": "string"
+        },
+        "model": {
+         "type": "string"
+        },
+        "account": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "name"
+         ]
+        },
+        "reason": {
+         "type": "string"
+        },
+        "comparison": {
+         "type": "object",
+         "properties": {
+          "subscriptions": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "accountId": {
+              "type": "string"
+             },
+             "window": {
+              "type": "string"
+             },
+             "pointsLeft": {
+              "type": "number"
+             },
+             "hoursLeft": {
+              "type": "number"
+             },
+             "perHour": {
+              "type": "number"
+             }
+            },
+            "required": [
+             "accountId",
+             "window",
+             "pointsLeft",
+             "hoursLeft",
+             "perHour"
+            ]
+           }
+          },
+          "runs": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "accountId": {
+              "type": "string"
+             },
+             "runs": {
+              "type": "integer"
+             }
+            },
+            "required": [
+             "accountId",
+             "runs"
+            ]
+           }
+          },
+          "missing": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "required": [
+          "subscriptions"
+         ]
+        },
+        "wait": {
+         "type": "object",
+         "properties": {
+          "reason": {
+           "type": "string"
+          },
+          "nextAttempt": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         },
+         "required": [
+          "reason",
+          "nextAttempt"
+         ]
+        },
+        "unavailable": {
+         "type": "object",
+         "properties": {
+          "reason": {
+           "type": "string"
+          },
+          "message": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "reason",
+          "message"
+         ]
+        }
+       },
+       "required": [
+        "run"
+       ]
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "A forecast, which the start does not follow: it chooses again. next is null when no new run is in the queue, else the run { title, issue, projectId, itemId (a roadmap item), parentRunId (a child run) } with one of: provider, model, account { id, name } and reason (an account can take it), under Smart also comparison { subscriptions, the scores { accountId, window, pointsLeft, hoursLeft, perHour }, runs, of each competitor { accountId, runs } when prepaid accounts took part, missing, the ids of the subscriptions that lack data when Priority decided because of them }; provider, model and wait { reason, nextAttempt } (none can, the fallbacks included; nextAttempt is null when no return is known); unavailable { reason, message } (no forecast is possible). Or a refusal { ok: false, reason, message }."
+    }
+   },
+   "hash": "7ae8c18cf8081c60"
+  },
+  {
+   "channel": "accounts:pause",
+   "method": "pauseAccount",
+   "params": [
+    "revision",
+    "accountId"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      }
+     },
+     "required": [
+      "revision",
+      "accountId"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "16cb0caeab6da1c3"
+  },
+  {
+   "channel": "accounts:remove",
+   "method": "removeAccount",
+   "params": [
+    "revision",
+    "accountId"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      }
+     },
+     "required": [
+      "revision",
+      "accountId"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "28c4eb967201a6e4"
+  },
+  {
+   "channel": "accounts:rename",
+   "method": "renameAccount",
+   "params": [
+    "revision",
+    "accountId",
+    "name"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      },
+      "name": {
+       "type": "string",
+       "maxLength": 200,
+       "title": "account name",
+       "pattern": "\\S",
+       "description": "The name the owner gives the account."
+      }
+     },
+     "required": [
+      "revision",
+      "accountId",
+      "name"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "be305b90810fa7b3"
+  },
+  {
+   "channel": "accounts:resume",
+   "method": "resumeAccount",
+   "params": [
+    "revision",
+    "accountId"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      }
+     },
+     "required": [
+      "revision",
+      "accountId"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "de26a98e03e2d778"
+  },
+  {
+   "channel": "accounts:saveDistribution",
+   "method": "saveAccountDistribution",
+   "params": [
+    "revision",
+    "strategy",
+    "threshold",
+    "reserve",
+    "policy",
+    "order"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "strategy": {
+       "type": "string",
+       "title": "strategy",
+       "pattern": "^(priority|alternating|smart)$"
+      },
+      "threshold": {
+       "type": "number"
+      },
+      "reserve": {
+       "type": "boolean"
+      },
+      "policy": {
+       "type": "string",
+       "title": "policy",
+       "pattern": "^(subscriptions-only|api-reserve|subscriptions-and-api)$"
+      },
+      "order": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "revision"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "4454a0bf4ed133c8"
+  },
+  {
+   "channel": "accounts:setLimits",
+   "method": "setAccountLimits",
+   "params": [
+    "revision",
+    "accountId",
+    "limits"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      },
+      "limits": {
+       "type": "object",
+       "properties": {
+        "threshold": {
+         "type": "number"
+        },
+        "minBalanceUsd": {
+         "type": "number"
+        },
+        "dailyUsd": {
+         "type": "number"
+        },
+        "weeklyUsd": {
+         "type": "number"
+        },
+        "monthlyUsd": {
+         "type": "number"
+        }
+       },
+       "additionalProperties": false,
+       "description": "The account's limits, replaced as a whole."
+      }
+     },
+     "required": [
+      "revision",
+      "accountId",
+      "limits"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "4c29b0f8541d7b18"
+  },
+  {
+   "channel": "accounts:startExclusiveUse",
+   "method": "startExclusiveUse",
+   "params": [
+    "revision",
+    "accountId",
+    "duration",
+    "confirmCharges"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      },
+      "duration": {
+       "type": "string",
+       "title": "duration",
+       "pattern": "^(window-renewal|five-hours|midnight|until-turned-off)$",
+       "description": "window-renewal, five-hours (the default), midnight or until-turned-off."
+      },
+      "confirmCharges": {
+       "type": "boolean",
+       "description": "true: the owner accepts the charges of an API account."
+      }
+     },
+     "required": [
+      "revision",
+      "accountId"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "waiting": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "agent": {
+          "type": "string"
+         },
+         "provider": {
+          "type": "string"
+         },
+         "run": {
+          "type": [
+           "object",
+           "null"
+          ],
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "title": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "title"
+          ]
+         }
+        },
+        "required": [
+         "agent",
+         "provider",
+         "run"
+        ]
+       }
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force and the agents held back { ok: true, revision, waiting }, or a refusal { ok: false, reason, message } (cannot-start-exclusive: also the account's own reasons). waiting, the agents of other providers that will wait: { agent, provider, run }, with run { id, title } of a run in progress, { title } of the next queued one, null for an assistant."
+    }
+   },
+   "hash": "4ae0ce831ae0eb75"
+  },
+  {
+   "channel": "accounts:updateBalance",
+   "method": "updateAccountBalance",
+   "params": [
+    "revision",
+    "accountId",
+    "usd"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "revision": {
+       "type": "integer",
+       "description": "The revision of the accounts this change is based on."
+      },
+      "accountId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "description": "An account id, from accounts:list."
+      },
+      "usd": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "revision",
+      "accountId",
+      "usd"
+     ],
+     "additionalProperties": false
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      },
+      "revision": {
+       "type": "integer"
+      },
+      "reason": {
+       "type": "string"
+      },
+      "message": {
+       "type": "string"
+      },
+      "reasons": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "ok"
+     ],
+     "description": "The revision in force { ok: true, revision }, or a refusal { ok: false, reason, message } (cannot-resume: also the account's own reasons)."
+    }
+   },
+   "hash": "29733973959e9183"
+  },
   {
    "send": "agents-window:agent",
    "method": "setAgentsWindowAgent",
@@ -2710,7 +4086,10 @@
     "projectId",
     "title",
     "body",
-    "labels"
+    "labels",
+    "parent",
+    "stage",
+    "key"
    ],
    "schema": {
     "params": {
@@ -2749,6 +4128,40 @@
          "type": "null"
         }
        ]
+      },
+      "parent": {
+       "oneOf": [
+        {
+         "type": [
+          "integer",
+          "string"
+         ],
+         "description": "An issue number (a string of digits is read as one)."
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "stage": {
+       "oneOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "key": {
+       "oneOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
       }
      },
      "required": [
@@ -2764,7 +4177,7 @@
      "description": "The Backlog: issues with their runs, the queue, the roadmap (null before the first sync)."
     }
    },
-   "hash": "6f2fcd8c6de376eb"
+   "hash": "4fcd6941a90f7fe2"
   },
   {
    "channel": "backlog:dismiss-refresh",
@@ -6273,6 +7686,38 @@
    "hash": "6874d6a0c33a72c3"
   },
   {
+   "channel": "docs:conflicts",
+   "method": "listDocConflicts",
+   "params": [
+    "projectId"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      }
+     },
+     "required": [
+      "projectId"
+     ]
+    },
+    "result": {
+     "type": "array",
+     "items": {
+      "type": "object"
+     }
+    }
+   },
+   "hash": "5b37d6d3965d32d1"
+  },
+  {
    "channel": "docs:create",
    "method": "createDoc",
    "params": [
@@ -6473,7 +7918,8 @@
    "method": "placePlanOnRoadmap",
    "params": [
     "projectId",
-    "runId"
+    "runId",
+    "item"
    ],
    "schema": {
     "params": {
@@ -6488,24 +7934,83 @@
        "description": "A project id (projects/<projectId>.json)."
       },
       "runId": {
-       "type": "string",
-       "minLength": 1,
-       "maxLength": 200,
-       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
-       "title": "run id",
-       "description": "A run id, its folder under runs/ (e.g. 20261013-000930-076152f0)."
+       "oneOf": [
+        {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 200,
+         "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+         "title": "run id",
+         "description": "A run id, its folder under runs/ (e.g. 20261013-000930-076152f0)."
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "item": {
+       "oneOf": [
+        {
+         "type": "string",
+         "maxLength": 100
+        },
+        {
+         "type": "null"
+        }
+       ]
       }
      },
      "required": [
-      "projectId",
-      "runId"
+      "projectId"
      ]
     },
     "result": {
      "type": "object"
     }
    },
-   "hash": "fada73f9e8b2638c"
+   "hash": "27f998069a1c537a"
+  },
+  {
+   "channel": "docs:plan-issue-progress",
+   "method": "planIssueProgress",
+   "params": [
+    "projectId",
+    "item"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      },
+      "item": {
+       "type": "string",
+       "maxLength": 100
+      }
+     },
+     "required": [
+      "projectId",
+      "item"
+     ]
+    },
+    "result": {
+     "oneOf": [
+      {
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "hash": "05a1062e833ca185"
   },
   {
    "channel": "docs:plan-signoff",
@@ -6564,6 +8069,53 @@
     }
    },
    "hash": "0d86ca08aea5c07c"
+  },
+  {
+   "channel": "docs:propose-join",
+   "method": "proposeDocJoin",
+   "params": [
+    "projectId",
+    "item",
+    "doc",
+    "section"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      },
+      "item": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "doc": {
+       "type": "string",
+       "maxLength": 20
+      },
+      "section": {
+       "type": "string",
+       "maxLength": 200
+      }
+     },
+     "required": [
+      "projectId",
+      "item",
+      "doc",
+      "section"
+     ]
+    },
+    "result": {
+     "type": "object"
+    }
+   },
+   "hash": "45b708eaf8dc9466"
   },
   {
    "channel": "docs:read",
@@ -6686,6 +8238,128 @@
    "hash": "7fec3f498e605ae9"
   },
   {
+   "channel": "docs:refine-plan-issues",
+   "method": "refinePlanIssues",
+   "params": [
+    "projectId",
+    "item",
+    "language",
+    "epic"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      },
+      "item": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "language": {
+       "oneOf": [
+        {
+         "type": "string",
+         "maxLength": 20
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "epic": {
+       "oneOf": [
+        {
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "projectId",
+      "item"
+     ]
+    },
+    "result": {
+     "type": "object"
+    }
+   },
+   "hash": "17160921dbe87939"
+  },
+  {
+   "channel": "docs:resolve-conflict",
+   "method": "resolveDocConflict",
+   "params": [
+    "projectId",
+    "item",
+    "doc",
+    "section",
+    "choice",
+    "text"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      },
+      "item": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "doc": {
+       "type": "string",
+       "maxLength": 20
+      },
+      "section": {
+       "type": "string",
+       "maxLength": 200
+      },
+      "choice": {
+       "type": "string",
+       "maxLength": 10
+      },
+      "text": {
+       "oneOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "projectId",
+      "item",
+      "doc",
+      "section",
+      "choice"
+     ]
+    },
+    "result": {
+     "type": "object"
+    }
+   },
+   "hash": "fba0ef2de9e64b15"
+  },
+  {
    "channel": "docs:signoff-choose",
    "method": "choosePlanSignoff",
    "params": [
@@ -6755,6 +8429,105 @@
    "hash": "b56c8a157a7fce0f"
   },
   {
+   "channel": "docs:signoff-created",
+   "method": "recordPlanIssues",
+   "params": [
+    "projectId",
+    "item",
+    "runId",
+    "created",
+    "epic"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      },
+      "item": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "runId": {
+       "oneOf": [
+        {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 200,
+         "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+         "title": "run id",
+         "description": "A run id, its folder under runs/ (e.g. 20261013-000930-076152f0)."
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "created": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
+      },
+      "epic": {
+       "oneOf": [
+        {
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "projectId",
+      "item",
+      "created"
+     ]
+    },
+    "result": {
+     "type": "object"
+    }
+   },
+   "hash": "a88f91fc0edc1bb3"
+  },
+  {
+   "channel": "docs:sync",
+   "method": "syncDocs",
+   "params": [
+    "projectId"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      }
+     },
+     "required": [
+      "projectId"
+     ]
+    },
+    "result": {
+     "type": "object"
+    }
+   },
+   "hash": "227e78791391ac0a"
+  },
+  {
    "channel": "docs:undo",
    "method": "undoDocChange",
    "params": [
@@ -6804,6 +8577,42 @@
     }
    },
    "hash": "447459c25f1d6fb1"
+  },
+  {
+   "channel": "engine:load",
+   "method": "engineLoad",
+   "schema": {
+    "result": {
+     "type": "object",
+     "properties": {
+      "since": {
+       "type": "string"
+      },
+      "channels": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
+      },
+      "late": {
+       "type": "object"
+      },
+      "sync": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
+      }
+     },
+     "required": [
+      "since",
+      "channels",
+      "late",
+      "sync"
+     ]
+    }
+   },
+   "hash": "9a0fcaf1e5bbcc2f"
   },
   {
    "channel": "engine:openConnection",
@@ -10196,6 +12005,35 @@
    "hash": "9595f3b5baba034e"
   },
   {
+   "channel": "onboarding:deep-analysis",
+   "method": "deepAnalysisOnboarding",
+   "params": [
+    "projectId"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      }
+     },
+     "required": [
+      "projectId"
+     ]
+    },
+    "result": {
+     "type": "object"
+    }
+   },
+   "hash": "198e2a2db0cfaf0e"
+  },
+  {
    "channel": "onboarding:finish",
    "method": "finishOnboarding",
    "params": [
@@ -10278,6 +12116,9 @@
      "properties": {
       "state": {
        "type": "string"
+      },
+      "folder": {
+       "type": "string"
       }
      },
      "required": [
@@ -10285,7 +12126,7 @@
      ]
     }
    },
-   "hash": "23fd1c4df302d911"
+   "hash": "79d6298247801359"
   },
   {
    "channel": "onboarding:install-deps",
@@ -10442,7 +12283,7 @@
       "step": {
        "type": "string",
        "maxLength": 20,
-       "description": "The wizard step: start, repository, analysis or review."
+       "description": "The import's screen (reading, understood, a question's id, summary), or a step of the wizard before it."
       },
       "picks": {
        "type": "object",
@@ -10458,7 +12299,7 @@
      "type": "object"
     }
    },
-   "hash": "de4ea2620be19ea0"
+   "hash": "98dda2b2b9601adc"
   },
   {
    "channel": "onboarding:setup-git",
@@ -12731,6 +14572,140 @@
     }
    },
    "hash": "4a2ac675388f50bc"
+  },
+  {
+   "channel": "probe:report",
+   "method": "probeReport",
+   "params": [
+    "...opts"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      }
+     },
+     "required": [
+      "projectId"
+     ]
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "report": {
+       "oneOf": [
+        {
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "limits": {
+       "type": "object"
+      },
+      "facts": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
+      },
+      "decisions": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
+      }
+     },
+     "required": [
+      "report",
+      "limits",
+      "facts",
+      "decisions"
+     ]
+    }
+   },
+   "hash": "0074430a4f36df70"
+  },
+  {
+   "channel": "probe:undo",
+   "method": "undoProbeAdjustment",
+   "params": [
+    "...opts"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "projectId": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200,
+       "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+       "title": "project id",
+       "description": "A project id (projects/<projectId>.json)."
+      },
+      "key": {
+       "type": "string",
+       "enum": [
+        "check_command",
+        "test_command"
+       ],
+       "title": "fact",
+       "description": "The setting whose adjustment is undone."
+      }
+     },
+     "required": [
+      "projectId",
+      "key"
+     ]
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "report": {
+       "oneOf": [
+        {
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "limits": {
+       "type": "object"
+      },
+      "facts": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
+      },
+      "decisions": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
+      }
+     },
+     "required": [
+      "report",
+      "limits",
+      "facts",
+      "decisions"
+     ]
+    }
+   },
+   "hash": "ee8a98d928b6c523"
   },
   {
    "channel": "project:readFile",
@@ -16615,7 +18590,8 @@
     "itemId",
     "action",
     "confirmed",
-    "keepPaused"
+    "keepPaused",
+    "answer"
    ],
    "schema": {
     "params": {
@@ -16651,6 +18627,10 @@
         "boolean",
         "null"
        ]
+      },
+      "answer": {
+       "type": "string",
+       "maxLength": 4000
       }
      },
      "required": [
@@ -16665,7 +18645,7 @@
      "description": "The Backlog: issues with their runs, the queue, the roadmap (null before the first sync)."
     }
    },
-   "hash": "bfcd0bb14aa41d01"
+   "hash": "73dc4725efabee85"
   },
   {
    "channel": "roadmap:live",
@@ -18036,6 +20016,42 @@
         "title": "run id",
         "description": "A run id, its folder under runs/ (e.g. 20261013-000930-076152f0)."
        }
+      },
+      "homeDay": {
+       "type": "object",
+       "properties": {
+        "projectId": {
+         "oneOf": [
+          {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 200,
+           "pattern": "^(?!\\.\\.?$)[^\\\\/\\u0000]+$",
+           "title": "project id",
+           "description": "A project id (projects/<projectId>.json)."
+          },
+          {
+           "type": "string",
+           "maxLength": 0
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "today": {
+         "type": "string",
+         "maxLength": 10
+        },
+        "zone": {
+         "type": "string",
+         "maxLength": 128
+        }
+       },
+       "required": [
+        "today",
+        "zone"
+       ]
       }
      }
     },
@@ -18043,7 +20059,7 @@
      "type": "object"
     }
    },
-   "hash": "e61529fefcb3641a"
+   "hash": "395bb5ffc73bcd07"
   },
   {
    "channel": "runs:logTail",
@@ -18253,6 +20269,12 @@
        "items": {
         "type": "object"
        }
+      },
+      "documents": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
       }
      },
      "required": [
@@ -18261,7 +20283,11 @@
      ]
     }
    },
-   "hash": "bb11666a2c3fb879"
+   "hash": "756708edc4b6b864"
+  },
+  {
+   "event": "runs:queue-changed",
+   "method": "onRunQueueChanged"
   },
   {
    "channel": "runs:resume",
@@ -18273,7 +20299,8 @@
     "mock",
     "confirmGate",
     "images",
-    "inputs"
+    "inputs",
+    "confirmed"
    ],
    "schema": {
     "params": {
@@ -18357,6 +20384,12 @@
          "type": "null"
         }
        ]
+      },
+      "confirmed": {
+       "type": [
+        "boolean",
+        "null"
+       ]
       }
      },
      "required": [
@@ -18376,14 +20409,24 @@
       },
       "runDir": {
        "type": "string"
+      },
+      "confirm": {
+       "type": "string"
+      },
+      "title": {
+       "type": "string"
+      },
+      "landed": {
+       "type": "object"
       }
      },
      "required": [
       "runId"
-     ]
+     ],
+     "description": "A resumed run { runId, runDir }, or the question { confirm, title, landed, runId } when another run resumed it already or its change is already on the base (resume again with confirmed: true)."
     }
    },
-   "hash": "837ba7ee3f28f804"
+   "hash": "87e7cecf3dcc2612"
   },
   {
    "channel": "runs:resumeOptions",
@@ -21107,6 +23150,119 @@
    "hash": "f4a8b311faeed18a"
   },
   {
+   "channel": "skills:applyLearning",
+   "method": "applyLearning",
+   "params": [
+    "id"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "maxLength": 64
+      }
+     },
+     "required": [
+      "id"
+     ]
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string"
+      },
+      "file": {
+       "type": "string"
+      },
+      "diff": {
+       "type": "string"
+      },
+      "evidence": {
+       "type": "object",
+       "properties": {
+        "runId": {
+         "type": "string"
+        },
+        "lines": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        }
+       },
+       "required": [
+        "runId",
+        "lines"
+       ]
+      },
+      "trigger": {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "type": "string"
+        },
+        "workflow": {
+         "type": "string"
+        },
+        "step": {
+         "type": "string"
+        },
+        "runId": {
+         "type": "string"
+        },
+        "focus": {
+         "type": "string"
+        }
+       }
+      },
+      "state": {
+       "type": "string",
+       "enum": [
+        "proposed",
+        "applied",
+        "dismissed",
+        "partial"
+       ]
+      },
+      "text": {
+       "type": "string"
+      },
+      "stale": {
+       "type": "boolean"
+      },
+      "base": {
+       "type": "string"
+      },
+      "invalid": {
+       "type": "boolean"
+      },
+      "weakensChecks": {
+       "type": "boolean"
+      },
+      "appliedBy": {
+       "type": "string"
+      },
+      "appliedAt": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "file",
+      "diff",
+      "evidence",
+      "trigger",
+      "state",
+      "weakensChecks"
+     ]
+    }
+   },
+   "hash": "ad824b8088d60ff9"
+  },
+  {
    "channel": "skills:create",
    "method": "createSkill",
    "params": "data",
@@ -21119,6 +23275,220 @@
     }
    },
    "hash": "d82c0559661d74fa"
+  },
+  {
+   "channel": "skills:dismissLearning",
+   "method": "dismissLearning",
+   "params": [
+    "id"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "maxLength": 64
+      }
+     },
+     "required": [
+      "id"
+     ]
+    },
+    "result": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string"
+      },
+      "file": {
+       "type": "string"
+      },
+      "diff": {
+       "type": "string"
+      },
+      "evidence": {
+       "type": "object",
+       "properties": {
+        "runId": {
+         "type": "string"
+        },
+        "lines": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        }
+       },
+       "required": [
+        "runId",
+        "lines"
+       ]
+      },
+      "trigger": {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "type": "string"
+        },
+        "workflow": {
+         "type": "string"
+        },
+        "step": {
+         "type": "string"
+        },
+        "runId": {
+         "type": "string"
+        },
+        "focus": {
+         "type": "string"
+        }
+       }
+      },
+      "state": {
+       "type": "string",
+       "enum": [
+        "proposed",
+        "applied",
+        "dismissed",
+        "partial"
+       ]
+      },
+      "text": {
+       "type": "string"
+      },
+      "stale": {
+       "type": "boolean"
+      },
+      "base": {
+       "type": "string"
+      },
+      "invalid": {
+       "type": "boolean"
+      },
+      "weakensChecks": {
+       "type": "boolean"
+      },
+      "appliedBy": {
+       "type": "string"
+      },
+      "appliedAt": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "file",
+      "diff",
+      "evidence",
+      "trigger",
+      "state",
+      "weakensChecks"
+     ]
+    }
+   },
+   "hash": "e7225e7338081e89"
+  },
+  {
+   "channel": "skills:learnings",
+   "method": "listLearnings",
+   "schema": {
+    "result": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "file": {
+        "type": "string"
+       },
+       "diff": {
+        "type": "string"
+       },
+       "evidence": {
+        "type": "object",
+        "properties": {
+         "runId": {
+          "type": "string"
+         },
+         "lines": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        },
+        "required": [
+         "runId",
+         "lines"
+        ]
+       },
+       "trigger": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string"
+         },
+         "workflow": {
+          "type": "string"
+         },
+         "step": {
+          "type": "string"
+         },
+         "runId": {
+          "type": "string"
+         },
+         "focus": {
+          "type": "string"
+         }
+        }
+       },
+       "state": {
+        "type": "string",
+        "enum": [
+         "proposed",
+         "applied",
+         "dismissed",
+         "partial"
+        ]
+       },
+       "text": {
+        "type": "string"
+       },
+       "stale": {
+        "type": "boolean"
+       },
+       "base": {
+        "type": "string"
+       },
+       "invalid": {
+        "type": "boolean"
+       },
+       "weakensChecks": {
+        "type": "boolean"
+       },
+       "appliedBy": {
+        "type": "string"
+       },
+       "appliedAt": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "file",
+       "diff",
+       "evidence",
+       "trigger",
+       "state",
+       "weakensChecks"
+      ]
+     }
+    }
+   },
+   "hash": "e83af3ca4cb3108c"
   },
   {
    "channel": "skills:list",
@@ -21145,6 +23515,91 @@
     "result": {}
    },
    "hash": "21551a7852834f1e"
+  },
+  {
+   "channel": "skills:runRetrospectives",
+   "method": "runRetrospectives",
+   "params": [
+    "runId"
+   ],
+   "schema": {
+    "params": {
+     "type": "object",
+     "properties": {
+      "runId": {
+       "type": "string",
+       "maxLength": 200
+      }
+     },
+     "required": [
+      "runId"
+     ]
+    },
+    "result": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "workflow": {
+        "type": "string"
+       },
+       "step": {
+        "type": "string"
+       },
+       "runId": {
+        "type": "string"
+       },
+       "retrospectiveRunId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "queuedAt": {
+        "type": "number"
+       },
+       "pending": {
+        "type": "boolean"
+       },
+       "proposals": {
+        "type": "number"
+       },
+       "partial": {
+        "type": "boolean"
+       },
+       "focus": {
+        "type": "string"
+       },
+       "status": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "costUsd": {
+        "type": [
+         "number",
+         "null"
+        ]
+       },
+       "error": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "runId",
+       "status"
+      ]
+     }
+    }
+   },
+   "hash": "71666e7e75c2b2e9"
   },
   {
    "channel": "skills:save",
@@ -21178,6 +23633,99 @@
     }
    },
    "hash": "45441d46e575b601"
+  },
+  {
+   "channel": "skills:selfImprovement",
+   "method": "selfImprovement",
+   "schema": {
+    "result": {
+     "type": "object",
+     "properties": {
+      "settings": {
+       "type": "object",
+       "properties": {
+        "mode": {
+         "type": "string"
+        },
+        "perDay": {
+         "type": "number"
+        },
+        "perRun": {
+         "type": "number"
+        }
+       }
+      },
+      "retrospectives": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string"
+         },
+         "workflow": {
+          "type": "string"
+         },
+         "step": {
+          "type": "string"
+         },
+         "runId": {
+          "type": "string"
+         },
+         "retrospectiveRunId": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "queuedAt": {
+          "type": "number"
+         },
+         "pending": {
+          "type": "boolean"
+         },
+         "proposals": {
+          "type": "number"
+         },
+         "partial": {
+          "type": "boolean"
+         },
+         "focus": {
+          "type": "string"
+         },
+         "status": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "costUsd": {
+          "type": [
+           "number",
+           "null"
+          ]
+         },
+         "error": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "required": [
+         "runId",
+         "status"
+        ]
+       }
+      }
+     },
+     "required": [
+      "settings",
+      "retrospectives"
+     ]
+    }
+   },
+   "hash": "ec0da5467459332b"
   },
   {
    "channel": "supervisor:analyze",

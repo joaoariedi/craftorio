@@ -21,3 +21,10 @@ body:
     attributes:
       label: Alternatives
       description: Other ways you considered, or how you work around it today.
+  - type: textarea
+    id: expected-files
+    attributes:
+      label: Expected files
+      description: Files you think will change, one path per line (`src/a.js`, or `src/a.js:120`). Leave it empty when you do not know.
+      placeholder: |
+        packages/engine/engine/expected-files.js

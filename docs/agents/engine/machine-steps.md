@@ -3,7 +3,11 @@
 The steps without an agent besides the suite (the SDLC post-flow's `record_docs` of sdlc-record and sdlc-test included), and the test requests, coverage and file guards around the test steps.
 
 - A **screenshots step** (`type: screenshots`, no agent, #144; `runScreenshots` → `packages/engine/engine/screenshot-step.js`): `from: <step>` (whose output lists `screenshots: [{ name, caption, args }]`, `args` = the options of the project's screenshot command), `folder` (default the step id), `base` (template, the ref of the "original" side; default the worktree's base ref), `timeout` per shot (default 3m). It runs `npm run screenshot -- <args> --out <run_dir>/evidence/<folder>/round-<visit> --name <name> --side modified`, then the same with `--side original --ref <base>`, with the agents' environment (simulation only, scratch workspace); at most 8 entries, `--out/--name/--side/--ref/--caption` in `args` are refused. It never fails and never calls the supervisor: an empty list, a simulated run (`mock`: nothing is launched), no worktree, no `screenshot` script in the worktree's package.json, an invalid entry, a timeout or a crash end up in its output `{ kind: 'screenshots', folder, round, dir, taken, screens, screenshots: [{ path, caption, side }], errors: [{ name, side?, error }], reason, message }` (`message`: "N screenshots of M screens taken in round n" or "No screenshots: <reason>"). software-development and local-hero run `developer_screenshots` (from `develop`, folder `developer`) on every way into `developer_check`, whose message shows `message`; the gate's Artifacts panel shows that round only (`lastCapture` in gate-panel.js).
-  - **The screenshot slot (#199)**: at most one Electron screenshot process at a time on the machine, across all runs and apps. Each capture of the step takes the machine-wide slot (`packages/engine/engine/machine-slot.js`, `acquireSlot('screenshot')`: a file `<os tmp>/craftorio/locks/screenshot.slot` with pid, host and token, or under `CRAFTORIO_LOCKS_DIR`) and passes its token to `npm run screenshot` (`CRAFTORIO_SCREENSHOT_SLOT`), which then does not wait for it. While another run holds it the step emits `screenshots.waiting` (`holder_pid`) and a log line "waiting for the screenshot slot". `scripts/screenshot.js` takes the same slot itself (`acquireSlotSync`), so an agent's `npm run screenshot` (evidence, test writer, E2E runner) waits too and prints the same line. A slot whose process is gone, or held over 15 minutes, is freed; a wait over 20 minutes fails that capture.
+  - **No screen listed (#576)**: in a project captured by Run App, with no E2E suite (`e2e_command`) and no
+    `no_screens_reason`, `screenEntries` derives the entries (`--path <page>`): the pages that load what
+    changed, else every known page, at most 8; the log names the ones left out. A page that a controller
+    renders (`views/`, `templates/`, `WEB-INF/`) has no address in its file: the log says it was not captured.
+  - **The screenshot slot (#199)**: at most one Electron screenshot process at a time on the machine, across all runs and apps. Each capture of the step takes the machine-wide slot (`packages/engine/engine/machine-slot.js`, `acquireSlot('screenshot')`: a file `<os tmp>/craftorio/locks/screenshot.slot` with pid, host and token, or under `CRAFTORIO_LOCKS_DIR`) and passes its token to `npm run screenshot` (`CRAFTORIO_SCREENSHOT_SLOT`), which then does not wait for it. While another run holds it the step emits `screenshots.waiting` (`holder_pid`) and a log line "waiting for the screenshot slot" with its place in the line (#645, [machine-slot.md](machine-slot.md)). `scripts/screenshot.js` takes the same slot itself (`acquireSlotSync`), so an agent's `npm run screenshot` (evidence, test writer, E2E runner) waits too and prints the same line. A slot whose process is gone, or held over 15 minutes, is freed; a wait over 20 minutes fails that capture.
 
 - **`type: push_base`** (#861, `push_main` of a Local feature/fix run, `fragments/local-merge-pipeline.yaml`):
   no agent, no model call. After `merge: local` the engine pushes the local base
@@ -66,7 +70,8 @@ The steps without an agent besides the suite (the SDLC post-flow's `record_docs`
     `pass` = all green, `broken` = all broken.
   - **`expect: green`** (#355, `workflows/refactor.yaml`'s `green_check`): the listed tests pin the
     current behaviour and must pass on the unchanged code: a plain `pass | fail | blocked` status,
-    no base check (a pinned test that fails is never waved through as failing on the base).
+    no base check (a pinned test that fails is never waved through as failing on the base). A listed file
+    missing from the worktree, or a command that ran no test in them (#578), is a `fail` for the test writer.
     Simulation: default `pass`.
   - **`coverage: true`** on a suite step (#225; set on the bundled development workflows' `suite`):
     a `node --test` command runs with `--experimental-test-coverage` (`suiteStep.coverageCommand`);
@@ -124,8 +129,10 @@ The steps without an agent besides the suite (the SDLC post-flow's `record_docs`
   feature passes its `steps_folders` / `ui_folders` inputs (#588; #80: no default, the
   project's run defaults read them from its files, empty when it has none); the `ui_files(folders)`
   filter keeps the files of a list under the UI folders, so a change there routes to
-  `developer_screenshots` and the UI reviewer. #80: `./` is the root (the pages and stylesheets
-  anywhere count); with no folders a page or component counts by its extension; a `renderer` that
+  `developer_screenshots` and the UI reviewer. #576: in a run with a worktree the filter reads the files
+  (`project-pages.js`): a `.php` file counts only when it outputs markup, and a script or stylesheet
+  that a page loads counts wherever it is. #80: `./` is the root (the pages, stylesheets and scripts
+  anywhere count, the scripts of tests and builds aside); with no folders a page or component counts by its extension; a `renderer` that
   renders empty is the whole repository (step files aside), never `src/renderer`.
   feature runs it as `testid_check` after each develop commit when the scenarios
   were written first (`e2e_scope: scenarios`): missing ids go back to develop at most twice

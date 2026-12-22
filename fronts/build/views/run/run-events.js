@@ -93,6 +93,9 @@ function renderEvents() {
   if (!box || !body) return;
   if (runEventsView.runId !== state.runId) { // another run: its own rows, every family, no search
     Object.assign(runEventsView, { runId: state.runId, family: null, query: '', open: new Set() });
+    const details = $('#run-event-details');
+    if (details) details.open = false;
+    box.scrollTop = 0;
     const search = $('#run-events-search');
     if (search) search.value = '';
   }
@@ -113,7 +116,7 @@ function renderEvents() {
   body.innerHTML = shown.length
     ? shown.map(([ev, i]) => runEventRow(ev, i)).join('')
     : `<tr><td colspan="5" class="empty muted">${all.length ? t('run.events_none_match') : t('run.events_none_yet')}</td></tr>`;
-  if (atBottom) box.scrollTop = box.scrollHeight;
+  if (atBottom && $('#run-event-details')?.open) box.scrollTop = box.scrollHeight;
 }
 
 // clicks in the Events panel: a chip (again: every family), a row's View JSON
@@ -130,7 +133,10 @@ function onRunEventsClick(e) {
 
 /** The Events tabpanel (run.js's markup). */
 function runEventsMarkup() {
-  return `<div id="tab-events" class="tab-body run-events hidden" role="tabpanel" aria-labelledby="run-tab-events" data-testid="run-events">
+  return `<div id="tab-events" class="tab-body run-events hidden" role="tabpanel" aria-labelledby="run-tab-events">
+              <div id="run-diagnostics"></div>
+              <details id="run-event-details"><summary>${t('run.diagnostics_events')}</summary>
+              <div id="run-events-log" data-testid="run-events">
               <div class="run-events-bar">
                 <div id="run-events-chips" class="run-events-chips" role="group" aria-label="${t('run.events_filter')}"></div>
                 <input id="run-events-search" type="text" class="run-events-search" data-testid="run-events-search" placeholder="${t('run.events_search')}" aria-label="${t('run.events_search')}">
@@ -140,6 +146,7 @@ function runEventsMarkup() {
                 <thead><tr><th>${t('run.events_time')}</th><th>${t('run.events_type')}</th><th>${t('run.events_step')}</th><th>${t('run.events_summary')}</th><th><span class="sr-only">${t('run.view_json')}</span></th></tr></thead>
                 <tbody id="run-events-body"></tbody>
               </table>
+              </div></details>
             </div>`;
 }
 

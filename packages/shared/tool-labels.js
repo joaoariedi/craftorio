@@ -50,7 +50,8 @@
     }
   }
 
-  const api = { commandLabel, stepLabel };
+  // cut: a text on one line, at most n characters (oracle-advice-contract.js clips the advice's reason with it)
+  const api = { commandLabel, cut, stepLabel };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.ToolLabels = api;
 })(typeof window !== 'undefined' ? window : globalThis);

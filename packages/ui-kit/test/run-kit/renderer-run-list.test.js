@@ -109,7 +109,7 @@ const { withIcons } = require('../kit-icons');
 const LONG_TITLE = 'Implementar o fluxo de pagamento com cartão salvo e reembolso parcial para pedidos antigos #437';
 
 function runCardRow(r) {
-  const fn = /function runListRow\(r, pv\) \{[\s\S]*?\n\}/.exec(src);
+  const fn = /function runListPrice\(r\) \{[\s\S]*?\n\}\s*function runListRow\(r, pv\) \{[\s\S]*?\n\}/.exec(src);
   const badges = [/function issueFallbackBadge\(r\) \{[\s\S]*?\n\}/.exec(src), PATTERNS.childRunBadges.exec(src)];
   assert.ok(fn && badges.every(Boolean), 'runListRow not found in run-list.js: the source moved');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -117,7 +117,7 @@ function runCardRow(r) {
     esc, console,
     state: { runMeta: new Map() },
     RunBadges: { defaultTitle: () => '', prBadgeHtml: () => '' },
-    StatusPill: require('../../status-pill.js'),
+    StatusPill: require('../../status-pill.js'), SessionCost: require('@craftorio/shared/session-cost'),
     stepName: (id) => String(id || ''), runProgressStrip: () => '',
     fmtDur: () => '1m', fmtTok: () => '10', fmtUsd: () => '$0.10', dateOf: (s) => String(s).slice(0, 10),
     runCostText: (cost, fmt) => fmt(cost.usd, cost.approx), // #117: the run's cost text (run-list.js)
@@ -160,7 +160,7 @@ test('#437 run card: the title truncates with "…" (overflow hidden, text-overf
 });
 
 // #437: runTitleHtml (run-meta.js) also heads the Run screen's summary (views/run/run.js, the side
-// column) and the run chat (views/runchat/runchat.js #rc-title): a long title that now stays on one
+// column) and the run breadcrumb (views/run/run-header.js): a long title that now stays on one
 // line must end in "…" there too, not run past the header's box.
 function runTitle437() {
   const sandbox = { esc: (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]), console, state: { runMeta: new Map() }, RunBadges: { defaultTitle: () => '', prBadgeHtml: () => '' } };
@@ -177,8 +177,13 @@ test('#437 the Run screen\'s summary: a long title stays inside the 260px side c
   assert.deepEqual(found, [], `wider than their box:\n${found.join('\n')}`);
 });
 
-test('#437 the run chat\'s header: a long title stays inside a 420px header (ends in "…")', () => {
-  const html = `<div id="rc-title" class="rc-title" style="width: 420px"><b>${runTitle437()}</b> <span class="muted small">software-development.yaml</span> <span class="muted small mono" data-testid="run-screen-id">20261021-233447-c7dbd4e7</span></div>`;
-  const found = layoutOf(styleSheet(['style.css', 'views/runchat/runchat.css'])).overflows(elements(parseHtml(html))[0], 420);
+test('#437 the run breadcrumb: a long title stays inside a 420px header (ends in "…")', () => {
+  const html = `<div class="run-screen-title" style="width: 420px"><nav class="run-breadcrumb"><button class="link-btn">Runs</button>
+    <span class="run-breadcrumb-sep">›</span><span class="muted run-screen-wf">software-development.yaml · <span class="mono">#437</span></span>
+    <span class="run-breadcrumb-sep">›</span><b class="run-screen-name">${runTitle437()}</b></nav></div>`;
+  const layout = layoutOf(styleSheet(['style.css', 'views/run/run.css']));
+  const tree = elements(parseHtml(html));
+  const found = layout.overflows(tree[0], 420);
   assert.deepEqual(found, [], `wider than their box:\n${found.join('\n')}`);
+  assert.ok(tree.some(e => e.classes.has('run-title-text') && layout.truncates(e)));
 });

@@ -37,7 +37,9 @@ test('#328 the draft group\'s steps are the first draft, the review the reviewer
   // #566: scope and evidence are the 'reading' moment, the other draft steps the first draft
   assert.deepEqual(draftGroup.steps.map((id) => STEP_MOMENTS[id]), draftGroup.steps.map((id) => (['scope', 'evidence'].includes(id) ? 'reading' : 'first-draft')));
   const byAgent = (agent) => wf.steps.filter((s) => s.agent === agent && (!s.type || s.type === 'agent')).map((s) => s.id);
-  assert.deepEqual(byAgent('reviewer').map((id) => STEP_MOMENTS[id]), ['reviewing']);
+  assert.ok(byAgent('reviewer').every((id) => STEP_MOMENTS[id] === 'reviewing'));
+  assert.equal(STEP_MOMENTS.automatic_review, 'reviewing');
+  assert.equal(STEP_MOMENTS.automatic_apply, 'reviewing');
   assert.deepEqual(byAgent('issue_filer').map((id) => STEP_MOMENTS[id]), ['filing-issues']);
 });
 

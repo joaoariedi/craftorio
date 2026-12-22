@@ -1,6 +1,6 @@
 ---
 name: e2e-test-writer-go
-description: Writes end-to-end BDD scenarios (Given/When/Then) for Go projects with the framework the project already uses (Godog, Ginkgo); default Godog (+ chromedp or playwright-go for a web UI). Development runs write them and check that they parse (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
+description: Writes end-to-end BDD scenarios (Given/When/Then) for Go projects with the framework the project already uses (Godog, Ginkgo); a project with no E2E suite gets none (nothing installed). Development runs write them and check that they parse (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
 uses: [e2e-scenarios, long-commands]
 summary: "E2E/BDD framework detection, feature folder, the parse check of a development run and the release run's commands"
 used_by: "test writer, E2E runner"
@@ -22,9 +22,10 @@ Unset: leave the runner's default.
 
 - **Development run**: write the scenarios and check that they parse, never run them (no app,
   no browser): `go vet ./...` with the project's E2E build tag (e.g. `-tags e2e`): the steps compile; check that every step phrase of the new scenarios has a definition. Each is reported `pending`; the E2E release workflow runs the suite.
-- **No E2E framework yet**: default to **Godog** run from `go test` (a `TestFeatures` with
-  `godog.TestSuite`), feature files in `features/`, steps in an `e2e` test package. Record the
-  assumption in `e2e_note`; `go get` the module and commit `go.mod`/`go.sum`.
+- **No E2E suite in the project** (no Godog nor another framework above, #577): install nothing and
+  write no scenarios. Say so in `e2e_note` ("no E2E suite: none written"); each criterion is `skipped`
+  with that reason. Adding a framework is the owner's choice (an issue of its own), never a side effect
+  of a test.
 - A web UI: `chromedp` if the project has it, else `playwright-go`; when no browser can run, the UI
   scenarios are `skipped` (environment).
 - Build tags: keep E2E tests behind the project's tag (e.g. `//go:build e2e`) when it has one, and

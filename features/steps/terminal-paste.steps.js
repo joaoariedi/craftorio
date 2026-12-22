@@ -9,7 +9,7 @@
 // Locators are roles and data-testid only (skills/ui-conventions):
 //   region "Terminals"           the terminal dock (#term-dock, aria-label; existing)
 //   textbox "Terminal input"     xterm's input (its helper textarea's aria-label; existing)
-//   run-gate                     the gate card (existing); its button "Terminal there" (existing)
+//   run-actions-more             the Run screen's worktree terminal menu item
 //   run-session-card             a session on the Run screen (existing), its "Live terminal" button
 //   term-pane                    NEW: a terminal's pane in the dock (term-dock.js openTerminal)
 //   term-dock-message            NEW: the terminal bar's message (#term-msg), class "error" on an error
@@ -17,6 +17,7 @@
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
 
+const { openRunSessions, runAction } = require('../support/run-screen');
 const LOAD_TIMEOUT = 30000;
 // the browser's own message when it denies the clipboard-read permission
 const DENIED = "Failed to execute 'readText' on 'Clipboard': Read permission denied.";
@@ -47,9 +48,9 @@ Given('the browser refuses to let the page read the clipboard', async ({ e2e }) 
   }, DENIED);
 });
 
-When('I open the gate card\'s {string}', async ({ e2e }, name) => {
-  const card = e2e.window.getByTestId('run-gate').filter({ visible: true }).first();
-  await card.getByRole('button', { name, exact: true }).click();
+When('I open the run action {string} for the worktree', async ({ e2e }, name) => {
+  const terminal = await runAction(e2e.window, name);
+  await terminal.click();
   await expect(activePane(e2e.window)).toBeVisible({ timeout: LOAD_TIMEOUT });
 });
 
@@ -57,11 +58,17 @@ When('I open the gate card\'s {string}', async ({ e2e }, name) => {
 // its Live terminal follows the run's orchestrator log): one definition for both (#219 step budget)
 When(/^I open the Live terminal of the run's (first agent session|orchestrator)$/, async ({ e2e }, who) => {
   const page = e2e.window;
+  await openRunSessions(page);
   const which = who === 'orchestrator' ? '[data-id="orchestrator"]' : ':not([data-id="orchestrator"])';
   const card = page.locator(`[data-testid="run-session-card"]${which}`).filter({ visible: true }).first();
   await expect(card).toBeVisible({ timeout: LOAD_TIMEOUT });
-  await card.click();
-  await page.getByRole('button', { name: 'Live terminal', exact: true }).filter({ visible: true }).first().click();
+  // The card also has interactive cost controls. Select the session by its own header.
+  const agent = await card.getAttribute('data-agent');
+  await card.locator('.sc-head').click();
+  const dialog = page.getByRole('dialog', { name: 'Sessions', exact: true });
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveAttribute('title', agent);
+  await dialog.getByRole('button', { name: 'Live terminal', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Sessions' })).toBeHidden({ timeout: LOAD_TIMEOUT });
   if (who === 'orchestrator') return; // the scenario checks the orchestrator's tab itself
   const tab = termDock(page).getByRole('tab', { selected: true });
   await expect(tab).toHaveAttribute('title', /read-only/i, { timeout: LOAD_TIMEOUT });

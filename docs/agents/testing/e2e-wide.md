@@ -26,8 +26,33 @@ suite, and its run had no E2E at all.
 - `workflows/feature.yaml`: the transitions to the `e2e` step also take it when the branch changed such
   a file (`(worktree_dir | e2e_wide(inputs.base_branch)) | length`, `e2e_selection` not `smoke`), even
   when the issue got no scenario of its own; with `e2e_selection: full` (the default, #571) the step
-  runs the whole suite with no filter. The Fix workflow has no E2E step.
+  runs the whole suite with no filter.
 - A project without `everyScreen` keeps the selection by `sources` only.
+
+## Every workflow that changes code runs the E2E suite (#619)
+
+Owner, 2026-12-11: "only what has its tests passing is merged". `fix`, `chore`, `deps`, `perf`, `refactor`
+and `security` have feature's E2E settings (`e2e_tests`, `e2e_command`, `e2e_selection`, project values) and an
+`e2e` step (`fragments/dev-pipeline.yaml`, the same command as feature's), entered from the green unit suite when
+`inputs | e2e_due(worktree_dir)` holds (`packages/engine/engine/e2e-wide.js` `e2eDue`): `e2e_tests: write_and_run`,
+the tests run here (not `tests_where: ci`, #614), the branch changes code (a change of documents only runs none,
+`isDocFile`), and `e2e_selection` full (the default) or `changed` (the command's `--changed <base>` runs the suites
+of the screens the branch touched); `smoke` runs none: these workflows write no scenario. `tests_where` is declared
+in all six (project value). A scenario red on the base too never counts (the suite step's base check;
+a `--grep` round, `changed`, runs the failed scenarios' tags there, without `--changed`). In an E2E
+round (a step id `e2e`, not the mock) the import graph cannot reach a `.feature`, so `suite-step.js` `classifyE2e`
+counts every failure left after the base check as in the change: only a scenario red or hung on the base too is
+outside it (`in_change` 0) and takes no round of fixes: `suite_red_outside_change` ask stops at the workflow's
+gate (recommend Approve), continue goes on reported as not tested green (#396). A red in the change goes back to
+the developer (fix, chore) or to a delegated developer/code fixer, then the unit suite again (deps, perf, refactor,
+security). feature.yaml takes the same in_change 0 routes before its healer.
+
+Workflows with a suite and no E2E step, and why:
+- `probe.yaml`: no E2E, it runs in a throwaway copy, merges nothing and only reports what the project's commands do.
+- `revert.yaml`: no E2E, it restores code the base already had (tested when it was merged); its gate is the regression check.
+- `style.yaml`: no E2E, formatting only (format_proof proves no logic changed), nothing a scenario can see.
+- `sync-fork.yaml`: no E2E, it brings the original's commits, tested by the original; the owner approves the sync.
+- `test-backfill.yaml`: no E2E, it writes unit tests for code already merged; a production fix there waits at approve_fixes.
 
 ## An option: `everyScreenInRuns: false`
 

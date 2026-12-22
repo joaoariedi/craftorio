@@ -73,7 +73,8 @@ test('develop turn (#303): the developer lists the screenshots but never runs np
   const on = prompt.slice(prompt.indexOf("{% if inputs.screenshots == 'off' %}"));
   const onBranch = flat(on.slice(on.indexOf('{% else %}'), on.indexOf('In `left_out`')));
   assert.match(onBranch, /In `screenshots`, list the same UI states/, 'the screenshots list stays');
-  assert.match(onBranch, /(never|do not|don't) (run|start)[^.]*`?npm run screenshot/i, 'the developer never runs the capture itself');
+  // #580: the project's own screenshot command (`npm run screenshot` here), not a name of this repository
+  assert.match(onBranch, /(never|do not|don't) (run|start)[^.]*\{\{ shot \}\}/i, 'the developer never runs the capture itself');
   assert.match(onBranch, /engine captures/i, 'the engine captures');
 });
 

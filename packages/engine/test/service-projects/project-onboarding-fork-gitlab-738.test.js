@@ -126,3 +126,36 @@ test('#738 GitLab: an existing fork of the project is reused, never forked again
   assert.equal(after.fork.url, FORK);
   assert.equal(glab.forks().length, 0);
 });
+
+for (const existing of [false, true]) {
+  test(`#717 GitLab ${existing ? 'reuses' : 'creates'} a fork on the host detected during import`, async (t) => {
+    const host = 'gitlab.widgets.test';
+    const repo = `https://${host}/acme/tools/widgets.git`;
+    const fork = `https://${host}/me/widgets`;
+    const calls = [];
+    const response = (value) => ({ ok: true, out: JSON.stringify(value) });
+    let foundFork = existing;
+    const { ob, projectsDir } = setup(t, { platformCli: async (provider, args) => {
+      calls.push([provider, ...args]);
+      if (provider !== 'gitlab') return { ok: false, out: 'Unexpected platform' };
+      if (args[0] === 'api' && args[1] === '--hostname' && args[2] === host) {
+        if (args[3] === 'projects/acme%2Ftools%2Fwidgets') return response({ permissions: { project_access: { access_level: 20 } } });
+        if (args[3] === 'user') return response({ username: 'me' });
+        if (args[3] === 'projects/me%2Fwidgets' && foundFork) {
+          return response({ web_url: fork, forked_from_project: { path_with_namespace: 'acme/tools/widgets' } });
+        }
+      }
+      if (args[0] === 'repo' && args[1] === 'fork' && args[2] === `https://${host}/acme/tools/widgets`) {
+        foundFork = true;
+        return { ok: true, out: '' };
+      }
+      return { ok: false, out: 'Not found' };
+    } });
+    const { projectId } = await ob.start({ name: 'Hosted project', repo });
+    await until(ob, projectId, (s) => s.status === 'ready', 'the clone');
+    const after = await ob.fork(projectId);
+    assert.equal(after.fork.status, existing ? 'reused' : 'created', JSON.stringify(calls));
+    assert.deepEqual(projects.readProject(projectsDir, projectId).fork, { url: fork, upstream: repo });
+    assert.equal(calls.filter(([, command]) => command === 'repo').length, existing ? 0 : 1);
+  });
+}

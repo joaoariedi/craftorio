@@ -96,8 +96,10 @@ npm run run -- --task "Task description" --repo C:/path/to/repo --input language
 
 Runs the workflow for real. `--file write-doc.yaml` picks another workflow: a name or relative path is
 looked up in `<workspace>/workflows/` first, then in the repository's `workflows/`; an absolute path is
-used as is (e.g. to try an edited repository copy while the workspace copy is modified). `--auto-approve`
-approves every human gate without interaction (tests only: in practice the AI must not cross the gates).
+used as is (e.g. to try an edited repository copy while the workspace copy is modified). Use
+`--auto-approve` to answer ordinary gates automatically during tests. If a project requires
+approval for protected paths, the CLI pauses before work and releases the run so you can resume
+and answer in the app. The workflow must be available to the app when you resume.
 
 ### Engine server (HTTP + WebSocket)
 

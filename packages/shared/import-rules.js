@@ -5,15 +5,22 @@
 // no model, no clock; the rules are data (import-rules-data.js), the texts the interface catalogs' (I18n.t, in `lang`
 // or the current language), the tests fact as onboarding-model.js reads it (noTests: a `tests: null` with no test
 // command is no tests).
-// - questions: [{ id, asked, options?, setting? }] in the order they are asked; FACTS: { <fact>: [values] };
-// - recommend(facts, answers, lang?) → { <id>: { option, reason, hidden, asked, options?, unavailable?, discouraged? } }:
+// - questions: [{ id, asked, options?, setting? }] in the order they are asked (#720: asked is true for every one);
+//   FACTS: { <fact>: [values] };
+// - recommend(facts, answers, lang?, { corrected }?) → { <id>: { option, reason, hidden, asked, proof, corrected?,
+//   options?, unavailable?, discouraged? } }: asked is true for every question that is not hidden (#720: no fact skips
+//   one); proof the facts that prove the option (the winning rule's, else the question's `proof`, the known ones);
+//   corrected: the facts the person corrected in "What I understood": when one of them decided the option (read by the
+//   winning rule or a rule before it), the reason is FROM_CORRECTION's ("You corrected…"), never the reading's own, and
+//   corrected is true (#720, map N33); a reason may state the reading's proof (publications, provider: the platform's
+//   deployments);
 //   always one option per question, with no facts too; options are all the question's options, unavailable the ones
 //   that do not exist for this project (an option's `appear`, a rule's `unavailable`), discouraged { <option>: one
 //   sentence } the ones advised against (recommend, never lock); a hidden question keeps its recommended option,
 //   which later rules read, and the person's answer to it is ignored, as is an answer that is unavailable; facts may
 //   carry the names the texts show (repo, platform, n, file, testFile, previewFile, day, ciName, next; the branches
-//   from releaseBranch and baseBranch);
-// - view(facts, answers, lang?) → { <id>: { title, short?, name?, options: [{ id, icon?, label, line?, usualName?,
+//   from releaseBranch and baseBranch, {test} from `test` when given: a work branch the person picked, production's too);
+// - view(facts, answers, lang?, { corrected }?) → { <id>: { title, short?, name?, options: [{ id, icon?, label, line?, usualName?,
 //   now? }], recommended: { id, reason } } }: the texts of each question, its variants applied, only the options
 //   that exist for the project (the question component's spec, ui-kit question.js);
 // - wayOfWorking(facts, answers, lang?) → the usual name of the way of working (regras.json `jeitos`);
@@ -25,14 +32,18 @@
 //   rule reads, gives one valid recommendation per question and none that SAFE forbids; `sample` checks that many,
 //   spread evenly (the tests), none checks them all (CRAFTORIO_IMPORT_RULES_ALL=1);
 // - toSettings(answers, facts?) → { mode, baseBranch, releaseBranch, push_after_merge, release, auto_merge:
-//   { enabled }, ask_first } (the answered ones; with the facts, not the hidden questions nor the unavailable
-//   options), fromSettings(settings) the answers back, with the answers a setting implies (`answersOf`);
+//   { enabled }, ask_first } (the answered ones; with the facts, not the hidden questions, and an unavailable
+//   option as the recommended one, #865), fromSettings(settings) the answers back, with the answers a setting implies
+//   (`answersOf`);
 // - readsOf(question, { texts }?) → { facts, answers } (Sets): the facts and the earlier answers its rules read (#599,
 //   what a question waits for in the import), `texts` adding what its variants read;
 // - a reason never states a name the facts did not give (EXAMPLE_NAMES): the rule's `general` text instead;
 // - matches(when, facts, answers), namesOf(facts), normalize(facts), say(key, names, team, lang) and known(value): a
 //   `when` holds, the names a text shows, the facts as the rules read them, a text in its plural form, a value given
-//   (#602, the Oracle's ready answers, oracle-ready-answers.js).
+//   (#602, the Oracle's ready answers, oracle-ready-answers.js);
+// - platformWords(text, platform, repo): #776, a text in the platform's own words (the registry's request.noun, GitLab:
+//   merge request), the platform found by id or label, else by the repository's address; say() applies it with
+//   names.platform and names.repoUrl.
 // Browser: window.ImportRules; Node: module.exports.
 (function (root) {
   'use strict';
@@ -44,6 +55,8 @@
   const onboarding = () => (node ? require('./onboarding-model') : root.OnboardingModel);
   /** @returns {any} */
   const i18n = () => (node ? require('./i18n') : root.I18n);
+  /** @returns {any} the platform registry (#351): each platform's own words */
+  const platforms = () => (node ? require('./platforms') : root.Platforms);
 
   /** @param {string} name @returns {any[]} a named list of onboarding-model.js */
   function listOf(name) {
@@ -71,6 +84,11 @@
   }
 
   const known = (/** @type {any} */ v) => v !== undefined && v !== null && v !== '';
+
+  /** @param {Record<string, any>} facts */
+  function nothingGoesToProduction(facts) {
+    return facts.mainPublishes === 'nothing' && facts.versions === 'none' && facts.tagPublishes !== 'yes';
+  }
 
   /** A value fits a question: one of its options, or any non-empty text when it has none. */
   function fits(/** @type {any} */ q, /** @type {any} */ value) {
@@ -107,12 +125,29 @@
     for (const key of data().EXAMPLE_NAMES) if (known(f[key])) names[key] = f[key];
     if (known(f.releaseBranch)) names.main = f.releaseBranch;
     if (known(f.baseBranch) && f.baseBranch !== names.main) names.test = f.baseBranch;
+    if (known(f.test)) names.test = f.test;
     return names;
   }
 
-  /** A catalog text, its {name}s filled and its plural form for one person or a team. */
-  function say(/** @type {string} */ key, /** @type {Record<string, any>} */ names, /** @type {boolean} */ team, /** @type {string} */ lang) {
-    return i18n().t(key, { ...names, count: team ? 2 : 1 }, lang);
+  /**
+   * #776: a text in the words of the project's platform, the adapter the registry gives for `platform` (its id or label)
+   * or else for the repository's address `repo`: the texts say the default platform's request noun (pull request), a
+   * platform with another noun (GitLab: merge request) reads its own; an unknown platform's text stays as it is.
+   * @param {string} text @param {any} platform @param {any} [repo]
+   */
+  function platformWords(text, platform, repo = undefined) {
+    const P = platforms();
+    const own = P.findPlatform(platform) || (repo ? P.projectPlatform({ repo }) : null);
+    const said = P.platformOrDefault().request.noun;
+    const noun = own?.request?.noun;
+    if (!noun || noun === said) return String(text);
+    const term = new RegExp(`\\b(${said[0]})(${said.slice(1)})(s?)\\b`, 'gi');
+    return String(text).replace(term, (_m, first, _rest, plural) => `${first === first.toUpperCase() ? noun[0].toUpperCase() : noun[0]}${noun.slice(1)}${plural}`);
+  }
+
+  /** A catalog text, its {name}s filled and its plural form for one person or a team, in the platform's words (#776). */
+  function say(/** @type {string} */ key, /** @type {Record<string, any>} */ names, /** @type {boolean} */ team, /** @type {string | undefined} */ lang = undefined) {
+    return platformWords(i18n().t(key, { ...names, count: team ? 2 : 1 }, lang), names?.platform, names?.repoUrl);
   }
 
   /** A rule's reason, or its `general` text when the reason names a name the facts did not give. */
@@ -154,26 +189,57 @@
         break;
       }
       const hidden = q.appear ? !matches(q.appear, f, effective) : false;
-      const asked = !!q.asked && !hidden && !(q.notAskedWhen || []).some((/** @type {any} */ w) => matches(w, f, effective));
+      // #720: every question that exists for the project is asked; no fact skips one
+      const asked = !!q.asked && !hidden;
       const unavailable = (q.options || [])
-        .filter((/** @type {any} */ o) => !matches(o.appear, f, effective) || (rule.unavailable || []).includes(o.id))
+        .filter((/** @type {any} */ o) => (rule.unavailable || []).includes(o.id)
+          || (!matches(o.appear, f, effective) && !o.appearAlso?.some((/** @type {any} */ w) => matches(w, f, effective))))
         .map((/** @type {any} */ o) => o.id);
       const answer = a[q.id];
       const given = !hidden && fits(q, answer) && !unavailable.includes(answer);
       steps[q.id] = { q, rule, option, hidden, asked, unavailable, before: { ...effective } };
       effective[q.id] = given ? answer : option;
     }
-    return { steps, effective, names, team: effective.changes === 'remote' };
+    return { steps, effective, names, team: data().teamOfChanges(effective.changes) };
   }
 
-  /** The recommendations of one walk, their texts in `lang`. */
-  function recsOf(/** @type {any} */ w, /** @type {Record<string, any>} */ f, /** @type {string} */ lang) {
+  /** The facts a rule reads: its `when`'s (not the answers) and the one it copies. */
+  const factsReadBy = (/** @type {any} */ rule) => [
+    ...Object.keys(rule.when || {}).filter((k) => !k.startsWith('@')),
+    ...(rule.fromFact ? [rule.fromFact] : []),
+  ];
+
+  /**
+   * #720: what proves a step's recommendation: the facts its winning rule reads, else the question's `proof` ones, the
+   * known ones only; and whether a fact the person corrected decided it (read by the winning rule, or the fact a rule
+   * before it did not hold on).
+   * @param {any} s a step of walk @param {Record<string, any>} f @param {string[]} corrected
+   */
+  function proofOf(s, f, corrected) {
+    const own = factsReadBy(s.rule).filter((k) => known(f[k]));
+    const proof = [...new Set(own.length ? own : (s.q.proof || []).filter((/** @type {string} */ k) => known(f[k])))];
+    // an earlier rule left out only because a corrected fact is not one of its values (the rest of it holds)
+    const missedOn = (/** @type {any} */ r) => {
+      const when = Object.entries(r.when || {});
+      const fixed = when.filter(([k]) => corrected.includes(k));
+      const rest = Object.fromEntries(when.filter(([k]) => !corrected.includes(k)));
+      return fixed.length > 0 && !matches(Object.fromEntries(fixed), f, s.before) && matches(rest, f, s.before);
+    };
+    const before = s.q.recommend.slice(0, s.q.recommend.indexOf(s.rule));
+    return { proof, corrected: factsReadBy(s.rule).some((k) => corrected.includes(k)) || before.some(missedOn) };
+  }
+
+  /** The recommendations of one walk, their texts in `lang`. @param {string[]} [corrected] the facts the person corrected */
+  function recsOf(/** @type {any} */ w, /** @type {Record<string, any>} */ f, /** @type {string} */ lang, corrected = []) {
     /** @type {Record<string, any>} */
     const out = {};
     for (const [id, s] of Object.entries(w.steps)) {
       const names = { ...w.names, value: s.option };
+      const why = proofOf(s, f, corrected);
+      const reason = why.corrected ? say(data().FROM_CORRECTION, names, w.team, lang) : reasonOf(s.rule, names, w.team, lang);
       /** @type {any} */
-      const rec = { option: s.option, reason: reasonOf(s.rule, names, w.team, lang), hidden: s.hidden, asked: s.asked };
+      const rec = { option: s.option, reason, hidden: s.hidden, asked: s.asked, proof: why.proof };
+      if (why.corrected) rec.corrected = true;
       if (s.q.options) rec.options = idsOf(s.q);
       if (s.unavailable.length) rec.unavailable = s.unavailable.slice();
       for (const d of s.q.discouraged || []) {
@@ -185,7 +251,7 @@
     return out;
   }
 
-  /** @typedef {(facts?: Record<string, any>, answers?: Record<string, any>, lang?: string) => any} Reading */
+  /** @typedef {(facts?: Record<string, any>, answers?: Record<string, any>, lang?: string, opts?: { corrected?: string[] }) => any} Reading */
 
   /** The normalized facts and the walk over them with the answers. */
   function walkFrom(/** @type {Record<string, any> | undefined} */ facts, /** @type {Record<string, any> | undefined} */ answers) {
@@ -194,9 +260,9 @@
   }
 
   /** @type {Reading} */
-  const recommend = (facts, answers, lang) => {
+  const recommend = (facts, answers, lang, opts) => {
     const { f, w } = walkFrom(facts, answers);
-    return recsOf(w, f, /** @type {string} */ (lang));
+    return recsOf(w, f, /** @type {string} */ (lang), opts?.corrected);
   };
 
   /** A question's or an option's texts, the first of its variants that holds applied (regras.json `com`). */
@@ -219,10 +285,10 @@
   }
 
   /** @type {Reading} */
-  const view = (facts, answers, lang) => {
+  const view = (facts, answers, lang, opts) => {
     const { f, w } = walkFrom(facts, answers);
     const l = /** @type {string} */ (lang);
-    const recs = recsOf(w, f, l);
+    const recs = recsOf(w, f, l, opts?.corrected);
     /** @type {Record<string, any>} */
     const out = {};
     for (const [id, s] of Object.entries(w.steps)) {
@@ -315,8 +381,8 @@
 
   /**
    * #599: what a question's rules read → { facts, answers } (Sets: the facts, the earlier questions' ids): appear,
-   * notAskedWhen, the options' appear, recommend's when, fromFact and fromAnswer, discouraged; `texts` adds what its
-   * texts' variants read (the question's and the options').
+   * the options' appear, recommend's when, fromFact and fromAnswer, discouraged; `texts` adds what its texts'
+   * variants read (the question's and the options').
    * @param {any} q
    * @param {{ texts?: boolean }} [opts]
    */
@@ -327,9 +393,9 @@
       for (const key of Object.keys(when || {})) (key.startsWith('@') ? answers.add(key.slice(1)) : facts.add(key));
     };
     scan(q.appear);
-    for (const x of q.notAskedWhen || []) scan(x);
     for (const o of q.options || []) {
       scan(o.appear);
+      for (const w of o.appearAlso || []) scan(w);
       if (texts) for (const v of o.variants || []) scan(v.when);
     }
     if (texts) for (const v of q.variants || []) scan(v.when);
@@ -435,10 +501,14 @@
     const settings = {};
     for (const q of rulesOf()) {
       if (!q.setting || !known(a[q.id]) || !fits(q, a[q.id])) continue;
-      // with the facts: not a hidden question's answer, nor an option that does not exist for the project
-      if (recs && (recs[q.id].hidden || (recs[q.id].unavailable || []).includes(a[q.id]))) continue;
-      if (q.setting === AUTO_MERGE) settings.auto_merge = { enabled: a[q.id] !== 'see_first' };
-      else settings[q.setting] = a[q.id];
+      // with the facts: not a hidden question's answer; an option that does not exist for the project is its
+      // recommended one (#865: "yes" to pushing a repository the person cannot push to is saved as "no")
+      if (recs?.[q.id].hidden) continue;
+      const answer = recs && (recs[q.id].unavailable || []).includes(a[q.id]) ? recs[q.id].option : a[q.id];
+      if (!known(answer)) continue;
+      if (q.setting === AUTO_MERGE) settings.auto_merge = { enabled: answer !== 'see_first' };
+      else if (q.id === 'changes') settings.mode = data().modeOfChanges(answer);
+      else settings[q.setting] = answer;
     }
     return settings;
   }
@@ -463,6 +533,8 @@
   }
 
   const api = {
+    modeOfChanges: (option) => data().modeOfChanges(option),
+    teamOfChanges: (option) => data().teamOfChanges(option),
     get FACTS() {
       return factsOf();
     },
@@ -480,6 +552,8 @@
     matches,
     namesOf,
     normalize,
+    nothingGoesToProduction,
+    platformWords,
     readsOf,
     recommend,
     say,

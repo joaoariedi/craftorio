@@ -25,7 +25,7 @@ const REQUEST = {
 
 test.afterEach(() => I18n.setLanguage('en'));
 
-async function metaLines(messages) {
+async function updateMarkup(messages) {
   const api = { oracleHistory: async () => [] };
   const page = await loadPage({ api });
   page.sandbox.NodeFilter = { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 };
@@ -36,7 +36,7 @@ async function metaLines(messages) {
   await settle(20);
   const el = page.$('#oracle-drawer');
   assert.equal(el === null, false, 'the Oracle\'s drawer is on the page');
-  return elements(parseHtml(String(el.innerHTML))).filter((e) => e.classes.has('oracle-meta'));
+  return parseHtml(String(el.querySelector('#oracle-events-drawer').innerHTML));
 }
 
 for (const [name, message, link] of [
@@ -44,10 +44,11 @@ for (const [name, message, link] of [
   ['a request card', REQUEST, 'data-oracle-open-request'],
 ]) {
   test(`#518 ${name}'s meta line fits the Oracle's dock without cutting its link`, { timeout: 60000 }, async () => {
-    const metas = await metaLines([message]);
+    const markup = await updateMarkup([message]);
+    const metas = elements(markup).filter((e) => e.classes.has('oracle-meta'));
     assert.equal(metas.length, 1, `one .oracle-meta line, got ${metas.length}`);
     const [meta] = metas;
-    assert.equal(elements(meta).some((e) => link in e.attrs), true, `the meta line carries its ${link} link: ${describe(meta)}`);
+    assert.equal(elements(markup).some((e) => link in e.attrs), true, `the update carries its ${link} link: ${describe(meta)}`);
     const L = layoutOf(styleSheet(SHEETS));
     const problems = L.overflows(meta, META_WIDTH);
     assert.deepEqual(problems, [], `in a ${META_WIDTH}px message the meta line is cut (overflow: hidden, no "…", its link hidden):\n${problems.join('\n')}`);

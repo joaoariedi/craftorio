@@ -1,20 +1,16 @@
-// Steps of #730, as the project screen's tabs changed it: a project's page has the tabs Summary · Runs · Code ·
-// Quality · Reports · Settings (pt-BR Resumo · Execuções · Código · Qualidade · Relatórios · Configurações), no
-// Architecture tab (its Facts | City switch gone) and no Refactor tab; the Quality tab (#730's Health, the
+// Steps of #730: the City has no Facts | City switch; the Quality screen of a project's page (#730's Health, the
 // "Health" of these steps' names) shows the Oracle's latest report and its findings, each filed from there,
 // and the git facts folded below them.
 // Scenarios: fronts/build/features/projects.feature and fronts/analyser/features/city-and-quality/quality/health.feature (@issue-730).
-// Opening the project, its tabs ("I open the {string} project tab", "the project tab {string} is selected") and
+// Opening the project, its screens from the sidebar (#985: "I open the {string} project tab", "the project tab {string} is selected") and
 // the seeded git project with its report and synced backlog are projects.steps.js's and architecture.steps.js's.
 // Locators are roles and data-testid only (skills/ui-conventions).
 //
 // What the screens expose (the renderer's contract for these steps, fronts/analyser/views/project/; the same
 // test ids as the unit acceptance tests fronts/analyser/test/city-and-quality/project-health-730.test.js and fronts/build/test/projects/project-tabs-730):
-// - the project page's tablist (role="tablist"): its role="tab" buttons carry data-testid="project-tab-<id>"
-//   (data-pv-tab summary | runs | code | quality | security | reports | settings, panels #project-panel-<id>);
-// - #project-panel-city: the Code tab's City (the project city of #373), with no "architecture-mode-facts" /
+// - #project-panel-city: the Code screen's City (the project city of #373), with no "architecture-mode-facts" /
 //   "architecture-mode-city" switch;
-// - #project-panel-health: inside the Quality tab. It holds, top to bottom: data-testid="architecture-report" (the Oracle's latest
+// - #project-panel-health: inside the Quality screen. It holds, top to bottom: data-testid="architecture-report" (the Oracle's latest
 //   report: "architecture-report-summary", and one "architecture-verdict" per area, its name and its verdict),
 //   then one data-testid="architecture-finding" per finding (its title). A finding not filed yet has two
 //   buttons: data-testid="architecture-create-issue" ("Create issue": files a `refactor` issue on GitHub /
@@ -47,7 +43,6 @@ const LOAD_TIMEOUT = 30000;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const visible = (locator) => locator.filter({ visible: true });
 const projectPage = (page) => visible(page.getByTestId('project-page')).first();
-const projectTabs = (page) => projectPage(page).getByRole('tablist');
 const health = (page) => visible(projectPage(page).locator('#project-panel-health')).first();
 const healthFinding = (page, title) => health(page).getByTestId('architecture-finding').filter({ hasText: title }).first();
 const ISSUE_LINK = 'architecture-finding-issue';
@@ -58,26 +53,7 @@ const buttonId = (label) => {
   return id;
 };
 
-// ---- the project page's tabs ------------------------------------------------------------------------------
-
-// the project screen's tabs: seven of them (#154 added Security)
-Then("the project page's tabs are {string}, {string}, {string}, {string}, {string}, {string} and {string}, in this order", async ({ e2e }, a, b, c, d, f, g, h) => {
-  const tabs = projectTabs(e2e.window).getByRole('tab');
-  // soft (#220): the journey's next check (#730) still reports when a tab is off
-  await expect.soft(tabs).toHaveCount(7, { timeout: LOAD_TIMEOUT });
-  const ids = [a, b, c, d, f, g, h];
-  for (let i = 0; i < ids.length; i += 1) {
-    await expect.soft(tabs.nth(i), `tab ${i + 1}`).toHaveAttribute('data-testid', ids[i]);
-  }
-});
-
-Then('the project page has no {string} tab and no {string} tab', async ({ e2e }, a, b) => {
-  const tabs = projectTabs(e2e.window);
-  await expect(tabs.getByRole('tab').first()).toBeVisible({ timeout: LOAD_TIMEOUT });
-  for (const name of [a, b]) {
-    await expect(tabs.getByRole('tab', { name: new RegExp(`^\\s*${escapeRe(name)}\\s*$`, 'i') }), `no "${name}" tab`).toHaveCount(0);
-  }
-});
+// ---- the City ---------------------------------------------------------------------------------------------
 
 Then('the City tab has no Facts and City switch', async ({ e2e }) => {
   const city = visible(projectPage(e2e.window).locator('#project-panel-city')).first();

@@ -18,6 +18,7 @@ const { runSummaries } = require('../run/runs');
 const registry = require('@craftorio/shared/providers');
 const I18n = require('@craftorio/shared/i18n');
 const OrchestratorModels = require('@craftorio/shared/orchestrator-models');
+const { startStep } = require('@craftorio/shared/run-progress-model');
 const {
   isApprox,
   priceOf,
@@ -98,8 +99,9 @@ const recordAsSession = (r) => ({ provider: r.provider, model: r.model, tokens: 
  * @param installed   { claude: bool, codex: bool, grok: bool }
  * @param now         Date (tests)
  * @param extraRuns   summary-like spend that is in no run folder, e.g. the Oracle's days (packages/engine/domains/oracle/oracle.js usageRuns)
+ * @param recorded    the finished runs' summaries, when the caller has read them (readRuns)
  */
-function computeUsage({ runsDir, settings = {}, live = null, installed = {}, now = new Date(), scope = 'orchestrator', local = null, extraRuns = [] }) {
+function computeUsage({ runsDir, settings = {}, live = null, installed = {}, now = new Date(), scope = 'orchestrator', local = null, extraRuns = [], recorded = readRuns(runsDir) }) {
   const prices = settings.prices || {};
   const budgets = settings.budgets || {};
   const tz = settings.timeZone || 'UTC';
@@ -107,7 +109,7 @@ function computeUsage({ runsDir, settings = {}, live = null, installed = {}, now
   const today = dayKey(now, tz);
   const lives = [].concat(live || []);
   const liveIds = new Set(lives.map((l) => l.run_id));
-  const runs = readRuns(runsDir).filter((r) => !liveIds.has(r.run_id));
+  const runs = recorded.filter((r) => !liveIds.has(r.run_id));
   for (const l of lives) runs.push({ ...l, status: 'running' });
   runs.push(...(extraRuns || []));
 
@@ -223,11 +225,13 @@ function computeUsage({ runsDir, settings = {}, live = null, installed = {}, now
 
 /**
  * Budget state the engine checks before each turn: what each provider already used this
- * month in finished runs (the run itself adds its own sessions on top).
+ * month in finished runs (the run itself adds its own sessions on top). It reads every recorded run:
+ * the service asks for it through sharedBaseline, never on its own thread (#983).
  */
 function budgetBaseline({ runsDir, settings = {}, now = new Date(), local = null, extraRuns = [] }) {
-  const orch = computeUsage({ runsDir, settings, now, extraRuns });
-  const all = local ? computeUsage({ runsDir, settings, now, scope: 'machine', local, extraRuns }) : null;
+  const recorded = readRuns(runsDir);
+  const orch = computeUsage({ runsDir, settings, now, extraRuns, recorded });
+  const all = local ? computeUsage({ runsDir, settings, now, scope: 'machine', local, extraRuns, recorded }) : null;
   return Object.fromEntries(orch.providers.map((o, i) => {
     const p = o.budget.countOutside && all ? all.providers[i] : o;
     return [p.id, {
@@ -240,6 +244,42 @@ function budgetBaseline({ runsDir, settings = {}, now = new Date(), local = null
     countOutside: !!(o.budget.countOutside && all),
   }];
   }));
+}
+
+// #983: how long a baseline with the CLIs' own use is kept: nothing says when they are used outside the orchestrator
+const OUTSIDE_MS = 60e3;
+// a run that ends while the baseline is computed makes it be computed again, at most this often
+const BASELINE_TRIES = 3;
+
+/**
+ * #983: budgetBaseline computed once for all its askers, by `compute` (the usage worker: local-usage.js
+ * budgetBaselineAsync), and kept while what it counts is the same: the finished runs (`revision()`, the index's
+ * spendRevision; null: no index, nothing is kept), the agents' turns (extraRuns), the budgets, the prices, the time
+ * zone and the month. `outside`: with the CLIs' own use, for the budgets that count it (countOutside).
+ * The sessions in progress are never in it: withPeerUsage adds them at each check.
+ * @returns {(o: { runsDir: string, revision: () => number | null, settings?: any, extraRuns?: any[], outside?: boolean, now?: Date }) => Promise<any>}
+ */
+function sharedBaseline(compute) {
+  const kept = new Map(); // outside → { key, at, value }
+  function ask({ runsDir, settings: { budgets, prices, timeZone }, extraRuns, outside, now }, revision) {
+    const options = { runsDir, settings: { budgets, prices, timeZone }, extraRuns, outside, now };
+    if (revision == null) return compute(options);
+    const key = JSON.stringify([runsDir, revision, monthKey(now, timeZone || 'UTC'), budgets, prices, timeZone, extraRuns]);
+    const hit = kept.get(outside);
+    if (hit?.key === key && (!outside || now - hit.at < OUTSIDE_MS)) return hit.value;
+    const entry = { key, at: +now, value: Promise.resolve(compute(options)) };
+    kept.set(outside, entry);
+    entry.value.catch(() => { if (kept.get(outside) === entry) kept.delete(outside); }); // a failure is asked again
+    return entry.value;
+  }
+  return async function baseline({ runsDir, revision, settings = {}, extraRuns = [], outside = false, now = new Date() }) {
+    const counted = outside && Object.values(settings.budgets || {}).some((b) => b?.countOutside);
+    for (let tries = 1; ; tries++) {
+      const before = revision();
+      const value = await ask({ runsDir, settings, extraRuns, outside: counted, now }, before);
+      if (revision() === before || tries === BASELINE_TRIES) return value;
+    }
+  };
 }
 
 /**
@@ -277,7 +317,12 @@ function preflight(wf, budget, resolveCommand, inputs = {}, { home } = {}) {
     if (!entries) problems.push(`The folder for "${key}" does not exist: ${value}`);
     else if (!entries.length) problems.push(`The folder for "${key}" is empty: ${value}. Point the project to the folder that has the code or documents.`);
   }
-  const used = [...new Set(Object.values(wf.agents || {}).map((a) => a.provider))];
+  // A standalone entry agent does not require the CLIs of the workflow's ordinary path.
+  const entry = startStep({ steps: wf.steps, inputs: wf.inputs, values: inputs });
+  const configured = Object.entries(wf.agents || {});
+  const standalone = configured.filter(([, agent]) => agent.standalone_entry === entry);
+  const agents = Object.fromEntries(standalone.length ? standalone : configured.filter(([, agent]) => !agent.standalone_entry));
+  const used = [...new Set(Object.values(agents).map((a) => a.provider))];
   for (const name of used) {
     const cfg = wf.providers?.[name];
     if (!cfg) { problems.push(`Provider "${name}" is not defined in the workflow.`); continue; }
@@ -290,7 +335,7 @@ function preflight(wf, budget, resolveCommand, inputs = {}, { home } = {}) {
       problems.push(`${meta.name} already reached its monthly budget. Raise it in Usage to run this workflow.`);
     }
   }
-  problems.push(...unavailableModels(wf, home));
+  problems.push(...unavailableModels({ ...wf, agents }, home));
   return problems;
 }
 
@@ -323,6 +368,7 @@ module.exports = {
   PROVIDERS,
   readRuns,
   sessionCost,
+  sharedBaseline,
   tokensCost,
   totalTokens,
   WARN_AT,

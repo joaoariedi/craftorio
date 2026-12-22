@@ -23,9 +23,8 @@ Feature: The Planning workflows are write-doc and issue
     And the Pipelines tab does not list the pipeline "ai-arena-write-review.yaml"
 
   @issue-648
-  Scenario: A new item can be drafted by several writers
+  Scenario: A new document starts with a single writer
     Given the app is open
     When I open "Documents" in the sidebar
-    And I open the New item panel
-    And I turn on "Several writers" in the New item panel
-    Then the New item panel has "Several writers" turned on
+    And I open New document
+    Then only Intent is available and the interview needs an idea

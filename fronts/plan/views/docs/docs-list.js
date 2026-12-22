@@ -11,6 +11,7 @@
 // #319 the rows became cards (cardHtml, frozen mockup documentos-proposta@2026-12-06): the title, a summary, the
 // date (an undated folder's: docs:list's `created`, its oldest document's day), a badge in words, the five-stage track (trackHtml; each written document opens from its stage's name,
 // once), a detail line and the actions of DocModel.itemState; filtersHtml (with their counts) and legendHtml.
+// #859 a paused writing run's card stays listed (All and the Paused filter), its badge idle like a stopped one.
 // Markup only, from the values docs.js passes; the clicks are docs.js's (data-docs-*). Uses app.js
 // globals (esc, t), DocsPanels.openLabel, DocModel.ACCEPTED and DocModel.issueRef, and window.Platforms
 // (parseRepoUrl, projectPlatform, findPlatform) for the issue links. Browser: window.DocsList.
@@ -19,13 +20,13 @@
   // #352 one vocabulary across the Documents screens: each step is named like the list card's track (TRACK,
   // docs.stage_*), so editing intent.md highlights Intent; the shipping step is deploy.md, Maintain comes after it
   const SDLC = [
-    { name: () => t('docs.stage_intent'), doc: 'intent', file: 'intent.md' },
+    { name: () => t('docs.read_stages_intent'), doc: 'intent', file: 'intent.md' },
     { name: () => t('docs.stage_spec'), doc: 'spec', file: 'spec.md' },
-    { name: () => t('docs.stage_plan'), doc: 'plan', file: 'plan.md' },
-    { name: () => t('docs.stage_build'), doc: null, file: 'test.md' },
-    { name: () => t('docs.stage_shipped'), doc: null, file: 'deploy.md' },
+    { name: () => t('docs.read_stages_plan'), doc: 'plan', file: 'plan.md' },
+    { name: () => t('docs.read_stages_build'), doc: null, file: 'test.md' },
+    { name: () => t('docs.read_stages_shipped'), doc: null, file: 'deploy.md' },
     // #650 maintain.md: the Monitor's and the Night watch's incidents, read here (no writer, no gate)
-    { name: () => t('docs.step_maintain'), doc: 'maintain', file: 'maintain.md' },
+    { name: () => t('docs.read_stages_maintain'), doc: 'maintain', file: 'maintain.md' },
   ];
   // an item's front matter `stage` (or its latest document) → its SDLC step
   const STAGE_STEP = { intent: 0, spec: 1, design: 1, plan: 2, build: 2, test: 3, deploy: 4, maintain: 5 };
@@ -93,23 +94,21 @@
 
   // ---- #319 the item cards (frozen mockup documentos-proposta@2026-12-06) -----------------------------------
   // the five stages of the track (DocModel.itemState's), each with its name and a status said in words too
-  const TRACK = ['intent', 'spec', 'plan', 'build', 'shipped'];
+  const TRACK = ['intent', 'spec', 'plan', 'roadmap'];
   const STATUS_WORD = { done: 'docs.legend_done', running: 'docs.legend_running', waiting: 'docs.legend_waiting', failed: 'docs.legend_failed', skipped: 'docs.legend_skipped', pending: 'docs.status_pending' };
   // the legend: every stage status but pending, in STATUS_WORD's order (one list, not a copy of the roadmap's states)
   const LEGEND = Object.keys(STATUS_WORD).filter((s) => s !== 'pending');
-  const FILTERS = ['all', 'you', 'running', 'done', 'stopped'];
+  const FILTERS = ['all', 'you', 'running', 'done', 'stopped', 'paused'];
   const GATE_ACTIONS = ['accept', 'back', 'back-to-edit', 'signoff'];
   const stateKey = (state) => String(state || '').replace(/-/g, '_');
   const number = (n) => Number(n).toLocaleString(uiLocale());
 
-  // the badge's tone and its words, with the data the engine gave (a score, a PR and its CI, a version…)
+  // the badge's tone and its words, with the data the engine gave (a PR and its CI, a version…)
   function badgeHtml(it, s) {
     if (!s.state) return '';
-    const tone = s.state === 'failed' ? 'fail' : s.state === 'stopped' ? 'idle' : s.filter === 'done' ? 'done' : s.waitsForOwner ? 'you' : 'run';
+    const tone = s.state === 'failed' ? 'fail' : ['stopped', 'paused'].includes(s.state) ? 'idle' : s.filter === 'done' ? 'done' : s.waitsForOwner ? 'you' : 'run';
     const part = (key, params) => ` · ${t(key, params)}`; // i18n-ignore
     let extra = '';
-    if (['awaiting-accept', 'spec-signoff', 'draft-reviewed'].includes(s.state) && it.review?.score !== undefined) extra = part('docs.badge_score', { score: number(it.review.score) });
-    if (s.state === 'sent-back' && it.review?.notes) extra = part('docs.badge_notes', { count: it.review.notes });
     if (s.state === 'spec-writing' && s.stages.intent.status === 'skipped') extra = part('docs.badge_started_at_spec');
     if (['plan-accepted', 'plan-on-roadmap'].includes(s.state)) extra = part('docs.badge_issues', { count: (it.issues || []).length });
     if (s.state === 'pr-waiting' && ['success', 'failure', 'pending'].includes(it.pr?.ci)) extra = part(`docs.badge_ci_${it.pr.ci}`);
@@ -126,7 +125,6 @@
     }
     const key = `docs.detail_${stateKey(s.state)}`;
     if (s.state === 'spec-writing' && s.stages.intent.status === 'skipped') return t('docs.detail_spec_skipped_intent');
-    if (['awaiting-accept', 'draft-reviewed'].includes(s.state) && it.review?.notes) return t('docs.detail_review_notes', { count: it.review.notes });
     if (s.state === 'spec-signoff' && it.mockups > 0) return `${t(key)} · ${t('docs.detail_mockups', { count: it.mockups })}`; // i18n-ignore
     if (['plan-accepted', 'plan-on-roadmap'].includes(s.state)) return t(key, { issues: (it.issues || []).map((i) => `#${i.number}`).join(', ') }); // i18n-ignore
     if (s.state === 'building' && it.build?.steps) return t('docs.detail_building_steps', { done: it.build.steps.done, total: it.build.steps.total });
@@ -151,8 +149,8 @@
     const docs = openableDocs(it);
     const run = (doc) => (runOf(it, doc) ? ` data-run="${esc(it.runId)}"` : '');
     return `<ol class="docs-track" aria-label="${esc(t('docs.track'))}">${TRACK.map((k) => {
-      const st = stages[k] || { status: 'pending' };
-      const name = t(`docs.stage_${k}`);
+      const st = k === 'roadmap' ? { status: it.roadmap || isDone(it) || stages.build?.status === 'done' ? 'done' : stages.build?.status || 'pending' } : stages[k] || { status: 'pending' };
+      const name = k === 'roadmap' ? t('docs.stage_roadmap') : SDLC[TRACK.indexOf(k)].name();
       const label = docs.includes(k)
         ? `<button type="button" class="docs-track-name" data-docs-open="${k}" data-item="${esc(it.item)}"${run(k)} aria-label="${esc(DocsPanels.openLabel(k))}" title="${esc(DocsPanels.openLabel(k))}">${name}</button>`
         : `<span class="docs-track-name">${name}</span>`;
@@ -180,34 +178,110 @@
   // #566 Maintain left the editor's steps on top and stays on the item's card: a quiet button, once the item has its
   // maintain.md (#650 `maintain`, the incidents of the Monitor and the Night watch), opens it in the editor
   const maintainHtml = (it) => (it.maintain
-    ? `<button type="button" class="btn sm ghost" data-testid="docs-open-maintain" data-docs-open="maintain" data-item="${esc(it.item)}" title="${esc(t('docs.open_maintain_help'))}">${t('docs.step_maintain')}</button>`
+    ? `<button type="button" class="btn sm ghost" data-testid="docs-open-maintain" data-docs-open="maintain" data-item="${esc(it.item)}" title="${esc(t('docs.open_maintain_help'))}">${t('docs.read_stages_maintain')}</button>`
     : '');
+
+  // #652 an act kept on this computer (no network, the remote refused it): "Not published" and the reason, on the card
+  // and on the document; published by the next sync
+  const unpublishedHtml = (u) => (u
+    ? `<span class="badge warn docs-unpublished" data-testid="docs-unpublished" role="status" title="${esc(t('docs.not_published_help'))}">${esc(t('docs.not_published', { reason: u.reason || '' }))}</span>`
+    : '');
+
+  // #652 a section changed here and on the remote (docs:list's `conflict` on a document, e.g. found by the sync every few
+  // minutes or at a run's end): the card says it; the document opens its conflict screen
+  const conflictBadgeHtml = (it) => ((it.docs || []).some((d) => d.conflict)
+    ? `<span class="badge warn docs-conflict-badge" data-testid="docs-conflict-badge" role="status" title="${esc(t('docs.conflict_badge_help'))}">${esc(t('docs.conflict_badge'))}</span>`
+    : '');
+
+  // #652 what the remote brought (docs:sync's or an act's `arrived`), one line each: "Ana published the spec of Export runs"
+  const newsHtml = (arrived) => (arrived || []).map((a) => `<p class="docs-remote-line small">${esc(t('docs.remote_published', { author: a.author || '', doc: a.doc || '', title: a.title || itemLabel(a.item || '') }))}</p>`).join('');
 
   function cardHtml(it, project) {
     const s = window.DocModel.itemState(it);
     const tone = s.state === 'failed' ? ' failed' : s.waitsForOwner ? ' waits' : '';
     const title = it.title || itemLabel(it.item);
+    const doc = actionDoc(it);
+    const run = runOf(it, doc);
+    const kind = kindOf(it);
+    const direct = s.actions.find((id) => ['edit', 'open-plan', 'open-spec', 'open-intent'].includes(id));
+    const other = s.actions.filter((id) => id !== direct);
+    const openLabel = direct && direct !== 'edit' ? t(`docs.action_${stateKey(direct)}`) : t('docs.home_open');
+    const extra = maintainHtml(it) + unpublishedHtml((it.docs || []).find((d) => d.unpublished)?.unpublished) + conflictBadgeHtml(it);
+    const open = `data-docs-open="${esc(doc)}" data-item="${esc(it.item)}"${run ? ' data-run="' + esc(run) + '"' : ''}`;
     return `
       <article class="docs-item-card${tone}" data-testid="docs-item-card" data-item="${esc(it.item)}" data-state="${esc(s.state || '')}">
-        <div class="docs-card-head">
-          <div class="docs-card-main">
-            <div class="docs-card-title-row">
-              <h3 class="docs-item-title" data-testid="docs-item-title" title="${esc(title)}">${esc(title)}</h3>
-              ${badgeHtml(it, s)}
-            </div>
-            ${it.summary ? `<p class="docs-item-summary" data-testid="docs-item-summary" title="${esc(it.summary)}">${esc(it.summary)}</p>` : ''}
+        <div class="docs-card-main">
+          <button type="button" class="docs-open-name" data-testid="docs-open-name" ${open} title="${esc(title)}">${window.Icons.icon('document')}<span class="docs-item-title" data-testid="docs-item-title">${esc(title)}</span></button>
+          ${kind === 'intent' ? trackHtml(it, s.stages) : ''}
+          ${extra ? `<div class="row">${extra}</div>` : ''}
+        </div>
+        <span class="docs-kind">${esc(kind === 'intent' ? t('docs.read_stages_intent') : kind.toUpperCase())}</span>
+        <div class="docs-situation">${badgeHtml(it, s) || statusLabel(it.docs.at(-1)?.status)}</div>
+        <div class="docs-created">${dateHtml(it) || '—'}</div>
+        <div class="docs-row-open${direct ? ' docs-item-actions' : ''}">
+          <button type="button" class="btn sm btn-icon primary" data-testid="docs-row-open" ${open}${direct ? ` data-action="${direct}"` : ''} aria-label="${esc(openLabel + ' · ' + title)}" title="${esc(openLabel)}">${esc(t('docs.home_open'))}${window.Icons.icon('open')}</button>
+        </div>
+        <details class="docs-row-extras">
+          <summary aria-label="${esc(t('docs.home_details', { title }))}" title="${esc(t('docs.home_details', { title }))}">${esc(t('docs.signoff_details'))}${window.Icons.icon('chevron-right')}</summary>
+          <div class="docs-card-foot">
+            ${it.summary ? `<p class="docs-item-summary" data-testid="docs-item-summary">${esc(it.summary)}</p>` : ''}
+            <span class="docs-item-detail" data-testid="docs-item-detail">${detailText(it, s)}</span>
+            ${issueLink(it, project)}
+            ${isDone(it) ? `<span class="badge docs-done" data-testid="docs-item-done">${t('docs.item_done')}</span>` : ''}
+            ${other.length ? `<div class="row docs-item-actions">${actionsHtml(it, { ...s, actions: other })}</div>` : ''}
           </div>
-          ${dateHtml(it)}
-        </div>
-        ${trackHtml(it, s.stages)}
-        <div class="docs-card-foot">
-          <span class="docs-item-detail" data-testid="docs-item-detail">${detailText(it, s)}</span>
-          ${issueLink(it, project)}
-          ${isDone(it) ? `<span class="badge docs-done" data-testid="docs-item-done">${t('docs.item_done')}</span>` : ''}
-          ${maintainHtml(it)}
-          <div class="row docs-item-actions">${actionsHtml(it, s)}</div>
-        </div>
+        </details>
       </article>`;
+  }
+
+  const kindOf = (it) => ['rfc', 'prd'].includes(it.type) ? it.type : 'intent';
+  const normalize = (v) => String(v || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  function search(items, query, kind) {
+    const q = normalize(query).trim();
+    return items.filter((it) => (!kind || kindOf(it) === kind) && (!q || [it.title, it.summary, it.item].some((v) => normalize(v).includes(q))));
+  }
+
+  // #758 The editor hides the scrolling view's contents. Refresh replaces its
+  // buttons too, so remember the item and control instead of a detached node.
+  function listPosition() {
+    const button = document.activeElement;
+    if (!button?.closest?.('#docs-list-area')) return null;
+    const { item, docsIntent, docsOpen, testid, action } = button.dataset;
+    if (!item && !docsIntent) return null;
+    return { item, docsIntent, docsOpen, testid, action, top: document.querySelector('#view-docs').scrollTop };
+  }
+
+  function restorePosition(pos, { reveal = false } = {}) {
+    if (!pos) return;
+    const list = document.querySelector(pos.docsIntent ? '#docs-intents' : '#docs-list');
+    const buttons = [...list.querySelectorAll('button')].filter(({ dataset: d }) =>
+      pos.docsIntent ? d.docsIntent === pos.docsIntent : d.item === pos.item);
+    const match = buttons.find(({ dataset: d }) =>
+      d.testid === pos.testid && d.action === pos.action && d.docsOpen === pos.docsOpen);
+    const target = match || buttons.find((b) => b.classList.contains('docs-open-name'));
+    if (!target) return;
+    const details = target.closest('details');
+    if (details) details.open = true;
+    document.querySelector('#view-docs').scrollTop = pos.top;
+    target.focus({ preventScroll: true });
+    if (reveal) target.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  function renderHome(docs, project, notice) {
+    const position = !docs.open && listPosition();
+    const trigger = document.querySelector('#docs-new-trigger');
+    if (trigger) trigger.disabled = !!notice || !docs.projectId;
+    const items = search(docs.items, docs.query, docs.kind);
+    const total = document.querySelector('#docs-total');
+    if (total) total.textContent = notice || !docs.projectId ? '' : number(items.length);
+    const tools = document.querySelector('#docs-list-tools');
+    if (tools) tools.innerHTML = notice || !docs.projectId || !docs.items.length ? '' : filtersHtml(window.DocModel.filterCounts(items), docs.filter);
+    const list = document.querySelector('#docs-list');
+    const empty = '<div class="empty-state" data-testid="docs-filter-empty"><b>' + esc(t('docs.home_empty')) + '</b><button type="button" class="link-btn" data-docs-filter="reset">' + esc(t('docs.home_clear')) + '</button></div>'; // i18n-ignore
+    list.innerHTML = notice || (docs.items.length && !items.length ? empty : itemsHtml(items, docs.projectId, project, docs.sort, { filter: docs.filter, pinned: window.DocsNewItem?.pinned?.() }));
+    const box = document.querySelector('#docs-intents');
+    if (box) box.innerHTML = intentsHtml(search(docs.intents, docs.query, docs.kind), docs.projectId);
+    restorePosition(position);
   }
 
   // the filters with their counts (DocModel.filterCounts), the chosen one pressed
@@ -243,12 +317,15 @@
   // composer's run writes, the first card
   function itemsHtml(items, projectId, project = null, sort = 'oldest', { filter = 'all', pinned = '' } = {}) {
     if (!projectId) return noProject();
-    if (!items.length) return `<div class="empty-state" data-testid="docs-empty"><b>${t('docs.no_item_yet')}</b><p class="muted">${t('docs.start_with_new_item')}</p></div>`;
-    const sorted = sort === 'date' ? [...items].sort(byDate) : [...items];
-    const ordered = sorted.sort((a, b) => Number(b.item === pinned) - Number(a.item === pinned) || Number(isDone(a)) - Number(isDone(b)));
+    if (!items.length) return `<div class="empty-state" data-testid="docs-empty"><b>${t('docs.no_item_yet')}</b><p class="muted">${t('docs.home_first')}</p></div>`;
+    const sorted = [...items].sort(sort === 'title' ? (a, b) => (a.title || itemLabel(a.item)).localeCompare(b.title || itemLabel(b.item), uiLocale())
+      : sort === 'date' ? byDate : (a, b) => Number(isDone(a)) - Number(isDone(b)) || byDate(b, a));
+    const ordered = sort === 'date' ? sorted.sort((a, b) => Number(b.item === pinned) - Number(a.item === pinned) || Number(isDone(a)) - Number(isDone(b))) : sorted;
     const shown = filter === 'all' ? ordered : ordered.filter((it) => window.DocModel.itemState(it).filter === filter);
-    if (!shown.length) return `<div class="empty-state" data-testid="docs-filter-empty"><b>${t('docs.filter_empty')}</b><p class="muted">${t('docs.filter_empty_help')}</p></div>`;
-    return shown.map((it) => cardHtml(it, project)).join('');
+    if (!shown.length) return `<div class="empty-state" data-testid="docs-filter-empty"><b>${t(filter === 'paused' ? 'docs.filter_empty_paused' : 'docs.filter_empty')}</b><p class="muted">${t('docs.filter_empty_help')}</p></div>`;
+    return '<div class="docs-row-head" aria-hidden="true"><span>' + esc(t('docs.home_doc')) + '</span><span>' + esc(t('docs.home_type_head')) // i18n-ignore
+      + '</span><span>' + esc(t('docs.home_state')) + '</span><span>' + esc(t('docs.home_created')) + '</span></div>' // i18n-ignore
+      + shown.map((it) => cardHtml(it, project)).join('');
   }
 
   // #308 the name a repository is known by: the last segment of its slug or URL, without .git (OnboardingModel)
@@ -308,22 +385,50 @@
   // the app's (Select.markup), its options passed as markup to keep their ids and test ids
   function sortHtml(sort = 'oldest') {
     const option = (value, id, label) => `<option value="${value}" id="${id}" data-testid="${id}" data-docs-sort="${value}"${sort === value ? ' selected' : ''}>${esc(label)}</option>`;
-    const options = option('oldest', 'docs-sort-oldest', t('docs.sort_oldest_first'))
+    const options = option('title', 'docs-sort-title', t('docs.home_title_order')) + option('oldest', 'docs-sort-oldest', t('docs.sort_oldest_first'))
       + option('date', 'docs-sort-date', t('docs.sort_newest_first'));
     return `
             <label class="docs-sort muted small">${t('docs.sort')}
               ${Select.markup(`id="docs-sort" data-testid="docs-sort" aria-label="${esc(t('docs.sort'))}"`, options)}
             </label>`;
   }
-  // the list's bar: the tabs and the Items' order
-  const listBarHtml = (sort) => `<div class="row docs-list-bar">${tabsHtml()}${sortHtml(sort)}</div>`;
+  function listBarHtml(sort) {
+    const types = [ ['intent', t('docs.read_stages_intent')], ['rfc', 'RFC'], ['prd', 'PRD'] ];
+    const type = Select.markup(`id="docs-type" aria-label="${esc(t('docs.home_type'))}"`, `<option value="">${esc(t('docs.home_type_all'))}</option>`
+      + types.map(([key, label]) => `<option value="${key}">${esc(label)}</option>`).join(''));
+    return `<div class="row docs-list-bar">
+      <label class="docs-search">${window.Icons.icon('search')}<input type="search" id="docs-search" data-testid="docs-search" placeholder="${esc(t('docs.home_search'))}" aria-label="${esc(t('docs.home_search'))}"/></label>
+      ${type}${sortHtml(sort)}
+      <details id="docs-list-more"><summary class="btn btn-icon ghost" aria-label="${esc(t('docs.home_more'))}">${window.Icons.icon('more')}</summary>${tabsHtml()}</details>
+    </div>`;
+  }
+
+  function bindHome(docs, render) {
+    const q = document.querySelector('#docs-search');
+    const kind = document.querySelector('#docs-type');
+    if (q) q.oninput = () => { docs.query = q.value; render(); };
+    if (kind) kind.onchange = () => { docs.kind = kind.value; render(); };
+    bindSort((sort) => { docs.sort = sort; render(); });
+    document.querySelector('#docs-list-area')?.addEventListener('click', (e) => {
+      const f = e.target.closest?.('[data-docs-filter]')?.dataset?.docsFilter || e.target?.dataset?.docsFilter;
+      if (!f) return;
+      if (f === 'reset') {
+        docs.query = q.value = '';
+        docs.kind = kind.value = '';
+        kind.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      docs.filter = FILTERS.includes(f) ? f : 'all';
+      render();
+      document.querySelector('[data-docs-filter="' + docs.filter + '"]')?.focus?.({ preventScroll: true });
+    });
+  }
 
   // #182 wires the order's select (its change, or a click on an option's data-docs-sort) to onSort(sort),
   // the select kept on the chosen value: 'date' (newest first) or 'oldest'
   function bindSort(onSort) {
     const select = document.querySelector('#docs-sort');
     const set = (value) => {
-      const sort = value === 'date' ? 'date' : 'oldest';
+      const sort = ['date', 'title'].includes(value) ? value : 'oldest';
       if (select && select.value !== sort) select.value = sort;
       onSort(sort);
     };
@@ -354,6 +459,8 @@
     acceptedStatus,
     actionDoc,
     applyView,
+    bindHome,
+    renderHome,
     bindSort,
     cardHtml,
     docFile,
@@ -367,7 +474,10 @@
     itemsHtml,
     legendHtml,
     listBarHtml,
+    listPosition,
+    restorePosition,
     missingRepoHtml,
+    newsHtml,
     repoName,
     runOf,
     signedOff,
@@ -377,5 +487,6 @@
     stepOfDoc,
     tabsHtml,
     trackHtml,
+    unpublishedHtml,
   };
 })();

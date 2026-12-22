@@ -13,7 +13,8 @@
 //       push false → status 'waiting', nothing pushed, the message says the commit waits for the owner's push;
 //       a finding of the content check → status 'blocked', nothing pushed, `findings` listed and the message names
 //         the file (and line). The check covers `files` and every file changed by the commits of <base> origin
-//         does not have yet, read from those commits (the base may not be checked out in repoDir);
+//         does not have yet, read from those commits (the base may not be checked out in repoDir), and #796 every
+//         line those commits add (docs-publish-history-796.test.js);
 //       a push the remote refuses ([remote rejected], e.g. a pre-receive hook) → status 'rejected', `reason` the
 //         remote's words, never described as a non-fast-forward;
 //       a non-fast-forward (origin ahead) → status 'rejected', pushed false, `reason` says why, the commit kept local;

@@ -30,6 +30,7 @@ const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
 // the tools by the name their card reads, gitleaks included (#49): features/support/tools.js
+const { railArea } = require('../support/area-menu');
 const { cliId } = require('../support/tools');
 // a step by the name its pill reads; any other name is a slug of its own (a step that must not exist)
 const STEP_SLUG = { 'Connect your AIs': 'agents', 'Version control': 'versioning', 'First project': 'first-project' };
@@ -190,18 +191,12 @@ When('I skip the Setup and confirm', async ({ e2e }) => {
   }
   await expect(stepItem(page, 'First project')).toHaveAttribute('aria-current', 'step');
   if (walked) {
-    // arriving on First project with no project opens the wizard over the Setup: wait for it, then close it
-    const wizard = page.getByTestId('project-wizard');
-    await wizard.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
-    if (await wizard.isVisible()) {
-      await wizard.getByTestId('wizard-close').click();
-      const ask = page.getByTestId('confirm-modal');
-      await expect.poll(async () => (await ask.isVisible()) || !(await wizard.isVisible())).toBe(true);
-      if (await ask.isVisible()) {
-        await ask.getByRole('button').filter({ hasNotText: /^\s*Cancel\s*$/ }).last().click();
-        await expect(ask).toBeHidden();
-      }
-      await expect(wizard).toBeHidden();
+    // arriving on First project with no project opens the import over the Setup (#607): wait for it, then leave it
+    const importScreen = page.getByTestId('project-import').filter({ visible: true });
+    await importScreen.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    if (await importScreen.isVisible()) {
+      await importScreen.getByTestId('import-back').click();
+      await expect(importScreen).toBeHidden();
     }
   }
   await expect(setup(page).getByTestId('setup-skip')).toBeVisible();
@@ -221,7 +216,7 @@ When('I skip the Setup and confirm', async ({ e2e }) => {
 // stays away for a moment once Home is there (the Setup opens after the window's start-up checks)
 Then('the first-run Setup is not shown', async ({ e2e }) => {
   const page = e2e.window;
-  await expect(page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(railArea(page, 'Home')).toBeVisible({ timeout: 30000 });
   for (let i = 0; i < 4; i++) {
     await expect(setup(page)).toBeHidden();
     await page.waitForTimeout(500);

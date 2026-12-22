@@ -1,5 +1,5 @@
 // Steps of fronts/ai/features/oracle.feature (#208): the Oracle's panel (docked on Home, the Dashboard before
-// #254, a drawer elsewhere; opened by the header's Oracle button since #254) in a narrow window: the app never shifts sideways, the panel's header stays readable.
+// #254, a drawer elsewhere; opened by the sidebar's Oracle button) in a narrow window: the app never shifts sideways, the panel's header stays readable.
 // #244: a routine wake-up is a code-only notice, the daily budget counts each turn's own cost (not
 // Claude's cumulative session cost), the status shows the model and a fresh or resumed session.
 // #184: the Oracle's memory is seeded with the owner's standing decisions, edited and saved by the
@@ -10,12 +10,13 @@ const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
+const { rail } = require('../../../../features/support/area-menu');
 const { runTabRow, runScreenStatus } = require('../../../../features/support/run-screen');
 
 // the Oracle's panel in view: the Dashboard's dock or the drawer (a closed drawer is aria-hidden and
 // the dock of a hidden Dashboard is not rendered, so only the open one matches)
 const oraclePanel = (page) => page.getByRole('complementary', { name: 'Oracle', exact: true });
-const HEADER_BUTTONS = ['Night watch', 'Memory', 'New session'];
+const HEADER_BUTTONS = ['Night watch', 'Memory'];
 
 const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
@@ -27,12 +28,14 @@ When('I open the Oracle', async ({ e2e }) => {
     await backdrop.click({ position: { x: 5, y: 5 } });
     await expect(backdrop).toBeHidden();
   }
-  // #254: the Oracle's button is in the header, top right (no longer a sidebar entry)
-  await page.getByRole('banner').getByRole('button', { name: /^Oracle(\s+\d+)?$/ }).click();
+  const sidebar = page.getByTestId('sidebar-oracle');
+  const rail = page.getByTestId('rail-oracle');
+  await sidebar.or(rail).filter({ visible: true }).click();
   const panel = oraclePanel(page);
   await expect(panel).toBeVisible();
-  // opening it focuses its question box: the moment a focus scroll would shift the page
-  await expect(panel.getByRole('textbox')).toBeFocused();
+  await expect(panel.getByTestId('oracle-activity')).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByTestId('oracle-conversation').click();
+  await expect(panel.getByTestId('agent-chat-input')).toBeVisible();
 });
 
 When('I open the Oracle\'s {string} form', async ({ e2e }, button) => {
@@ -50,7 +53,7 @@ Then('the page has not scrolled sideways and the sidebar is visible', async ({ e
     return boxes.filter(Boolean).map((el) => ({ el: el.className || el.tagName, left: el.scrollLeft })).filter((x) => x.left !== 0);
   });
   expect.soft(shifted, 'boxes scrolled sideways').toEqual([]);
-  const sidebar = e2e.window.getByRole('navigation');
+  const sidebar = rail(e2e.window); // #622: the bar of areas, at the window's left edge
   await expect.soft(sidebar, 'the sidebar').toBeInViewport();
   const box = await sidebar.boundingBox();
   expect.soft(box?.x, 'the sidebar\'s left edge').toBeGreaterThanOrEqual(0);
@@ -104,15 +107,19 @@ When('I stop the run', async ({ e2e }) => {
 
 Then('the Oracle shows a notice for the run with the status {string} and its cost', async ({ e2e, $testInfo }, status) => {
   $testInfo.setTimeout($testInfo.timeout + WAKE_TIMEOUT);
-  const notice = oraclePanel(e2e.window).getByTestId('oracle-run-notice').filter({ hasText: e2e.stoppedRunId });
+  const panel = oraclePanel(e2e.window);
+  await panel.getByTestId('oracle-activity').click();
+  const notice = panel.getByTestId('oracle-run-notice').and(panel.locator(`[data-run="${e2e.stoppedRunId}"]`));
   await expect(notice).toBeVisible({ timeout: WAKE_TIMEOUT });
-  await expect(notice).toContainText(status);
+  await expect(notice).toContainText(new RegExp(status, 'i'));
   await expect(notice).toContainText(/\$\d+\.\d{2}/);
 });
 
 // a fresh workspace's chat holds no other turn: any simulated answer would be the wake-up's model turn
 Then('the Oracle did not answer the run\'s wake-up with a model turn', async ({ e2e }) => {
-  await expect(oraclePanel(e2e.window)).not.toContainText('Simulated Oracle');
+  const panel = oraclePanel(e2e.window);
+  await panel.getByTestId('oracle-conversation').click();
+  await expect(panel).not.toContainText('Simulated Oracle');
 });
 
 // <workspace>/oracle/usage.jsonl: one line per turn, as packages/engine/domains/oracle/oracle.js recordUsage writes them, with the
@@ -135,7 +142,7 @@ Then('the Oracle is not paused by budget', async ({ e2e }) => {
 });
 
 Then('the Oracle\'s footer shows {string}', async ({ e2e }, text) => {
-  await expect(oraclePanel(e2e.window)).toContainText(text);
+  await expect(oraclePanel(e2e.window).getByText(text, { exact: true })).toBeVisible();
 });
 
 When('I ask the Oracle {string}', async ({ e2e }, question) => {
@@ -150,35 +157,30 @@ When('I ask the Oracle {string}', async ({ e2e }, question) => {
 
 // the model ("Opus 5.5"), or the session: "fresh" (the last turn started a new session) or "resumed"
 // (it went on with the session); one definition for both (#220, the suite's step budget)
-const ORACLE_STATUS = { model: 'oracle-model', session: 'oracle-session-mode' };
 Then('the Oracle\'s status shows the {word} {string}', async ({ e2e }, part, value) => {
-  expect(ORACLE_STATUS, `a part of the Oracle's status: ${Object.keys(ORACLE_STATUS).join(', ')}`).toHaveProperty(part);
-  await expect(oraclePanel(e2e.window).getByTestId(ORACLE_STATUS[part])).toContainText(value, { timeout: 30000 });
+  const model = oraclePanel(e2e.window).getByTestId('oracle-model');
+  expect(['model', 'session']).toContain(part);
+  if (part === 'session') {
+    await expect.poll(() => model.getAttribute('title'), { timeout: 30000 }).toContain(value);
+  } else {
+    await expect(model).toContainText(value, { timeout: 30000 });
+  }
 });
 
 // ---- #416 ------------------------------------------------------------------------------------------
-// The question box's visible label (its accessible name), its keyboard hint as a line below it
-// (data-testid="oracle-question-hint", NEW) rather than in its placeholder, the suggested questions as
-// buttons (data-testid="oracle-suggestion"), and a finished run told as a sentence naming its issue
+// The question box keeps its accessible label and carries the keyboard hint in a tooltip.
+// Suggestions are buttons, and an update links a finished run by its issue.
 // (data-testid="oracle-run-event", NEW; key and title as a link), runs that finish together in one.
 // Budget (e2e-suites.json, agents-and-oracle-oracle): +1 scenario (the runs of issues finishing), +5 step
 // definitions: these 3 (no step of the suite reads the question box, the suggestions or a run message) and
 // app.steps.js "the demo roadmap holds only one stage…" and local-backlog-simulation.steps.js "I run stage
 // {int} of the roadmap as a simulation", reused, new to the suite.
 
-Then('the Oracle\'s question box is labelled {string}, with the hint {string} below it, not in its placeholder', async ({ e2e }, label, hint) => {
+Then('the Oracle\'s question box is labelled {string} and its tooltip includes {string}', async ({ e2e }, label, hint) => {
   const panel = oraclePanel(e2e.window);
   const box = panel.getByRole('textbox', { name: label, exact: true });
   await expect(box).toBeVisible();
-  // a visible label, not only an aria-label
-  await expect(panel.getByText(label, { exact: true })).toBeVisible();
-  const line = panel.getByTestId('oracle-question-hint');
-  await expect(line).toBeVisible();
-  await expect(line).toContainText(hint);
-  const b = await box.boundingBox();
-  const h = await line.boundingBox();
-  expect(h.y, 'the hint is below the question box').toBeGreaterThanOrEqual(b.y + b.height - 1);
-  expect(await box.getAttribute('placeholder') || '', 'the placeholder holds no keyboard hint').not.toMatch(/Enter/);
+  await expect.poll(() => box.getAttribute('title')).toContain(hint);
 });
 
 Then('the Oracle starts the conversation with the suggested question {string} as a button', async ({ e2e }, question) => {
@@ -192,7 +194,9 @@ Then('the Oracle starts the conversation with the suggested question {string} as
 const RUNS_TIMEOUT = 300000;
 Then('the Oracle tells in one message {string}, linking {string} and {string}', async ({ e2e, $testInfo }, sentence, first, second) => {
   $testInfo.setTimeout($testInfo.timeout + RUNS_TIMEOUT + WAKE_TIMEOUT);
-  const events = oraclePanel(e2e.window).getByTestId('oracle-run-event');
+  const panel = oraclePanel(e2e.window);
+  await panel.getByTestId('oracle-activity').click();
+  const events = panel.getByTestId('oracle-run-event');
   const message = events.filter({ hasText: sentence });
   await expect(message).toHaveCount(1, { timeout: RUNS_TIMEOUT + WAKE_TIMEOUT });
   for (const issue of [first, second]) {

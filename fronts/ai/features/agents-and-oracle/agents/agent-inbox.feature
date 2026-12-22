@@ -57,8 +57,8 @@ Feature: Agent inboxes
     And the request in the Product Owner's drawer shows its result naming the issue "Export the run log as CSV"
     And the request in the Product Owner's drawer shows the cost "US$ 0"
     When I open the Oracle
-    Then the Oracle's chat shows its request "roadmap.add" sent to the "Product Owner"
-    And the Oracle's chat offers no "Do it" button
+    Then Oracle Updates shows the request "roadmap.add" sent to the "Product Owner"
+    And Oracle Updates offers no "Do it" button
 
   @issue-241
   Scenario: A run retry the Oracle routes to the Supervisor waits for the owner's click in the Supervisor chat, not in the Oracle's
@@ -70,8 +70,8 @@ Feature: Agent inboxes
     And the request in the Supervisor chat shows "It stopped on a flaky test"
     And the request in the Supervisor chat offers "Do it" and "Dismiss"
     When I open the Oracle
-    Then the Oracle's chat shows its request "run.retry" sent to the "Supervisor"
-    And the Oracle's chat offers no "Do it" button
+    Then Oracle Updates shows the request "run.retry" sent to the "Supervisor"
+    And Oracle Updates offers no "Do it" button
 
   # release lane (#220): out of @quarantine, run with CRAFTORIO_E2E_SLOW=1 (release, night); rewritten:
   # the feature run stops at a human gate only in the "Validated" mode

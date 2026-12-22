@@ -14,7 +14,14 @@
 const fs = require('fs');
 const path = require('path');
 const { render } = require('./templates');
-const { isUnder } = require('../worktree');
+const {
+  canonicalPath,
+  isUnder,
+} = require('../worktree');
+const {
+  publishProposals,
+  releaseRetrospective,
+} = require('../../domains/agents/learnings-inbox');
 const Language = require('@craftorio/shared/language');
 
 // ---------------------------------------------------------------------------
@@ -62,13 +69,24 @@ const NEEDS_HUMAN_SCHEMA = {
   },
 };
 
+// #1128: a step that declares `delegation` may ask for it: `delegate` (the hand-off it supports, an enum the
+// engine reads, never an option id) and the files involved. The engine offers its own choice for it.
+const NEEDS_DELEGATION_SCHEMA = {
+  ...NEEDS_HUMAN_SCHEMA,
+  properties: {
+    ...NEEDS_HUMAN_SCHEMA.properties,
+    delegate: { type: 'string', enum: ['test_writer'], description: 'A fix in a file you may not edit (e.g. e2e-suites.json): the test writer does it.' },
+    paths: { type: 'array', items: { type: 'string' } },
+  },
+};
+
 // The schema one agent of a step answers with (#387): the step's `output_schema`, extended for a
 // fan-out agent by `agent_output_schema: { <agent>: { properties, required } }` (its properties
 // added, its required fields appended). The ui_reviewer of code_review adds its per-screen lines.
 // #567: a step with `ask_human: true` also offers `needs_human` (never required).
 function stepOutputSchema(step, agentName) {
   const base = step?.ask_human && step.output_schema
-    ? { ...step.output_schema, properties: { ...(step.output_schema.properties || {}), needs_human: NEEDS_HUMAN_SCHEMA } }
+    ? { ...step.output_schema, properties: { ...(step.output_schema.properties || {}), needs_human: step.delegation ? NEEDS_DELEGATION_SCHEMA : NEEDS_HUMAN_SCHEMA } }
     : step?.output_schema;
   const extra = agentName ? step?.agent_output_schema?.[agentName] : null;
   if (!base || !extra) return base;
@@ -226,7 +244,7 @@ const methods = {
       if (!rel) continue;
       const content = typeof t === 'object' && t.content != null ? render(t.content, { ...scope, output }) : text;
       const file = path.resolve(this.runDir, rel);
-      if (!this.saveAsAllowed(file)) {
+      if (!this.saveAsAllowed(file) && !this.retrospectiveReportAllowed?.(step, file)) {
         const reason = `save_as refused: ${file} is outside the run folder, the run's worktree and the project folder`;
         this.emitEvent('log', { level: 'error', step_id: step.id, message: reason });
         throw new Error(`Step "${step.id}": ${reason}`);
@@ -234,6 +252,50 @@ const methods = {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, String(content ?? ''));
       this.emitEvent('file.saved', { step_id: step.id, agent: scope.agent, path: file });
+    }
+  },
+
+  retrospectiveReportAllowed(step, file) {
+    if (this.wf.metadata?.name !== 'retrospective' || step.id !== 'analyze') return false;
+    const id = this.ctx.inputs.run_id;
+    if (typeof id !== 'string' || !/^[\w-]+$/.test(id) || this.wf.inputs?.run_id?.type !== 'run') return false;
+    const runsDir = path.dirname(this.runDir);
+    const source = path.join(runsDir, id);
+    const events = path.join(source, 'events.jsonl');
+    return file === path.join(source, 'retrospective.md') &&
+      canonicalPath(source) === path.join(canonicalPath(runsDir), id) &&
+      isUnder(source, file) && isUnder(source, events) &&
+      !!fs.lstatSync(events, { throwIfNoEntry: false })?.isFile() &&
+      !fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink();
+  },
+
+  setupRetrospective(trigger, admit, recover) {
+    const source = trigger || recover?.events?.find((e) => e.type === 'workflow.started')?.retrospective_trigger;
+    this.retrospectiveDispatched = !!recover?.events?.some((e) => e.type === 'retrospective.dispatched');
+    this.admitRetrospective = admit;
+    this.ctx.automatic_retrospective = !!source;
+    this.ctx.retrospective_max_requests = source ? 1 : '';
+    if (!source) this.setupSupervisor();
+    return source;
+  },
+
+
+  finishRetrospective(status, outputs) {
+    if (this.wf.metadata?.name !== 'retrospective' || (!this.retrospectiveTrigger && !Array.isArray(outputs?.proposals))) return;
+    const runId = this.ctx.inputs.run_id;
+    const trigger = this.retrospectiveTrigger || {
+      kind: 'manual', workflow: 'retrospective', step: 'analyze', runId, focus: this.ctx.inputs.focus || '',
+    };
+    const proposals = status === 'success' && Array.isArray(outputs?.proposals) ?
+      outputs.proposals.filter((item) => item?.evidence?.runId === runId) : [];
+    // #785: an answer cut by the output limit twice: what the agent wrote goes to the inbox as partial
+    const partial = status !== 'success' && typeof this.retrospectivePartial === 'string' ? this.retrospectivePartial : '';
+    try {
+      const root = path.dirname(this.ctx.runs_dir);
+      if (this.retrospectiveTrigger && !this.retrospectiveDispatched) releaseRetrospective(root, trigger);
+      else publishProposals(root, path.basename(this.runDir), { trigger, proposals, ...(partial ? { partial } : {}) });
+    } catch (error) {
+      this.emitEvent('log', { level: 'error', message: `Learnings inbox: ${error.message}` });
     }
   },
 

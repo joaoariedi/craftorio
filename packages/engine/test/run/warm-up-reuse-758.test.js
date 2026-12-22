@@ -229,8 +229,9 @@ test('#758: the code-mapping skill has a reuse section, per issue, that searches
   const section = next === -1 ? text.slice(start) : text.slice(start, start + m[0].length + next);
   assert.match(section, /per issue|each issue/i);
   assert.match(section, /line/i);
-  assert.match(section, /packages\/shared/);
-  assert.match(section, /packages\/ui-kit/);
+  // #580: the project's shared modules and UI kit, never this repository's package paths
+  assert.match(section, /shared modules/);
+  assert.match(section, /UI kit/i);
   assert.match(section, /expected files/i);
   assert.match(section, /30 lines/);
   assert.match(text, /`reuse`/, 'the answer names the reuse field');

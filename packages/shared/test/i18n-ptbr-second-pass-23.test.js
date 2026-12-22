@@ -15,7 +15,8 @@ const I18n = require('../i18n.js');
 
 const catalog = (lang) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'i18n', `${lang}.json`), 'utf8'));
 const textsOf = (value) => (value && typeof value === 'object' ? Object.values(value) : [value]).map(String);
-const keysSaying = (cat, re, scope = () => true) => Object.keys(cat).filter((k) => scope(k) && textsOf(cat[k]).some((s) => re.test(s)));
+// the check command's i18n-catalogs rule asserts the same words (#654)
+const { keysSaying } = require('../../../scripts/i18n-catalogs');
 
 test('#23 pt-BR: no onboarding text (wizard, Next steps) says "Inbox": it is "Caixa de entrada"', () => {
   const pt = catalog('pt-BR');

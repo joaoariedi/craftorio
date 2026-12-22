@@ -53,6 +53,8 @@ const stepStarted = (at, id, visit = 1) => [at, 'step.started', { step_id: id, v
 const stepFinished = (at, id, visit = 1) => [at, 'step.finished', { step_id: id, visit, output: { text: 'done' } }];
 const asked = (at, id) => [at, 'approval.requested', { approval_id: id, step_id: 'test_failed', message: 'The tests failed. Continue?' }];
 const answered = (at, id, waitMs) => [at, 'approval.resolved', { approval_id: id, step_id: 'test_failed', approved: true, by: 'user', wait_ms: waitMs }];
+// #644: the agent was still working when the app died (its stream's last event): the time after a log's last event is the engine off
+const working = (at) => [at, 'log', { level: 'info', message: 'the agent works' }];
 
 // the run rebuilt from `events` at `now` (ms after T0), as the app does after a restart
 function recovered(t, events, now) {
@@ -124,7 +126,7 @@ const TWO_ANSWERED_GATES = () => log([
   stepStarted(H, 'test_failed'), asked(H, 'a1'), answered(6 * H, 'a1', 5 * H), stepFinished(6 * H, 'test_failed'),
   stepStarted(6 * H, 'develop', 2), stepFinished(8 * H, 'develop', 2),
   stepStarted(8 * H, 'test_failed', 2), asked(8 * H, 'a2'), answered(13 * H, 'a2', 5 * H), stepFinished(13 * H, 'test_failed', 2),
-  stepStarted(13 * H, 'develop', 3),
+  stepStarted(13 * H, 'develop', 3), working(15 * H),
 ]);
 
 test('#10 a run recovered after two answered gates (10h waited) does not count them as work', (t) => {
@@ -169,7 +171,7 @@ test('#10 the release run of the issue: 67 min at regression_failed, then Ship o
 });
 
 test('#10 a run recovered with no gate in its log is unchanged: 7h of work passes, 9h is over the limit with no gate time', (t) => {
-  const events = log([started(), stepStarted(0, 'develop')]);
+  const events = log([started(), stepStarted(0, 'develop'), working(7 * H)]);
   const { run, emitted } = recovered(t, events, 7 * H);
   assert.doesNotThrow(() => run.checkLimits());
   assert.equal(run.timingSummary().gate_wait_ms, 0);
@@ -185,7 +187,7 @@ test('#10 a gate withdrawn before the recovery stops counting at its withdrawal'
   const events = log([
     started(), stepStarted(0, 'develop'), stepFinished(H, 'develop'), stepStarted(H, 'test_failed'), asked(H, 'a1'),
     [4 * H, 'approval.resolved', { approval_id: 'a1', withdrawn: true, by: 'check', reason: 'closed: merged by another run' }],
-    stepStarted(4 * H, 'develop', 2),
+    stepStarted(4 * H, 'develop', 2), working(10 * H),
   ]);
   const { run } = recovered(t, events, 10 * H);
   assert.doesNotThrow(() => run.checkLimits(), 'worked 7h of 8h, 3h at the withdrawn gate');
@@ -220,7 +222,7 @@ const RECOVERED_ONCE = () => [
 ];
 
 test('#10 a second recovery replays the first one\'s gate time once: the work past the limit stops the run with the same gate time', (t) => {
-  const { run, emitted } = recovered(t, log(RECOVERED_ONCE()), 19 * H + M);
+  const { run, emitted } = recovered(t, log([...RECOVERED_ONCE(), working(19 * H + M)]), 19 * H + M);
   assert.doesNotThrow(() => run.checkLimits(), 'worked 7h, 12h01 at the gate');
   assert.deepEqual(run.timingSummary().gates.test_failed, { waits: 1, wait_ms: 12 * H + M });
   work(t, 2 * H);

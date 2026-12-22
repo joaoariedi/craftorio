@@ -41,16 +41,19 @@
 // the base too, is a failure outside the change with its reason; one that hangs only on the branch is
 // classified like any failure. The failures of the files that had finished are kept. Without the
 // still-running files (or a command that cannot take files) it stays one "(the whole suite)" failure.
-// Flaky under load (#146, suite-flaky.js): a failed file that passes alone moves from `failures` to `flaky`.
+// Flaky under load (#146, suite-flaky.js): a failed file that passes alone moves from `failures` to `flaky`;
+// #697: never one the change touches, and recorded in the project's list (`flakyList`, flaky-tests.js; `now`: the clock).
 // In or outside the change (#396): every counted failure gets `class` (in the change | outside the
-// change) and `class_reason` from the import graph (affected-tests.js classifyFailures, changedFiles();
+// change) and `class_reason` (suite-classes.js) from the import graph (affected-tests.js classifyFailures, changedFiles();
 // without changedFiles, no class); `in_change` / `outside_change` count them, for a workflow's policy
-// on a suite red only outside the change.
+// on a suite red only outside the change. #619: in an E2E round (stepId e2e, stable_e2e…) a failure the
+// base check left is in the change: a scenario imports no production code, the graph cannot place it.
 // Output: { kind: 'suite', status: pass | fail | blocked | not_run (#71, suite-no-command.js), round, command, log, exit_code, duration_ms,
 // timed_out, timeout_ms, running, alone, failures, flaky, preexisting, preexisting_failures, base_check,
-// in_change, outside_change, reason, message, slot_waited_ms (#610: the wait for the machine's suite slot, when 1 s or
+// in_change, outside_change, cannot_tell (#684: of in_change, the failures whose class could not be told), reason, message, slot_waited_ms (#610: the wait for the machine's suite slot, when 1 s or
 // more) }; `no_command: true` on a `not_run` with test files but
-// no command found (#81). `blocked`: the suite could not run (no worktree, a folder git cannot list,
+// no command found (#81), `no_test_ran: true` on one whose command ran no test or whose selection is empty (#578:
+// a pass means that tests ran; a runner whose counts are not read says "not counted"). `blocked`: the suite could not run (no worktree, a folder git cannot list,
 // the command not found, or #400 the shell refused the command line: the log's last
 // line is a refusal of SHELL_REFUSALS and the log holds no test result, reason quoting that line).
 // It never throws and never calls the supervisor: the transitions route the result (back to the test
@@ -59,7 +62,8 @@
 // default pass) is pass | fail | preexisting (only the run's pre-existing failures fail: a pass) |
 // base (the failures fail on the simulated base too: a pass) | mixed (2 failures, one on the base:
 // a fail with 1 failure) | outside (#396: a failure in test/simulated-outside.test.js, outside the
-// change, passing on the simulated base: a fail) | blocked | not_run, and a simulated log is written. A
+// change, passing on the simulated base: a fail) | flaky (#697: a known flaky test of test/simulated-flaky.test.js
+// that passes alone, "4th time this week": a pass) | blocked | not_run, and a simulated log is written. A
 // simulated failure is in the change, except those of test/simulated-outside.test.js.
 // `isFullSuiteCommand` tells the engine an agent started the whole suite itself (a warn, #177).
 // Affected tests (#212): with `files`, only those test files run (`scope: files`, the step's
@@ -79,7 +83,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { classifyFailures, IN_CHANGE, OUTSIDE_CHANGE } = require('./affected-tests');
+const { OUTSIDE_CHANGE } = require('./affected-tests');
+const { classesNote, classifyOutput, MOCK_OUTSIDE_FILE } = require('./suite-classes'); // #396, #619, #684: its own module
 const { filteredCommand, singleFilesMessage } = require('./filtered-command'); // #218: its own module
 const { parseAgentReport } = require('./agent-test-report');
 const { childEnv: allowlistedEnv } = require('./child-env');
@@ -94,19 +99,32 @@ const {
   writeFileList,
 } = require('./suite-command-line');
 const { saveCoverage } = require('../domains/evidence/coverage-summary');
-const { parseCounts } = require('./suite-counts');
+const {
+  countsNote,
+  parseCounts,
+  ranNoTest,
+} = require('./suite-counts');
 const { clean, fileOf } = require('./output-lines');
 const {
   ERROR_LINES,
+  failuresIn,
   parseFailures,
   sameTest,
 } = require('./suite-failures'); // #109
 const { suiteSlotRun } = require('./suite-slot');
-const { noTests, notRunMessage, suiteWithoutCommand } = require('./suite-no-command'); // #71
+// #71, #578
+const {
+  noTestRan,
+  noTests,
+  noTestSelected,
+  notRunMessage,
+  suiteWithoutCommand,
+} = require('./suite-no-command');
 const { excusedOnBase } = require('./suite-last-green');
 const { environmentFailure } = require('./suite-environment'); // #232: blockedScripts → failure_kind 'environment'
-const { aloneCommand, flakyLines, flakyNote, rerunFailedAlone } = require('./suite-flaky'); // #146
+const { MOCK_FLAKY_FILE, aloneCommand, flakyLines, flakyNote, mockFlaky, rerunFailedAlone } = require('./suite-flaky'); // #146, #697
 const { plural } = require('./suite-text');
+const { writeJson } = require('./json-file'); // written whole then renamed (#697: flaky-tests.js too)
 const { MAX_TEST_TIMEOUT_MS } = require('./test-timeouts');
 const { failMessage, limitLabel, markNoFailedTest, minutes, roundLimits, STALL_MS, stoppedError, takeRound, treeMoved } = require('./suite-stall'); // #570
 const { runCommand, runningTestFiles } = require('./suite-run-command'); // #570: its own module
@@ -133,7 +151,6 @@ const TIMEOUT_FACTOR = 3;
 const BACKSTOP_MARGIN_MS = 2 * 60e3;
 const HISTORY = 10;
 const MOCK_BASE_FILE = 'test/simulated-base.test.js';
-const MOCK_OUTSIDE_FILE = 'test/simulated-outside.test.js';
 const SELECTION_LINES = 20;
 // #571: a selected round says what it left out: "1 of the 10 test files" (total: the suite's test files,
 // affected-tests.js), or "1 test file" when the total is unknown or the selection is all of it
@@ -259,6 +276,7 @@ function mockSuite(result, preexisting) {
   if (result === 'outside') {
     return { code: 1, text: `✖ failing tests:\n\ntest at ${MOCK_OUTSIDE_FILE}:9:3\n✖ simulated failure outside the change (2.2ms)\n  AssertionError [ERR_ASSERTION]: a flaky test the change does not reach\n\nℹ pass 41\nℹ fail 1\n` };
   }
+  if (result === 'flaky') return { code: 1, text: `✖ failing tests:\n\ntest at ${MOCK_FLAKY_FILE}:5:3\n✖ simulated flaky test (4.0ms)\n  Error: timed out under load\n\nℹ pass 41\nℹ fail 1\n` };
   if (result === 'mixed') {
     return { code: 1, text: `✖ failing tests:\n\ntest at test/simulated.test.js:12:3\n✖ simulated failing test (3.1ms)\n  AssertionError [ERR_ASSERTION]: simulated failure\n\n${onBase}\nℹ pass 40\nℹ fail 2\n` };
   }
@@ -280,13 +298,6 @@ function suiteTimeout(durations, fallback = SUITE_TIMEOUT_MS, min = MIN_TIMEOUT_
 
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { return {}; } };
 const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
-// written whole then renamed: another run reading it never sees half a file
-function writeJson(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
-  fs.renameSync(tmp, file);
-}
 
 // history: { file, key } (cache/suite-durations.json, { <key>: [ms, ...] }, the last HISTORY runs)
 const suiteDurations = (history) => (history?.file && history.key ? readJson(history.file)[history.key] || [] : []);
@@ -299,10 +310,22 @@ function recordDuration(history, ms) {
   } catch { /* a cache: the next run measures again */ }
 }
 
-// Why the base check cannot run `files` on its own command line, or null: the command cannot take
-// single files, or (#400) too many of them for the platform's command line.
-function baseFilesSkip(command, files, platform, cwd = null) {
-  const filtered = filteredCommand(command, files, cwd);
+// The base check's command for the `failures` of `files`: filtered to the files or, when the round greps
+// E2E scenarios (#619: `e2e_selection: changed`), to the failed scenarios' tags without `--changed`
+// (suite-flaky.js aloneCommand); null when the command takes neither.
+function baseCheckCommand(command, failures, files, cwd = null) {
+  return aloneCommand(command, failures.filter((f) => files.includes(f.file)), () => filteredCommand(command, files, cwd));
+}
+// A file's key in the base cache: with the command in a `--grep` round, which runs only some of its scenarios
+function baseCacheKey(command, failures, file) {
+  const grepped = aloneCommand(command, failures.filter((f) => f.file === file), () => null);
+  return grepped ? `${file} | ${grepped}` : file;
+}
+
+// Why the base check cannot run the `failures` of `files` on its own command line, or null: the command
+// cannot take single files, or (#400) too many of them for the platform's command line.
+function baseFilesSkip(command, failures, files, platform, cwd = null) {
+  const filtered = baseCheckCommand(command, failures, files, cwd);
   if (!filtered) return singleFilesMessage(command);
   return fitsCommandLine(filtered, platform) ? null : `${overCommandLine(files.length, platform)}: not checked on the base`;
 }
@@ -341,6 +364,9 @@ function narrowToFiles(out, { files, mock, coverage, cwd, testWorkers, platform,
 // Whether the output shows that tests ran: a passed or failed count above 0 (`pass 0` / `passed: 0` ran none), or a failure
 const testsRan = (text, cwd) => Object.values(parseCounts(text)).some((n) => n > 0) || parseFailures(text, { cwd }).length > 0;
 
+// #578: a round that ended by itself (not cut, not cancelled) without running a test
+const endedWithNoTest = (out, text, signal) => !out.timed_out && !signal?.aborted && ranNoTest(text, out.exit_code);
+
 // #400: why the shell refused the command line (its last log line) when no test ran, or null: not a failure an agent can fix.
 function shellRefusal(r, text, report, cwd) {
   if (r.code === 0 || r.timedOut || report) return null;
@@ -376,7 +402,7 @@ async function runOnBase(cmd, what, { b, info, env, timeoutMs, stallMs = STALL_M
   log('info', `suite: checking ${what} on the base (log ${info.log || logFile})`);
   const r = await run({ command: cmd, cwd: b.dir, env: checkoutEnv(env, b), timeoutMs, stallMs, signal, logFile });
   const text = readText(logFile);
-  const found = parseFailures(text, { cwd: b.dir });
+  const found = failuresIn(text, b.dir, cmd);
   if (r.stalled) info.reason = `the base run was stopped: nothing moved for ${minutes(r.idleMs || stallMs)}`;
   else if (r.timedOut) info.reason = 'the base run timed out';
   else if (r.code !== 0 && !found.length) info.reason = `the base run failed without a recognizable failure (exit ${r.code ?? '?'})`;
@@ -412,7 +438,7 @@ async function checkOnBase({ command, failures, base, mock, env, timeoutMs = nul
     return { onBase: failures.filter((f) => f.file === MOCK_BASE_FILE), info };
   }
   if (typeof base !== 'function') { info.reason = 'the run has no base checkout'; return { onBase: [], info }; }
-  info.reason = baseFilesSkip(command, files, platform, cwd);
+  info.reason = baseFilesSkip(command, failures, files, platform, cwd);
   if (info.reason) return { onBase: [], info };
   const b = await prepareBase(base, info);
   if (!b) return { onBase: [], info };
@@ -420,16 +446,17 @@ async function checkOnBase({ command, failures, base, mock, env, timeoutMs = nul
   const present = files.filter((f) => exists(b.dir, f));
   const cacheFile = baseCacheFile(cacheDir, info.commit);
   const cache = cacheFile ? readJson(cacheFile) : {};
-  info.cached = present.filter((f) => Array.isArray(cache[f]?.failing));
-  const baseFailing = info.cached.flatMap((f) => cache[f].failing.map((test) => ({ test, file: f })));
+  const key = (f) => baseCacheKey(command, failures, f);
+  info.cached = present.filter((f) => Array.isArray(cache[key(f)]?.failing));
+  const baseFailing = info.cached.flatMap((f) => cache[key(f)].failing.map((test) => ({ test, file: f })));
   const toRun = present.filter((f) => !info.cached.includes(f));
   if (toRun.length) {
-    const { r, found } = await runOnBase(filteredCommand(command, toRun, b.dir), `${toRun.length} failing test file(s)`, { ...opts, b });
+    const { r, found } = await runOnBase(baseCheckCommand(command, failures, toRun, b.dir), `${toRun.length} failing test file(s)`, { ...opts, b });
     baseFailing.push(...found);
     info.ran = toRun;
     // cached only when the base run ended and every failure it found belongs to one of its files
     if (endedOnBase(r, found) && found.every((f) => f.file && toRun.some((t) => sameFile(t, f.file)))) {
-      cacheOnBase(cacheFile, toRun, (f) => found.filter((x) => sameFile(x.file, f)).map((x) => x.test));
+      cacheOnBase(cacheFile, toRun.map(key), (k) => found.filter((x) => sameFile(x.file, toRun.find((f) => key(f) === k))).map((x) => x.test));
     }
   }
   info.status = 'done';
@@ -513,7 +540,7 @@ async function runFileAlone({ command, cmd: built = null, file, cwd, where, env,
   const ms = Date.now() - t0;
   const text = readText(logFile);
   const status = r.timedOut ? 'hang' : r.code === 0 ? 'pass' : 'fail';
-  const failures = status === 'fail' ? parseFailures(text, { cwd }) : [];
+  const failures = status === 'fail' ? failuresIn(text, cwd, cmd) : [];
   if (status === 'fail' && !failures.length) failures.push({ test: '(unrecognized failure)', file, error: `exit ${r.code ?? '?'}${r.error ? `: ${r.error}` : ''} when run alone` });
   return { status, ms, timeout_ms: timeoutMs, failures, log: runDir ? path.relative(runDir, logFile).split(path.sep).join('/') : logFile };
 }
@@ -575,29 +602,6 @@ async function rerunAlone({ files, command, cwd, env, base, signal, run, runDir,
   return out;
 }
 
-// The counted failures with their class (#396): in mock runs the simulated import graph (every
-// simulated test file reaches the change but MOCK_OUTSIDE_FILE), else classifyFailures from cwd and
-// the run's changed files (when they cannot be listed, every failure counts as in the change).
-function classify(failures, { mock, cwd, changedFiles }) {
-  if (mock) {
-    return failures.map((f) => (f.class ? f : f.file === MOCK_OUTSIDE_FILE
-      ? { ...f, class: OUTSIDE_CHANGE, class_reason: '(simulated) reaches none of the changed files' }
-      : { ...f, class: IN_CHANGE, class_reason: '(simulated) imports src/simulated.js' }));
-  }
-  let changed = null;
-  try { changed = typeof changedFiles === 'function' ? changedFiles() : changedFiles; } catch { changed = null; }
-  return classifyFailures({ root: cwd, changed: Array.isArray(changed) ? changed : null, failures });
-}
-
-// runSuite's failures with their class and `in_change` / `outside_change` (#396), when the caller
-// gives the run's changed files (the engine does).
-function classifyOutput(out, { mock, cwd, changedFiles }) {
-  if (!out.failures.length || changedFiles == null) return;
-  out.failures = classify(out.failures, { mock, cwd, changedFiles });
-  out.in_change = out.failures.filter((f) => f.class === IN_CHANGE).length;
-  out.outside_change = out.failures.length - out.in_change;
-}
-
 // A timed-out round of runSuite (#396): the files still running rerun alone on the branch (and on the
 // base); `out.alone` lists them and their failures join out.failures (out.preexisting when the run
 // knows them) → rerunAlone's result, or null when there is nothing to rerun.
@@ -612,10 +616,12 @@ async function rerunTimedOut(out, { preexisting, signal, logName, round, ...args
 }
 
 // A red round that did not time out (#146, suite-flaky.js): each failed file reruns alone once on the branch.
-async function rerunFlaky(out, { mock, childEnv, cwd, signal, run, runDir, logName, round, history, log, cmdArgs }) {
+// #697: flaky ({ listPath, platform, now, step }) records them in the project's list; changedFiles: never flaky
+async function rerunFlaky(out, { mock, childEnv, cwd, signal, run, runDir, logName, round, history, log, cmdArgs, changedFiles, flaky }) {
+  if (mock) mockFlaky(out);
   if (mock || out.timed_out || signal?.aborted || !out.failures.length) return;
   await rerunFailedAlone(out, {
-    signal, log, commandFor: (file, failures) => aloneCommand(out.command, failures, () => filteredCommand(out.command, [file], cwd), file),
+    signal, log, changed: typeof changedFiles === 'function' ? changedFiles() || [] : [], flaky, commandFor: (file, failures) => aloneCommand(out.command, failures, () => filteredCommand(out.command, [file], cwd), file),
     runAlone: async (file, cmd, n) => {
       const { hist, timeoutMs } = aloneTimeout(history, file);
       const logFile = path.join(runDir, 'logs', `${logName || `suite-${round}`}-flaky-${n}.log`);
@@ -655,7 +661,7 @@ function writeLogHeader(logFile, out, { mock, childEnv, timeoutWhy, baseCommit, 
 // the project's command); base: async () => { dir, commit } | null, the base checkout (#211);
 // baseCacheDir: the base results' cache; run: runCommand (replaceable).
 // files (#212): only these test files (the affected tests, or the files an agent asked for), with
-// the command filtered to them (`filteredCommand`); an empty list passes without running anything,
+// the command filtered to them (`filteredCommand`); an empty list runs nothing and is `not_run` (#578),
 // and a command that cannot take files runs whole. selection: why these files (affected-tests.js),
 // kept in the output; logName: the log's name (default suite-<round>). Only whole-suite runs
 // measure the history the timeouts come from. Output adds scope (full | files), selection, passed, failed.
@@ -673,7 +679,7 @@ function writeLogHeader(logFile, out, { mock, childEnv, timeoutWhy, baseCommit, 
 // counts show more than the list (ignoredList; wholeTests: the run's whole suite's test count, 0
 // unknown) is reported as a whole run: scope `full`, `list_ignored`, and the why.
 // baseCommit (#403): the base commit the round tests on, named in the log's header.
-// slot (#455, suite-slot.js): { dir, holder, onWait(holder), pollMs }, the machine-wide `suite` slot of
+// slot (#455, suite-slot.js): { dir, holder, onWait(holder, queue), onEnd, pollMs, askedAt }, the machine-wide `suite` slot of
 // a whole-suite round (not focused, not simulated); without `slot`, nothing is taken.
 // onLog({ path, command, base? }) (#465): the log the command writes to (relative to runDir), called
 // once the log exists and before anything waits or runs, and again for the base check's log (base: true);
@@ -684,7 +690,7 @@ function writeLogHeader(logFile, out, { mock, childEnv, timeoutWhy, baseCommit, 
 // lastGreenBase (#736): async () => { dir, commit }, the base's last green commit: a failure red there too stays pre-existing.
 // scenarioTotal (#571): the command runs a selection of the E2E scenarios: the project's scenario count
 // (-1 unknown); the message says "The selected E2E scenarios (37 of the 686 scenarios)", output `scenarios` { ran, total }.
-async function runSuite({ command, cwd, runDir, round, env, mock, mockResult = 'pass', preexisting = [], signal, timeoutMs, stallMs = STALL_MS, history, base, lastGreenBase = null, baseCacheDir, run = runCommand, log = () => {}, files = null, selection = null, logName = null, coverage = false, changedFiles = null, onSpawn = null, testWorkers = null, sweep = true, platform = process.platform, baseCommit = null, slot = null, onLog = null, logPrefix = '', passthrough = [], confirmedOnBase = null, wholeTests, stepId = null, testsPaths = undefined, blockedScripts = [], scenarioTotal = null, baseLogStem = null }) {
+async function runSuite({ command, cwd, runDir, round, env, mock, mockResult = 'pass', preexisting = [], signal, timeoutMs, stallMs = STALL_MS, history, base, lastGreenBase = null, baseCacheDir, run = runCommand, log = () => {}, files = null, selection = null, logName = null, coverage = false, changedFiles = null, onSpawn = null, testWorkers = null, sweep = true, platform = process.platform, baseCommit = null, slot = null, onLog = null, logPrefix = '', passthrough = [], confirmedOnBase = null, wholeTests, stepId = null, testsPaths = undefined, blockedScripts = [], scenarioTotal = null, baseLogStem = null, flakyList = null, now = () => new Date() }) {
   const logFile = runDir ? path.join(runDir, 'logs', `${logName || `suite-${round}`}.log`) : null;
   const out = {
     kind: 'suite', status: 'blocked', round, scope: 'full', command: null, log: logFile ? path.relative(runDir, logFile).split(path.sep).join('/') : null,
@@ -694,8 +700,8 @@ async function runSuite({ command, cwd, runDir, round, env, mock, mockResult = '
   const what = () => (out.scope === 'files' ? `The selected tests (${selectedCount(out.selection?.files?.length ?? files.length, out.selection?.total)})` : tooLong ? `The whole suite (${tooLong})` : Number.isInteger(scenarioTotal) ? selectedScenarios(out, scenarioTotal) : 'The suite');
   const finish = () => {
     const pre = `${out.preexisting.length ? ` (${plural(out.preexisting.length, 'pre-existing failure')} not counted: they fail on the base too)` : ''}${flakyNote(out.flaky)}${generatedNote(out.new_baselines)}`;
-    const classes = out.in_change != null ? ` (${[out.in_change ? `${out.in_change} ${IN_CHANGE}` : '', out.outside_change ? `${out.outside_change} ${OUTSIDE_CHANGE}` : ''].filter(Boolean).join(', ')})` : '';
-    out.message = out.status === 'pass' ? `${what()} passed in round ${round}${out.command ? ` (\`${out.command}\`)` : ''}${pre}.`
+    const classes = classesNote(out);
+    out.message = out.status === 'pass' ? `${what()} passed in round ${round}${out.command ? ` (\`${out.command}\`)` : ''}${countsNote(out)}${pre}.`
       : out.status === 'fail' ? failMessage(out, { what: what(), round, classes, pre, wholeTests })
         : notRunMessage(out);
     return out;
@@ -721,13 +727,14 @@ async function runSuite({ command, cwd, runDir, round, env, mock, mockResult = '
   if (Array.isArray(files)) {
     if (!files.length) {
       out.scope = 'files';
-      out.status = 'pass';
-      out.message = `No test file to run in round ${round}: ${selection?.why || 'none selected'}.`;
-      return out;
+      Object.assign(out, noTestSelected(selection?.why)); // #578: nothing was tested
+      return finish();
     }
     ({ measure, tooLong, list } = narrowToFiles(out, { files, mock, coverage, cwd, testWorkers, platform, log }));
   }
   const wrap = (cmd) => (mock ? cmd : cargoNoFailFast(withWorkers(coverage ? coverageCommand(cmd, cwd) : cmd, testWorkers)));
+  // #601: the command as given or proposed, before the engine's wrapping (the probe reports this one)
+  out.step_command = stepCommand;
   out.command = wrap(out.command);
   // #233: a files round's command already names its files (filteredCommand cannot filter it again): the
   // base check filters the step's whole command, wrapped as a whole round's
@@ -779,6 +786,8 @@ async function runSuite({ command, cwd, runDir, round, env, mock, mockResult = '
     if (out.reason) { out.duration_ms = Date.now() - t0; return finish(); }
   }
   out.duration_ms = Date.now() - t0;
+  // #578: the command ended and ran no test: never a pass, nor a duration the next timeouts learn from
+  if (endedWithNoTest(out, text, signal)) { Object.assign(out, noTestRan(out.command)); return finish(); }
   // a run that ended (not cut by the timeout, not cancelled) measures the suite for the next timeouts
   if (!mock && measure && !out.timed_out && !signal?.aborted) recordDuration(hist, out.duration_ms);
   Object.assign(out, parseCounts(text));
@@ -789,13 +798,13 @@ async function runSuite({ command, cwd, runDir, round, env, mock, mockResult = '
   const cov = saveCoverage(`${clean(text)}\n${clean(human)}`, runDir, changedFiles);
   if (cov) out.coverage = cov;
   if (out.exit_code === 0 && !out.timed_out) { out.status = 'pass'; return finish(); }
-  const parsed = parseFailures(text, { cwd }); // #696: a baseline Playwright had to write is not a failure
+  const parsed = failuresIn(text, cwd, stepCommand); // #696: a baseline Playwright had to write is not a failure
   const { failures, generated } = splitMissingBaselines(parsed, (p) => fileOf(p, cwd));
   out.new_baselines = generated;
   out.preexisting = failures.filter((f) => preexisting.some((p) => sameTest(f, p)));
   out.failures = failures.filter((f) => !out.preexisting.includes(f));
   // #146: a file that failed only under the whole round's load (it passes alone) is flaky, not counted
-  await rerunFlaky(out, { mock, childEnv, cwd, signal, run, runDir, logName, round, history, log, cmdArgs: optionalRunArgs({ onSpawn, sweep }) });
+  await rerunFlaky(out, { mock, childEnv, cwd, signal, run, runDir, logName, round, history, log, cmdArgs: optionalRunArgs({ onSpawn, sweep }), changedFiles, flaky: { listPath: flakyList, platform, now, step: stepId } });
   // a timed-out round (#396): the files still running, rerun alone on the branch (and on the base)
   const alone = await rerunTimedOut(out, {
     preexisting, cwd, env: childEnv?.env, base, signal, run, runDir, logName, round, history, log, cmdArgs: optionalRunArgs({ onSpawn, sweep }),
@@ -825,7 +834,7 @@ async function runSuite({ command, cwd, runDir, round, env, mock, mockResult = '
     const tail = clean(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-ERROR_LINES).join('\n');
     out.failures.push({ test: '(unrecognized failure)', file: '', error: `exit ${out.exit_code ?? '?'}${tail ? `: ${tail}` : ''}`.slice(0, 400) });
   }
-  classifyOutput(out, { mock, cwd, changedFiles });
+  await classifyOutput(out, { mock, cwd, changedFiles, stepId });
   // #570: a stopped round none of whose tests failed (nothing for a healer or a developer to fix)
   markNoFailedTest(out);
   Object.assign(out, { status: out.failures.length ? 'fail' : 'pass' }, environmentFailure(out.failures, blockedScripts)); // #232: blockedScripts

@@ -8,8 +8,8 @@
 // "security-tile-<severity>"; a finding as "security-finding" (data-state, data-severity) with its tools in
 // "security-finding-tools", "security-create-issue", its issue in "security-finding-issue", "security-finding-more"
 // (Details), "security-accept-risk", the form "security-risk-form" with "security-risk-save", and
-// "security-finding-accepted"; the state filter's buttons carry data-psec-state. The tab's count is
-// "project-tab-count-security". A machine without a tool: CRAFTORIO_E2E_CLI_MISSING=<cli> (simulation only).
+// "security-finding-accepted"; the state filter's buttons carry data-psec-state. The open findings'
+// count is on the sidebar's Security item, "nav-count-security" (#985). A machine without a tool: CRAFTORIO_E2E_CLI_MISSING=<cli> (simulation only).
 
 const fs = require('fs');
 const path = require('path');
@@ -63,7 +63,7 @@ Then('the Security tab counts {int} critical, {int} high, {int} medium and {int}
 });
 
 Then("the Security tab's count on its tab is {int}", async ({ e2e }, count) => {
-  await expect(visible(projectPage(e2e.window).getByTestId('project-tab-count-security'))).toHaveText(String(count), { timeout: LOAD_TIMEOUT });
+  await expect(visible(e2e.window.getByTestId('sidebar-menu').getByTestId('nav-count-security'))).toHaveText(String(count), { timeout: LOAD_TIMEOUT });
 });
 
 Then('the finding {string} was found by {string}', async ({ e2e }, target, tools) => {

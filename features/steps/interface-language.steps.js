@@ -5,9 +5,9 @@
 // re-renders the open windows at once, without a restart. Choosing it and reading it reuse
 // settings-language.steps.js ("I choose {string} as the {string} language", "the {string} language
 // is {string}", "the {string} language list offers {string}"); the sidebar's entries reuse
-// app.steps.js ("the sidebar offers {string}"). These steps read the sidebar and Settings' tabs
-// (data-testid="settings-tabs") in whichever language is shown, so they never wait on an English
-// entry such as "Home". Also #424 (the AI agents' "Same as the interface" names its language) and
+// app.steps.js ("the sidebar offers {string}"). These steps read the sidebar and Settings' sections
+// in it (features/support/settings-sections.js, #984) in whichever language is shown, so they never
+// wait on an English entry such as "Home". Also #424 (the AI agents' "Same as the interface" names its language) and
 // #423 (the Product Owner's live turn in the interface language) and #444 (the app and the browser
 // under test in English), in their sections below. Locators
 // are roles and data-testid only (skills/ui-conventions).
@@ -16,15 +16,16 @@ const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
+const { openScreen: openMenuScreen } = require('../support/area-menu');
 const { demoProjectCard } = require('../support/run-screen');
 const { tableTexts } = require('../support/english-texts');
 const { groupOf, openRow } = require('../support/roadmap-row');
+const { settingsMenu, settingsSection } = require('../support/settings-sections');
 
 const LOAD_TIMEOUT = 30000;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // a sidebar entry by its label; a count badge may follow it (same rule as app.steps.js)
 const navItem = (page, name) => page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${escapeRe(name)}(\\s+LAB)?(\\s+(☾\\s+)?\\d+)?(\\s+LAB)?$`) }); // #215: LAB flag
-const settingsTab = (page, name) => page.getByTestId('settings-tabs').filter({ visible: true }).getByRole('button', { name, exact: true });
 
 // the entry is gone, not merely late: waits until no sidebar entry carries the label
 Then('the sidebar no longer offers {string}', async ({ e2e }, name) => {
@@ -176,12 +177,12 @@ Then('the page is shown in {string}', async ({ e2e }, language) => {
 });
 
 Then('Settings offers the {string} tab', async ({ e2e }, name) => {
-  await expect(settingsTab(e2e.window, name)).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(settingsSection(e2e.window, name)).toBeVisible({ timeout: LOAD_TIMEOUT });
 });
 
 Then('Settings no longer offers the {string} tab', async ({ e2e }, name) => {
-  await expect(e2e.window.getByTestId('settings-tabs').filter({ visible: true })).toBeVisible({ timeout: LOAD_TIMEOUT });
-  await expect(settingsTab(e2e.window, name)).toHaveCount(0, { timeout: LOAD_TIMEOUT });
+  await expect(settingsMenu(e2e.window)).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(settingsSection(e2e.window, name)).toHaveCount(0, { timeout: LOAD_TIMEOUT });
 });
 
 // ---- #28: the screens of the first issue in the interface language --------------------------------
@@ -245,10 +246,6 @@ async function expectNoneOfTheseTexts(locator, table, what) {
 
 Then('the open screen shows none of these English texts:', async ({ e2e }, table) => {
   await expectNoneOfTheseTexts(openScreen(e2e.window), table, 'the open screen');
-});
-
-Then('the Product Owner\'s drawer shows none of these English texts:', async ({ e2e }, table) => {
-  await expectNoneOfTheseTexts(poDrawerPart(e2e.window), table, 'the Product Owner\'s drawer');
 });
 
 Then('the Start panel shows none of these English texts:', async ({ e2e }, table) => {
@@ -353,7 +350,7 @@ async function shownLabel(page, english, { prefix = false, tabCount = false } = 
 When('I open the Assign dialog for the backlog issue {string}', async ({ e2e }, title) => {
   const page = e2e.window;
   // the Issues tab (#404: was "Board") belongs to the Backlog screen: go there first (a scenario may start from the Roadmap)
-  await page.getByRole('navigation').getByRole('button', { name: /^Backlog(\s+\d+)?$/ }).click();
+  await openMenuScreen(page, 'Backlog');
   await page.getByRole('tab', { name: await shownLabel(page, 'Issues', { tabCount: true }) }).filter({ visible: true }).first().click();
   await page.getByRole('group', { name: await shownLabel(page, 'Board view') }).filter({ visible: true }).first()
     .getByRole('button', { name: await shownLabel(page, 'List') }).click();
@@ -418,14 +415,8 @@ Then('the confirm dialog offers {string} and {string}', async ({ e2e }, yes, no)
 // ---- #83: the refactor workflow and the sidebar's waiting run in the interface language ---------------
 // Steps of features/83-ptbr-refactor-workflow-and-sidebar-gate.feature. The Start panel's part and its
 // "shows none of these English texts:" are #28's above. The sidebar's runs in progress are
-// data-testid="sidebar-footer" (exists), one button per run, data-gate="1" when it waits at a gate
-// (exists); the row's visible line reads "<Waiting for you> · <step>" in the interface language (the
-// title attribute counts too, with the same rule).
-
-const waitingRunRow = (page) => {
-  const footer = page.getByTestId('sidebar-footer');
-  return footer.getByRole('button').and(footer.locator('[data-gate="1"]')).first();
-};
+// listed as decision entries, with the status and step in the interface language.
+const waitingRunRow = (page) => page.getByTestId('run-queue-sidebar-item').and(page.locator('[data-kind="decision"]')).first();
 
 Then('the run waiting at a gate in the sidebar reads {string} and the step it waits at', async ({ e2e }, words) => {
   const row = waitingRunRow(e2e.window);

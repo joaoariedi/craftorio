@@ -14,6 +14,20 @@ function refuseReal(what) {
   if (simulationOnly()) throw new Error(`Simulation only (${ENV}=1): refusing to start ${what}. Automated checks never call real models; start the run as a simulation (mock: true).`);
 }
 
+// #535: the Oracle drills (scripts/oracle-drills.js) start their engine with simulation-only on and
+// CRAFTORIO_ORACLE_DRILL=1: the Oracle's own turns call its model, everything else (the runs, the Product Owner,
+// the Supervisor, gh / glab) stays simulated. Alone, without simulation-only, the variable does nothing.
+const DRILL_ENV = 'CRAFTORIO_ORACLE_DRILL';
+const oracleDrill = (env = process.env) => simulationOnly(env) && String(env[DRILL_ENV] || '').trim() === '1';
+
+/** Whether the Oracle answers simulated whatever it is asked: simulation-only, outside a drill. */
+const oracleSimulated = (env = process.env) => simulationOnly(env) && !oracleDrill(env);
+
+/** refuseReal for the Oracle's own turns: a drill lets them through. */
+function refuseRealOracle(what) {
+  if (!oracleDrill()) refuseReal(what);
+}
+
 // The ids listed in an E2E hook variable <name>=<id>[,<id>] (none outside simulation)
 const idsOf = (name, env) => (simulationOnly(env) ? String(env[name] || '').split(',').map((s) => s.trim()).filter(Boolean) : []);
 
@@ -127,6 +141,7 @@ function e2eDownloadError(env = process.env) {
 }
 
 module.exports = {
+  DRILL_ENV,
   e2eCiNoPr,
   e2eDependencyChanges,
   e2eDesignerDelayMs,
@@ -140,8 +155,11 @@ module.exports = {
   e2eSuiteDelay,
   ENV,
   missingIds,
+  oracleDrill,
+  oracleSimulated,
   readyIds,
   refuseReal,
+  refuseRealOracle,
   signedOutIds,
   simulationOnly,
 };

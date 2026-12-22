@@ -1,6 +1,10 @@
 /* ---------- analytics view (views/analytics/analytics.js) ---------- */
 #view-analytics .s-subtitle { margin-top: 24px; }
-.an-controls { flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+#view-analytics .page-head { flex-wrap: wrap; gap: var(--space-3); }
+#view-analytics .page-head > div:first-child { flex: 1 1 240px; }
+#an-sub { margin: 0; }
+.an-range { min-width: 0; }
+.an-controls { flex: 1 0 100%; min-width: 0; flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
 .an-date { display: inline-flex; align-items: center; gap: 6px; }
 .an-date input { padding: 4px 6px; font-family: var(--mono); font-size: 12px; }
 .an-totals { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }

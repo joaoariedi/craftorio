@@ -98,6 +98,19 @@ test('#588 shipVersion by pull request opens it from the work branch to producti
   assert.equal(remoteTag(f, 'v1.0.0'), '');
 });
 
+test('#621 shipVersion says the version\'s pull request is a draft until its checks pass, or that it opened ready where there are no drafts', async (t) => {
+  for (const [more, said, not] of [[{}, /It is a draft until its checks pass/, /no draft pull requests/], [{ drafts_unavailable: true }, /no draft pull requests: it opened ready for review/, /It is a draft/]]) {
+    const f = twoBranchRepo(t);
+    if (!f) return;
+    const c = localWork(f, 'feature.txt', 'feat: feature');
+    const openPullRequest = async () => ({ url: 'https://github.com/o/r/pull/9', ...more });
+    await assert.rejects(
+      shipVersion({ repo: f.repo, base: 'develop', production: 'main', tag: 'v1.0.0', expect: c, landing: 'pull_request', openPullRequest }),
+      (e) => e.code === 'pull_request' && said.test(e.message) && !not.test(e.message),
+    );
+  }
+});
+
 test('#588 shipVersion on a protected production opens the pull request when origin refuses the merge', async (t) => {
   const f = twoBranchRepo(t);
   if (!f) return;
@@ -233,6 +246,20 @@ test('#588 openProductionPullRequest returns the URL the platform\'s CLI printed
   const repo = repoWithOrigin(t, 'https://github.com/o/r.git');
   const out = await openProductionPullRequest({ repo, head: 'develop', base: 'main', title: 'Release 1.0.0' });
   assert.equal(out.url, 'https://github.com/o/r/pull/21');
+});
+
+test('#621 openProductionPullRequest opens a draft; where the repository has none it opens ready and says so', { skip: !posix && 'a fake gh is a shell script' }, async (t) => {
+  const repo = repoWithOrigin(t, 'https://github.com/o/r.git');
+  const calls = path.join(repo, 'calls');
+  const open = async (refusal) => {
+    fs.writeFileSync(calls, '');
+    const onDraft = refusal ? `echo "${refusal}" >&2; exit 1` : ':';
+    fs.writeFileSync(path.join(cliDir, 'gh'), `#!/bin/sh\ncase "$*" in\n*--draft*) echo draft >> "${calls}"; ${onDraft};;\n*) echo ready >> "${calls}";;\nesac\necho https://github.com/o/r/pull/21\n`, { mode: 0o755 });
+    const out = await openProductionPullRequest({ repo, head: 'develop', base: 'main', title: 'Release 1.0.0' });
+    return [out.url, !!out.drafts_unavailable, fs.readFileSync(calls, 'utf8').trim().split('\n')];
+  };
+  assert.deepEqual(await open(''), ['https://github.com/o/r/pull/21', false, ['draft']]);
+  assert.deepEqual(await open('pull request create failed: GraphQL: Draft pull requests are not supported in this repository. (createPullRequest)'), ['https://github.com/o/r/pull/21', true, ['draft', 'ready']]);
 });
 
 test('#588 openProductionPullRequest reuses the pull request the CLI says is already open', { skip: !posix && 'a fake gh is a shell script' }, async (t) => {

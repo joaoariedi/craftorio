@@ -72,7 +72,7 @@ test('#197 a fork that is not behind has the button disabled with the reason', {
 
 test('#197 a project that is not a fork shows no upstream status and no sync button', { timeout: 30000 }, async () => {
   const { app } = await projectPage(project({}));
-  assert.equal(byTestId(app, 'project-tab-summary') !== null, true, 'the page rendered');
+  assert.equal(H.findEl(pageMarkup(app, { defs: false }), (e) => e.attrs.id === 'pv-start') !== null, true, 'the page rendered');
   assert.equal(byTestId(app, 'project-upstream-status') === null, true, 'no upstream status');
   assert.equal(byTestId(app, 'project-sync-fork') === null, true, 'no sync button');
 });

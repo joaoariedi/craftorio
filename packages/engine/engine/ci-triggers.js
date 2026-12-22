@@ -11,9 +11,11 @@
 //   the base (`base`: the branch the project works on, #579: its callers pass project-inputs.js projectBaseBranch,
 //   whatever its name; unknown: main / master). A CI file that is not valid YAML
 //   counts as running on pull requests (the engine keeps waiting for checks rather than skip one).
-// - ciKindOf(folder, { branch, base }): none (no CI file), release (CI files, none on pull/merge requests) or
-//   pr+release; the profile's `ci` (service/areas/workflow-interview.js ciOf) and a project's run default
-//   (domains/project/project-run-defaults.js).
+// - ciKindOf(folder, { branch, base, onlyPrEvents }): none (no CI file), release (CI files, none on pull/merge
+//   requests) or pr+release; the profile's `ci` (service/areas/workflow-interview.js ciOf) and a project's run default
+//   (domains/project/project-run-defaults.js). #865: onlyPrEvents (the import's reading, domains/project/
+//   import-readings.js) counts a GitHub workflow only with a pull_request / pull_request_target event: one that runs
+//   only on push runs after the merge, never said to check each pull request.
 // - ciFiles(folder) / githubEvents(doc) / BASE_BRANCHES: the CI files read once with their text, a GitHub workflow's
 //   `on:` normalised, main / master; shared with the release analysis (domains/releases/release-analysis.js, #286).
 //   WORK_BRANCHES (#581): develop, staging and the other names a work or test branch is known by.
@@ -97,6 +99,10 @@ const mrRule = (/** @type {any} */ rules) => Array.isArray(rules) && rules.some(
 const onlyRefs = (/** @type {any} */ only) => list(Array.isArray(only) || typeof only === 'string' ? only : only?.refs);
 const mrOnly = (/** @type {any} */ only) => onlyRefs(only).includes('merge_requests');
 
+const disabled = (/** @type {any} */ job) => /^\s*(?:\$\{\{\s*)?false(?:\s*\}\})?\s*$/i.test(String(job?.if ?? ''));
+const gitlabDisabled = (/** @type {any} */ job) => disabled(job) || (Array.isArray(job?.rules) && job.rules.length > 0
+  && job.rules.every((r) => disabled(r) || r?.when === 'never'));
+
 // top-level keys of a .gitlab-ci.yml that are not jobs
 const GITLAB_GLOBAL_KEYS = [
   'after_script',
@@ -176,16 +182,50 @@ function gitlabRunsOnMr(/** @type {any} */ doc, /** @type {string} */ branch = '
 // the CI files of the folder: [{ runsOnPr, doc, text, file }], each with the reader of its own format (no platform
 // literal, #351); `file` the path relative to the folder (also read by domains/releases/release-analysis.js, #286)
 const GITLAB_CI_FILE = '.gitlab-ci.yml';
+
+/** Blank disabled jobs in the YAML source so release evidence retains its original line numbers. */
+function withoutJobs(/** @type {string} */ text, /** @type {Set<string>} */ names, /** @type {boolean} */ github) {
+  let inJobs = !github;
+  let jobIndent = github ? null : 0;
+  let omit = false;
+  return text.split(/\r?\n/).map((line) => {
+    const key = /^( *)([\w.-]+|"[^"]+"|'[^']+')\s*:/.exec(line);
+    if (!key) return omit ? '' : line;
+    const indent = key[1].length;
+    const name = key[2].replace(/^["']|["']$/g, '');
+    if (github && indent === 0) { inJobs = name === 'jobs'; jobIndent = null; omit = false; return line; }
+    if (!inJobs) return line;
+    jobIndent ??= indent;
+    if (indent === jobIndent) omit = names.has(name);
+    return omit ? '' : line;
+  }).join('\n');
+}
+
+/** The parsed configuration and source of the jobs that can run, or null for a disabled workflow. */
+function activeCi(/** @type {any} */ doc, /** @type {string} */ text, /** @type {boolean} */ github) {
+  if (!doc || doc === INVALID) return { doc, text };
+  if (github ? disabled(doc) : gitlabDisabled(doc.workflow)) return null;
+  const jobs = Object.entries(github ? doc.jobs || {} : doc).filter(([name, job]) => job && typeof job === 'object'
+    && (github || (!name.startsWith('.') && !GITLAB_GLOBAL_KEYS.includes(name))));
+  const off = new Set(jobs.filter(([, job]) => github ? disabled(job) : gitlabDisabled(job)).map(([name]) => name));
+  if (!off.size) return { doc, text };
+  if (off.size === jobs.length && (github || !doc.include)) return null;
+  return { doc: github ? { ...doc, jobs: Object.fromEntries(jobs.filter(([name]) => !off.has(name))) }
+    : Object.fromEntries(Object.entries(doc).filter(([name]) => !off.has(name))), text: withoutJobs(text, off, github) };
+}
+
 function ciFiles(/** @type {string} */ folder) {
   const out = [];
   const mrFile = readText(path.join(folder, GITLAB_CI_FILE));
-  if (mrFile) out.push({ runsOnPr: gitlabRunsOnMr, doc: load(mrFile), text: mrFile, file: GITLAB_CI_FILE });
+  const mr = mrFile && activeCi(load(mrFile), mrFile, false);
+  if (mr) out.push({ runsOnPr: gitlabRunsOnMr, ...mr, file: GITLAB_CI_FILE });
   const dir = path.join(folder, '.github', 'workflows');
   let names = [];
   try { names = fs.readdirSync(dir).filter((f) => /\.ya?ml$/i.test(f)).sort(); } catch { /* no GitHub workflows */ }
   for (const f of names) {
     const text = readText(path.join(dir, f));
-    out.push({ runsOnPr: githubRunsOnPr, doc: load(text), text, file: `.github/workflows/${f}` });
+    const active = activeCi(load(text), text, true);
+    if (active) out.push({ runsOnPr: githubRunsOnPr, ...active, file: `.github/workflows/${f}` });
   }
   return out;
 }
@@ -201,11 +241,15 @@ function runsOnPullRequests(folder, { branch = '', base = null } = {}) {
   return onPr(ciFiles(folder), branch, basesOf(base));
 }
 
-/** @param {string} folder @param {{ branch?: string, base?: string | null }} [opts] @returns {'none' | 'release' | 'pr+release'} */
-function ciKindOf(folder, { branch = '', base = null } = {}) {
+// #865: a GitHub workflow with a pull request event (its push trigger left out)
+const githubPrEvent = (/** @type {any} */ doc) => !!doc && typeof doc === 'object' && PR_EVENTS.some((e) => e in githubEvents(doc));
+
+/** @param {string} folder @param {{ branch?: string, base?: string | null, onlyPrEvents?: boolean }} [opts] @returns {'none' | 'release' | 'pr+release'} */
+function ciKindOf(folder, { branch = '', base = null, onlyPrEvents = false } = {}) {
   const files = folder ? ciFiles(folder) : [];
   if (!files.length) return 'none';
-  return onPr(files, branch, basesOf(base)) ? 'pr+release' : 'release';
+  const read = onlyPrEvents ? files.map((f) => (f.runsOnPr === githubRunsOnPr ? { ...f, runsOnPr: githubPrEvent } : f)) : files;
+  return onPr(read, branch, basesOf(base)) ? 'pr+release' : 'release';
 }
 
 // The run's method (mixed into run/transitions.js methods, `this` the run): whether its worktree has a CI trigger
@@ -214,23 +258,30 @@ function ciKindOf(folder, { branch = '', base = null } = {}) {
 const ciTriggerMethods = {
   /** @this {any} @param {any} st @returns {boolean} */
   ciRunsOnPrs(st) {
-    if (st.ciOnPrs !== undefined) return st.ciOnPrs;
+    if (st.ciOnPrs === undefined) st.ciOnPrs = this.ciRunsOnBranchPr(this.ctx?.run_branch || this.worktree?.branch || '');
+    return st.ciOnPrs;
+  },
+  // the same for a PR/MR of any branch (#621: the version's, from the work branch)
+  /** @this {any} @param {string} branch @returns {boolean} */
+  ciRunsOnBranchPr(branch) {
     const dir = this.ctx?.worktree_dir || this.worktree?.workDir;
     const read = this.machine?.ciRunsOnPrs || runsOnPullRequests;
-    try { st.ciOnPrs = dir ? read(dir, { branch: this.ctx?.run_branch || this.worktree?.branch || '' }) !== false : true; } catch { st.ciOnPrs = true; }
-    return st.ciOnPrs;
+    try { return dir ? read(dir, { branch: branch || '' }) !== false : true; } catch { return true; }
   },
   // pollStep's `none` state (no check on the head commit yet): with no PR trigger, wait.no_trigger_output at once
   // (no check can come); else polled until `grace` has passed since the agent's last turn (#447: or the end of a
-  // delegation, the developer's push: transitions.js finishStep), then the agent.
+  // delegation, the developer's push: transitions.js finishStep), then the agent. #621: a run recovered in this wait
+  // does not know its last turn's time: the grace starts at its first read without a check.
   /** @this {any} @param {any} w @param {any} st @param {string} grace @param {(key: string) => any} finishWith */
   noCheckYet(w, st, grace, finishWith) {
     if (w.no_trigger_output && !this.ciRunsOnPrs(st)) return { action: 'agent', output: finishWith('no_trigger_output') };
-    return { action: Date.now() - (st.lastAgentAt || 0) < parseDuration(grace, 600000) ? 'poll' : 'agent', output: null };
+    st.lastAgentAt ??= Date.now();
+    return { action: Date.now() - st.lastAgentAt < parseDuration(grace, 600000) ? 'poll' : 'agent', output: null };
   },
 };
 
 module.exports = {
+  activeCi,
   BASE_BRANCHES,
   ciFiles,
   ciKindOf,

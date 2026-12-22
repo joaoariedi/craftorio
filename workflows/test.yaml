@@ -2,8 +2,8 @@
 # Workflow: Test (#283): a `test` issue (missing coverage, the E2E epic #271) gets tests only,
 # green on the current code and stable over three runs
 # -----------------------------------------------------------------------------
-#   write_tests ──► green ──(pass)──► stable ──(pass, no scenario)──merge: local──► end
-#    ▲  │  │  │       │                  │  └──(pass, scenarios)──► stable_e2e ──(pass)──merge: local──► end
+#   write_tests ──► green ──(pass)──► stable ──(pass, no scenario)──► suite ──(pass)──merge: local──► end
+#    ▲  │  │  │       │                  │  └──(pass, scenarios)──► stable_e2e ──(pass)──► suite (the same)
 #    │  │  │  │       ├──(fail)──► write_tests (at most max_rounds, then tests_failed: you)
 #    │  │  │  │       └──(could not run)──► tests_failed (you)
 #    │  │  │  │                          └──(fail or flaky)──► write_tests (fix or drop it; max_rounds)
@@ -31,7 +31,9 @@
 #                 in another run is flaky: back to the test writer, fixed or dropped.
 # 5. stable_e2e:  (e2e_tests: write, when scenarios were written) the feature files three times with
 #                 the E2E command (`runs: 3`): a first red run is not green, a later one is flaky.
-# 6. Green and stable: the branch merges into the local base (merge: local, never pushed).
+# 6. suite:       (#578) the project's whole suite once, the new tests with the rest. A failure goes back to the test
+#                 writer (max_rounds); when no test ran, or it could not run, tests_failed asks you.
+# 7. Green, stable and the suite passes: the branch merges into the local base (merge: local, never pushed).
 # Start it from the Backlog (a `test` issue: TYPE_DEFAULTS.test), a roadmap item or by hand. Never
 # pushes, tags or publishes, never crosses a human gate.
 # =============================================================================
@@ -42,7 +44,7 @@ kind: Workflow
 metadata:
   name: test
   version: 0.1.0
-  description: Writes the tests a test issue asks for, and only tests (production code is refused), checks them green on the current code and stable over three runs, files a fix issue for a real bug, and merges the tests into the local base. Never pushes.
+  description: Writes the tests a test issue asks for, and only tests (production code is refused), checks them green on the current code, stable over three runs and green with the whole suite, files a fix issue for a real bug, and merges the tests into the local base. Never pushes.
   tags: [test, local, worktree]
   # Dashboard category: plan (Plan & Design), build (Code & Build) or monitor (Monitor & Improve).
   category: build
@@ -69,10 +71,10 @@ inputs:
   language:
     label: "Language"
     type: string
-    enum: [js, python, go, java, csharp, rust]
-    default: js
+    enum: [js, python, go, java, csharp, rust, php, ruby, other]
+    default: other
     multiple: true
-    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust }
+    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust, php: PHP, ruby: Ruby, other: "Other (general skills)" }
     description: The project's languages, main one first, for its tests. A run loads the skills of the languages whose files it changed.
   base_branch:
     label: "Base branch"
@@ -121,7 +123,7 @@ providers:
 
 x-tools:
   # every supported language toolchain: the language skill says which one to use
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:behave, bash:robot, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:behave, bash:robot, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   read_vcs: &read_vcs { tools: [read, bash:gh, bash:glab], web: false }
 
 defaults:
@@ -177,7 +179,9 @@ agents:
       describe the bug precisely (test, file, error, probable cause) and the orchestrator files a
       fix issue for it. Run only focused tests: the orchestrator runs your new files after your step,
       then three more times to catch flaky ones. Commit test files only, on the run's branch.
-      Commit messages: `{{ commit_prefix('test') }}: <imperative subject> (#<n>)` (commit-message skill).
+      {% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's recent commits.
+      {% else %}Commit messages: `{{ commit_prefix('test') }}: <imperative subject> (#<n>)` (commit-message skill).
+      {% endif %}
       Never push, tag or publish. Keep your context small (context-economy).
 
   # files the fix issue of a real bug; reads only, changes no file
@@ -186,7 +190,7 @@ agents:
     model: claude-sonnet-5-5
     session: ephemeral
     capabilities: *read_vcs
-    skills: ["issue-creator-{{ inputs.git_platform }}"]
+    skills: [issue-writing, issue-triage, "issue-creator-{{ inputs.git_platform }}"]
     system_prompt: |
       You are the issue filer of a test run: you file one `fix` issue per real bug its new tests
       found, with {% if inputs.git_platform == 'gl' %}glab{% else %}gh{% endif %}, and report the URLs.
@@ -194,7 +198,7 @@ agents:
 
 groups:
   - name: Tests
-    steps: [write_tests, file_fix_issue, green, stable, stable_e2e, tests_failed]
+    steps: [write_tests, file_fix_issue, green, stable, stable_e2e, suite, tests_failed]
   - name: Merge
     steps: [merge_blocked]
 
@@ -231,6 +235,13 @@ steps:
       Flaky: {{ steps.stable_e2e.output.flaky | join(', ') or 'none (they failed in every run they ran)' }}
       A wrong scenario or step → fix it; a flaky one → make it deterministic or drop it; a real bug
       → do NOT change the code: `tests_status: bug` and `bug_report`. Commit.
+      {% elif previous_step == 'suite' and steps.suite.output and steps.suite.output.status == 'fail' %}
+      Your new tests pass alone, but the project's whole suite fails with them (the full output is in
+      `{{ run_dir }}/{{ steps.suite.output.log }}`):
+      {{ steps.suite.output | suite_failures }}
+      Find what your tests share with the ones that fail (state, files, ports, order) and fix your
+      tests; drop the one you cannot isolate (list it in `summary`). A real bug → do NOT change the
+      code: `tests_status: bug` and `bug_report`. Commit.
       {% elif previous_step == 'write_tests' %}
       You answered `tests_status: pass` without listing a test file: nothing could be checked. List
       every test file of this run in `tests_added`{% if inputs.e2e_tests != 'off' %} and every feature file in `e2e_files`{% endif %},
@@ -302,9 +313,11 @@ steps:
     prompt: |
       The new tests of the test issue {{ inputs.issue or inputs.task }} found real bugs in the code:
       {{ steps.write_tests.output.bug_report }}
-      File one `fix` issue per real bug, in the project's repository: a title that names the wrong
+      File one `fix` issue per real bug, in the project's repository, laid out as the issue-writing
+      skill says (the cause under its technical heading): a title that names the wrong
       behaviour, a body with the failing test, the file, the error, the probable cause and how to
       reproduce it, and a "Found by" line with the test issue. Create no label. Change no file.
+      Leave out the "Refined against the code" line: you cannot read the revision here.
       Answer with `filed` (each issue created: action, number, url, title) and `summary` (one
       sentence for the test writer).
     output_schema:
@@ -357,9 +370,7 @@ steps:
       - when: "output.status == 'pass' and inputs.e2e_tests != 'off' and (steps.write_tests.output.e2e_files or []) | length > 0"
         goto: stable_e2e
       - when: "output.status == 'pass'"
-        merge: local
-        goto: end
-        on_error: merge_blocked
+        goto: suite
       - when: "true"
         goto: tests_failed
 
@@ -378,19 +389,43 @@ steps:
         max_visits: "{{ inputs.max_rounds }}"
         on_exhausted: tests_failed
       - when: "output.status == 'pass'"
+        goto: suite
+      - when: "true"
+        goto: tests_failed
+
+  # #578: the new tests with the rest, once, before the merge; only a pass lands them
+  - id: suite
+    display: Whole suite
+    type: suite
+    command: "{{ inputs.test_command }}"
+    scope: full
+    transitions:
+      - when: "output.status == 'pass'"
         merge: local
         goto: end
         on_error: merge_blocked
+      - when: "output.status == 'fail' and output.failure_kind != 'environment'"
+        goto: write_tests
+        max_visits: "{{ inputs.max_rounds }}"
+        on_exhausted: tests_failed
+      # named, so that the engine keeps the status (suite-no-command.js routedStatus): tests_failed offers the merge
+      - when: "output.status == 'not_run'"
+        goto: tests_failed
+      # blocked or an environment failure: nothing for the test writer to fix
       - when: "true"
         goto: tests_failed
 
   - id: tests_failed
     type: human_approval
-    recommend: "reject: {% filter translated('engine.test_tests_failed_recommend') %}the new tests are not green or not stable.{% endfilter %}"
+    # #578: a whole suite that ran no test (a project with E2E scenarios only) is no red: Approve lands the new tests
+    recommend: "{% if steps.suite.output.status == 'not_run' %}{% filter translated('engine.test_suite_not_run_recommend') %}only the owner answers. The new tests are green and stable, but the whole suite did not run with them.{% endfilter %}{% else %}reject: {% filter translated('engine.test_tests_failed_recommend') %}the new tests are not green or not stable.{% endfilter %}{% endif %}"
     kind: escalation   # the supervisor on call tries first
-    summary: "{% filter translated('engine.test_tests_failed_summary') %}The new tests are not green or not stable over three runs.{% endfilter %}"
+    summary: "{% if steps.suite.output.status == 'not_run' or (previous_step == 'suite' and steps.suite.output.status == 'blocked') %}{% filter translated('engine.test_suite_not_run', { reason: steps.suite.output.reason | one_line(160) }) %}The new tests are green and stable, but the whole suite did not run with them: {{ steps.suite.output.reason | one_line(160) }}{% endfilter %}{% else %}{% filter translated('engine.test_tests_failed_summary') %}The new tests are not green or not stable over three runs.{% endfilter %}{% endif %}"
     message: |
-      {% if previous_step == 'stable' %}The new tests are still not stable over three runs:
+      {% if steps.suite.output.status == 'not_run' %}{{ steps.suite.output.message }}
+      {% elif previous_step == 'suite' %}The new tests pass alone, but the project's whole suite does not pass with them:
+      {{ steps.suite.output | suite_failures }}
+      {% elif previous_step == 'stable' %}The new tests are still not stable over three runs:
       {{ steps.stable.output.message }}
       {% elif previous_step == 'stable_e2e' %}The new E2E scenarios still do not pass three runs in a row:
       {{ steps.stable_e2e.output.message }}
@@ -402,8 +437,13 @@ steps:
       {% else %}The test writer kept finding real bugs:
       {{ steps.write_tests.output.bug_report }}
       {% endif %}
-      Approve: one more round of the test writer. Reject: stop the run as failed (its branch keeps the work to resume it).
+      {% if steps.suite.output.status == 'not_run' %}{% filter translated('engine.test_suite_not_run_answers') %}Approve: merge the new tests without it. Reject: stop the run as failed (its branch keeps the work to resume it).{% endfilter %}{% else %}Approve: one more round of the test writer. Reject: stop the run as failed (its branch keeps the work to resume it).{% endif %}
     transitions:
+      - when: "approved and steps.suite.output.status == 'not_run'"
+        merge: local
+        goto: end
+        on_error: merge_blocked
+        set: { tested: "{{ 'no test command' if steps.suite.output.no_command else 'no tests' }}" }
       - when: "approved"
         goto: write_tests
       - when: "rejected"

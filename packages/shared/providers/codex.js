@@ -120,6 +120,9 @@
     // #262: "You've hit your usage limit. Upgrade to Plus…", "Quota exceeded", insufficient_quota
     quotaPattern: /usage_limit_reached|rate_limit_exceeded.*quota/i,
     usageLimitMessage: "You've hit your usage limit. Upgrade to Plus to continue using Codex (https://openai.com/chatgpt/pricing), or try again later.",
+    // #900: "Your access token could not be refreshed… Please log out and sign in again.",
+    // "unexpected status 401 Unauthorized: …"
+    signInPattern: /access token could not be refreshed|sign in again|401 unauthorized|not logged in/i,
     // #312: when the limit resets (epoch ms, local time), or null: "try again at Oct 26th." (that
     // day, this year or the next; its end when that day is today), "try again at 3:15 PM." (the next 15:15)
     quotaReset: (message, now = Date.now()) => {
@@ -134,6 +137,7 @@
     // #312: the variable that gives the CLI its config folder (one account per folder)
     configDirEnv: 'CODEX_HOME',
     costReported: false,
+    cacheWritesReported: false,
     installNote: 'then `codex login`',
     // its conversations: <config>/sessions/YYYY/MM/DD/rollout-*.jsonl
     sessionsDir: 'sessions',

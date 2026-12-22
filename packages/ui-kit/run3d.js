@@ -1,6 +1,5 @@
 // The run's 3D view: a full-screen overlay over the whole app (top bar, sidebar, drawers, terminal
-// dock), opened by the 3D button beside Chat on the Run screen (#run-mode-3d) and in the run chat's
-// header (#rc-3d). It shows the run as it happens: the recorded events first (runs:events with
+// dock), opened from the Run screen (#run-mode-3d). It shows the run as it happens: the recorded events first (runs:events with
 // `activity: true`), then the live run:event, both into a Run3DPlayer (run3d-replay.js), which folds
 // them into a Run3DModel (run3d-model.js) and can replay them: a finished run opens on its final
 // state, a live run opens live, and either can be replayed from the pipeline card (the live events
@@ -171,13 +170,11 @@
     close();
   }
 
-  // the run a 3D button shows: the Run screen's, or the run chat's
-  const runOf = (button) => (button.dataset.run3d === 'chat' ? window.runChatShownRunId?.() : state.runId);
 
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-run3d]');
     if (!b || b.disabled) return;
-    open(runOf(b), b);
+    open(state.runId, b);
   });
 
   document.addEventListener('DOMContentLoaded', () => {

@@ -8,10 +8,10 @@
 // window.api.onEvent, and a click on the gate card's button handed to the Run screen's
 // onRunGateClick (fronts/build/views/run/run.js) with a fake card, as renderer-run-gates.test.js does.
 //
-// The interface these tests expect (the developer implements it; this file is not edited):
+// The interface these tests cover:
 // 1. `api.resolveApproval(...)` resolving `true` (the engine took the answer): at once, with no
 //    approval.resolved event, the gate leaves the run's pending gates (`state.runs.get(runId).approvals`,
-//    what pendingGates(), the gate card, the sidebar badge `#nav-run-gates` and the run's entry in
+//    what pendingGates(), the gate card, the sidebar queue indicator and the run's entry in
 //    `#nav-runs` read): the badge shows no gate and the run's entry no longer says "Waiting for you".
 //    A later approval.resolved push for it changes nothing more.
 // 2. `api.resolveApproval(...)` resolving `{ already_answered: true, answered_at: <ISO date> }` (the
@@ -26,7 +26,11 @@ const { loadApp, text } = require('@craftorio/ui-kit/test/renderer-app-harness')
 const ts = (s) => `2026-10-25T10:00:${String(s).padStart(2, '0')}.000Z`;
 
 async function openPage(resolveApproval) {
-  const page = loadApp({ api: { listActiveRuns: async () => [], resolveApproval } });
+  const page = loadApp({ api: {
+    listActiveRuns: async () => [],
+    runQueue: async () => ({ queued: [], waiting: [{ runId: 'r1', waits: 'gate', gate: 'g1' }] }),
+    resolveApproval,
+  } });
   await page.boot();
   page.el('#toast').innerHTML = '';
   return page;
@@ -43,10 +47,7 @@ async function runAtGate(page) {
 // primitives only: the run's pending gates, the badge, the run's menu entry
 const pending = (page) => JSON.parse(page.run('JSON.stringify([...(state.runs.get("r1")?.approvals?.keys() || [])])'));
 const pendingCount = (page) => Number(page.run('pendingGates().length'));
-const badgeShowsGates = (page) => {
-  const b = page.el('#nav-run-gates');
-  return !b.classList.contains('hidden') && String(b.textContent) !== '0' && String(b.textContent) !== '';
-};
+const badgeShowsGates = (page) => /^Needs you 1\b/.test(text(page.el('#nav-run-queue').innerHTML));
 const navRunsText = (page) => text(page.el('#nav-runs').innerHTML);
 
 // A recording element: what the page writes into it stays readable as text.
@@ -119,7 +120,7 @@ test('#603 an approved gate leaves the gate card, the sidebar badge and the run\
   await runAtGate(page);
   assert.deepEqual(pending(page), ['g1'], 'the run waits at g1');
   assert.equal(badgeShowsGates(page), true, 'the sidebar badge counts the gate');
-  assert.match(navRunsText(page), /Waiting for you/, 'the run\'s menu entry says it waits');
+  assert.match(navRunsText(page), /waiting for you/i, 'the run\'s menu entry says it waits');
 
   await clickApprove(page);
   assert.equal(JSON.stringify(page.callsTo('resolveApproval').map((a) => a.slice(0, 4))), JSON.stringify([['g1', true, '', 'r1']]));
@@ -127,7 +128,7 @@ test('#603 an approved gate leaves the gate card, the sidebar badge and the run\
   assert.deepEqual(pending(page), [], 'the answered gate is still pending in the run');
   assert.equal(pendingCount(page), 0, 'pendingGates() still counts the answered gate');
   assert.equal(badgeShowsGates(page), false, 'the sidebar badge still counts the answered gate');
-  assert.doesNotMatch(navRunsText(page), /Waiting for you/, 'the run\'s menu entry still says it waits');
+  assert.doesNotMatch(navRunsText(page), /waiting for you/i, 'the run\'s menu entry still says it waits');
 
   // the push arrives later: it only confirms
   fire(page, { seq: 3, run_id: 'r1', ts: ts(2), type: 'approval.resolved', approval_id: 'g1', step_id: 'review', approved: true, by: 'user' });

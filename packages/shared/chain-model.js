@@ -329,18 +329,22 @@
   function chainBadgesHtml(chain) {
     if (!chain) return '';
     const out = [];
+    const text = (key, fallback, params) => i18n()?.translated?.(key, fallback, params) ?? fallback;
     const pipe = pipelineOf(chain);
     if (pipe) out.push(`<span class="badge chain-badge pipe" title="${esc(`Pipeline ${pipe.name} (${pipe.file})${pipe.id ? `\npipeline run: ${pipe.id}` : ''}`)}">⛓ ${esc(pipe.name)}${pipe.stages ? ` · ${pipe.stage + 1}/${pipe.stages}` : ''}</span>`);
     if (chain.then) {
-      const state = chain.state && chain.state !== 'waiting' ? ` · ${CHAIN_STATES[chain.state] || chain.state}` : '';
-      const tip = [`When it finishes: ${ACTION_LABELS[chain.then.action] || chain.then.action}`, chain.then.workflow ? fileOf(chain.then.workflow) : '', chain.reason || '', chain.nextRunId ? `next run: ${chain.nextRunId}` : ''].filter(Boolean).join('\n');
+      const state = chain.state && chain.state !== 'waiting' ? ` · ${text(`run.chain_state_${chain.state}`, CHAIN_STATES[chain.state] || chain.state)}` : '';
+      const tip = [`${text('run.when_it_finishes_2', 'When it finishes')}: ${actionLabel(chain.then.action)}`, chain.then.workflow ? fileOf(chain.then.workflow) : '', chain.reason || '', chain.nextRunId ? `${text('run.chain_next', 'next run')}: ${chain.nextRunId}` : ''].filter(Boolean).join('\n');
+      const label = chain.then.action === 'queue'
+        ? text('run.chain_plan', thenLabel(chain.then), { name: fileOf(chain.then.workflow).replace(/\.ya?ml$/i, '') })
+        : thenLabel(chain.then);
       const tone = chain.state === 'paused' ? ' warn' : chain.state === 'dropped' ? ' muted' : '';
-      out.push(`<span class="badge chain-badge${tone}" title="${esc(tip)}">→ then: ${esc(thenLabel(chain.then))}${esc(state)}</span>`);
+      out.push(`<span class="badge chain-badge${tone}" title="${esc(tip)}">→ ${esc(text('run.chain_then', 'then:'))} ${esc(label)}${esc(state)}</span>`);
     }
     const from = chain.from;
     if (from && (from.run_id || from.runId)) {
       const id = from.run_id || from.runId;
-      out.push(`<span class="badge chain-badge from" title="${esc(`Started by the chain of run ${id}${from.workflow ? ` (${from.workflow})` : ''}`)}" data-run-link="${esc(id)}">← from ${esc(from.workflow || id)}</span>`);
+      out.push(`<span class="badge chain-badge from" title="${esc(`${text('run.chain_source', `Started by the chain of run ${id}`, { id })}${from.workflow ? ` (${from.workflow})` : ''}`)}" data-run-link="${esc(id)}">← ${esc(text('run.chain_from', 'from'))} ${esc(from.workflow || id)}</span>`);
     }
     return out.join(' ');
   }

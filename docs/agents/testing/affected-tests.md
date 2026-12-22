@@ -131,8 +131,8 @@ The affected tests, the slow suite and who runs what (#212); the module scope of
   `<os tmp>/craftorio/locks/suite.slot`) before its command, and frees it when the
   command ends, however it ends. An agent's own whole `npm test` (agent mode, no file list) takes
   the same slot (agents get `CRAFTORIO_LOCKS_DIR` set to that folder); the suite step's child
-  inherits it through `CRAFTORIO_SUITE_SLOT`. While another run holds it, the round waits and
-  the run logs `kind: suite_slot` "suite: waiting for the suite slot (run …, pid …)"; the wait is
+  inherits it through `CRAFTORIO_SUITE_SLOT`. While another run holds it, the round waits in line
+  (#645, [machine-slot.md](../engine/machine-slot.md)) and the run logs its place (`kind: suite_slot`); the wait is
   not counted in the round's timeout or duration. A holder whose process is gone, or a hold older
   than `SUITE_MAX_HOLD_MS` (the largest suite timeout plus a margin), is taken over. The base
   check (#405) takes the same slot for its whole suite (#527) and waits for it the same way.

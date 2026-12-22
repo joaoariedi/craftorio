@@ -40,11 +40,14 @@ gh pr list --head <branch> --base <base> --state open --json number,url
 ```
 
 - Found → reuse it.
-- Not found → `gh pr create --base <base> --head <branch> --title "<title>" --body "<body>"`,
+- Not found → `gh pr create --base <base> --head <branch> --draft --title "<title>" --body "<body>"`,
   with the title following the pr-description skill and a short provisional body (the
   `Closes #n` lines your prompt gives). Answer the text's parts in `pr_text` (pr-description
   skill): the engine writes the full body, headings and lists included, and saves it through
   the REST API.
+- Always a draft: the engine marks it ready for review once its whole pipeline passed, never you.
+  The platform refuses a draft (`Draft pull requests are not supported`) → do what your prompt says
+  for it (`drafts_unavailable`); never drop `--draft` on your own.
 
 `pr_number` is the PR number; `pr_url` its URL.
 

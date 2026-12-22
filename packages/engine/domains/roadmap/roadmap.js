@@ -63,6 +63,7 @@ const { itemIssues, withSyncedText } = require('../backlog/issues');
 const issueAuthor = require('../backlog/issue-author');
 const {
   issueOf,
+  issueRefreshField,
   issuesByKey,
   keepLocal,
   withLocalCopies,
@@ -99,6 +100,7 @@ const {
   dependsOnField,
   forgetGoneParents,
 } = require('./roadmap-dependency');
+const { fileMapField } = require('./roadmap-files'); // #640: an edit keeps the item's checked file map
 const { sharedFilesField, stageStart } = require('./roadmap-schedule');
 const { workflowFallbackField } = require('./roadmap-fallback');
 const { findingsField } = require('./roadmap-findings');
@@ -113,6 +115,7 @@ const {
 } = require('./roadmap-stack');
 const {
   mergedPullRequest,
+  mergeLog,
   withStatus,
 } = require('./roadmap-status');
 
@@ -196,8 +199,8 @@ function persisted(roadmap) {
     // a stage's `pause` (#368: its pause line) is the screen's too
     stages: normalizeStages(roadmap.stages || [], true).map(({ pause: _p, ...s }) => ({
       ...s,
-      // `waiting`, `pr` (#797), `run` (#194: its progress), `waitReason` (#381), an open item's `missingTasks` (#548: its run gives them) are the screen's
-      items: (s.items || []).map(({ waiting: _w, pr: _p, run: _r, waitReason: _wr, missingTasks: m, ...x }) => (isFinished(x) ? { ...x, ...(m && { missingTasks: m }) } : { ...x, status: 'planned', error: x.runId ? null : x.error || null })),
+      // `waiting`, `pr` (#797), `run` (#194: its progress), `waitReason` (#381) and `waitFiles` (#618), an open item's `missingTasks` (#548: its run gives them) are the screen's
+      items: (s.items || []).map(({ waiting: _w, pr: _p, run: _r, waitReason: _wr, waitFiles: _wf, changedFiles: _cf, changedKeys: _ck, missingTasks: m, ...x }) => (isFinished(x) ? { ...x, ...(m && { missingTasks: m }) } : { ...x, status: 'planned', error: x.runId ? null : x.error || null })),
     })),
   };
 }
@@ -295,7 +298,7 @@ function cleanItem(raw, known, previous) {
     inputs: Object.fromEntries(Object.entries(raw.inputs && typeof raw.inputs === 'object' ? raw.inputs : {}).filter(([, v]) => typeof v !== 'string' || v.trim())), mock: !!raw.mock, // #785: never a blank input
     ...(reason ? { reason } : {}), ...(modeReason ? { modeReason } : {}), ...(origin ? { origin } : {}), ...(source ? { source } : {}), ...(then ? { then } : {}), ...(cost ? { cost } : {}), ...sharedFilesField(raw, old),
     // #738: the item it builds on (roadmap-dependency.js), #807: stacks on, #159: Security findings (#161: prioritizedAt), #278: workflow fallback
-    ...(agentOverrides ? { agentOverrides } : {}), ...dependsOnField(raw, old), ...stacksOnField(raw, old), ...findingsField(raw, old), ...workflowFallbackField(raw, old, workflow),
+    ...(agentOverrides ? { agentOverrides } : {}), ...dependsOnField(raw, old), ...stacksOnField(raw, old), ...findingsField(raw, old), ...workflowFallbackField(raw, old, workflow), ...fileMapField(old), ...issueRefreshField(old, issues),
     ...issues[0], issues,
     ...runState(state),
   };
@@ -884,7 +887,7 @@ function markStarted(dir, projectId, itemId, { runId = null, error = null }) {
     stages: r.stages.map((s) => ({
       ...s,
       // statuses are derived (withStatus): no run and an error reads as failed, a run as its run's status
-      items: s.items.map((x) => (x.id !== itemId ? x : error ? { ...x, status: 'planned', runId: null, error } : { ...x, status: 'planned', runId, runs: [...(x.runs || []), runId], error: null })),
+      items: s.items.map((x) => (x.id !== itemId ? x : error ? { ...x, status: 'planned', runId: null, error } : { ...x, issueRefresh: undefined, status: 'planned', runId, runs: [...(x.runs || []), runId], error: null })),
     })),
   }));
 }
@@ -963,6 +966,7 @@ module.exports = {
   itemsToStart,
   markStarted,
   mergedPullRequest,
+  mergeLog,
   moveLeftoverQueues,
   normalizeItem,
   openStages,

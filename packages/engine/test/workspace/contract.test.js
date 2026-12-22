@@ -15,6 +15,11 @@ test('#178 the workspace entry keeps its contract', async (t) => {
   const fixtures = {
     appRoot: { args: [] },
     bundledDir: { args: ['workflows'] },
+    // #600: the deep analysis's order and its notice
+    DEEP_ANALYSES: {},
+    deepAnalysisNotice: { args: [{ project: { id: 'demo', name: 'Demo' }, analyses: { security: { status: 'ready', attention: 2 }, quality: { status: 'failed' }, map: { status: 'ready', attention: 0 } } }] },
+    engineStallNotice: { args: [{ at: '2026-12-16 15:34', length: '5 min 40 s', work: 'run index rebuild' }] }, // #975
+    importGuardEvents: { args: [ws] }, // #1033
     layout: { args: [ws] },
     readSettings: { args: [ws] },
     storeFor: { args: [ws] },

@@ -157,17 +157,29 @@ Feature: Roadmap › States: pausing, gates, the base's failures and the Current
   # ---- #552: the running stage is Current, the first open stage before it is Next --------------------
   # An open stage "Earlier work" (one planned item) is put before the demo's stage "Tonight", whose run
   # #16 is running: "Tonight" becomes stage 3 and is the current one; stage 2 is the first open stage.
+  # #640: a merge moved one file and deleted another that stage 2's planned items expect (issues #5522 to
+  # #5526, made up), so their files were checked and the order built again: #5524 now shares the moved file
+  # with #5522, the file of #5523 is to review, #5525 is listed before #5526, which it depends on. While
+  # items wait, a small backlog issue (#5530) that meets nobody's files is offered for the free lane.
 
-  @issue-552
+  @issue-552 @issue-640
   Scenario: The stage with a running item is Current, an earlier open stage shows "Next"
     Given the app is open
     And the roadmap has an open stage "Earlier work" before stage 2
+    And a merge moved and deleted files that planned items of stage 2 expect
     When I open "Backlog" in the sidebar
     And I open the Roadmap
     Then stage 3 is the stage "Tonight"
     And stage 3 is highlighted as the current stage
     And stage 2 shows the "Next" badge
     And stage 2 is not highlighted as the current stage
+    And the roadmap item "Item whose file moved" shows that its file "src/home/panel.js" is now "src/build/panel.js"
+    And the roadmap item "Item whose file was deleted" shows "Files to review" with "src/old/report.js" and waits for them
+    And the roadmap item "Item whose file was deleted" has not started
+    And the roadmap's order shows a wait between #5524 and #5522 saying "same file panel.js"
+    And the roadmap's order shows a change between #5524 and #5522 saying "Now waits"
+    And the roadmap's order shows a clash between #5525 and #5526 saying "#5526"
+    And the roadmap's free lane offers #5530 "Fix a typo in the help page"
 
   @issue-552
   Scenario: With nothing running the first open stage is Current and no stage shows "Next"

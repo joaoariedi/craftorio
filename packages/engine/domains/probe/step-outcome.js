@@ -23,28 +23,14 @@ const SYNTHETIC = /^\((unrecognized failure|the whole suite|the test runner|full
 const LOAD_ERROR = /Cannot find (?:module|package)|MODULE_NOT_FOUND|ModuleNotFoundError|No module named|ImportError while importing|could not compile|error\[E\d{4}\]|no required module provides package|cannot find package|Failed to (?:load url|resolve import)|build failed|BUILD FAILURE|compilation failed/i;
 // a runner that found no test to run
 const NO_TESTS = /No test files? found|no tests? (?:ran|found|to run)|collected 0 items|no test specified/i;
-// the shell's own line for a program that does not exist (sh, bash, zsh, cmd)
-const NOT_FOUND = /(?:^|\n)\s*(?:\S*\/)?(?:sh|bash|dash|zsh|ksh)(?::| \d+:)? (?:line \d+: |\d+: )?([\w.+-]+): (?:command )?not found|command not found: ([\w.+-]+)|'([\w.+-]+)' is not recognized as an internal or external command/;
+// the shell's own line for a program that does not exist (sh, bash, zsh, cmd): shared/failure-kind.cjs's (#1139)
+const { environmentSignal, NOT_FOUND } = require('@craftorio/shared/failure-kind.cjs');
 // lines that never say why: a stack trace's, a runner's banner
 const NOISE = /^\s*(?:at |Require stack|- \/|- [A-Za-z]:\\|\^+\s*$|code: |requireStack|throw |Node\.js v|[{}[\]]+,?\s*$|>\s|npm (?:ERR!|error) (?:A complete log|Lifecycle|code|path|command|errno|signal)|node:internal)/;
 const TELLING = /error|cannot|can't|could not|not found|missing|no module|failed|denied|refused|unable/i;
 const LINE_MAX = 200;
 
-// where each program comes from
-const INSTALL_HINTS = [
-  [['go', 'gofmt'], 'https://go.dev/dl/'],
-  [['cargo', 'rustc', 'rustup'], 'https://rustup.rs'],
-  [['java', 'javac', 'mvn', 'gradle'], 'https://adoptium.net (a JDK), with Maven or Gradle'],
-  [['php', 'composer'], 'https://www.php.net/downloads and https://getcomposer.org'],
-  [['python', 'python3', 'py', 'pip', 'pip3', 'pytest'], 'https://www.python.org/downloads/'],
-  [['node', 'npm', 'npx'], 'https://nodejs.org'],
-  [['pnpm', 'yarn'], '`corepack enable` (it comes with Node.js)'],
-  [['dotnet'], 'https://dotnet.microsoft.com/download'],
-  [['ruby', 'bundle', 'bundler', 'rake', 'rspec'], 'https://www.ruby-lang.org/en/downloads/'],
-];
-
-/** @param {string} tool */
-const installHint = (tool) => INSTALL_HINTS.find(([names]) => names.includes(tool))?.[1] || null;
+const { installHint } = require('@craftorio/shared/project-toolchains.cjs');
 
 /** @param {string} command */
 function programOf(command) {
@@ -73,7 +59,19 @@ function missingTool(type, out) {
   return null;
 }
 
-/** @typedef {{ status: string, why: string, tool?: string, broken?: string[] }} Outcome */
+/** @typedef {{ status: string, why: string, tool?: string, broken?: string[], failure_kind?: string }} Outcome */
+
+// #1139: a failure's kind (failure-kind.js's words): the machine (a missing tool or module, a check stopped by its
+// environment), the project's code as it is (it ran and found something), or unknown (a timeout, a suite that could
+// not start for no named reason, an agent's step)
+/** @param {Outcome} o @param {string} type @param {any} out @returns {Outcome} */
+function withKind(o, type, out) {
+  if (['pass', 'none'].includes(o.status)) return o;
+  if (o.status === 'missing_tool') return { ...o, failure_kind: 'environment' };
+  if (type === 'check' && out.failure_kind === 'environment') return { ...o, failure_kind: 'environment' };
+  if (o.status === 'fail' && (type === 'check' ? out.exit_code != null : type === 'suite')) return { ...o, failure_kind: 'code' };
+  return { ...o, failure_kind: environmentSignal(o.why) ? 'environment' : 'unknown' };
+}
 
 // a red or stopped suite: the tests that ran and failed, by name; none ran: could not run, or no tests
 /** @param {any} out @returns {Outcome} */
@@ -93,6 +91,11 @@ function suiteOutcome(out) {
  */
 function stepOutcome(type, out) {
   if (!out) return null;
+  return withKind(outcomeOf(type, out), type, out);
+}
+
+/** @param {string} type @param {any} out @returns {Outcome} */
+function outcomeOf(type, out) {
   // a runner told to pass with no tests (`--passWithNoTests`, 0 passed): nothing ran
   if (out.status === 'pass') return { status: type === 'suite' && out.passed === 0 && !out.failed ? 'none' : 'pass', why: '' };
   if (['not_run', 'skipped', 'none'].includes(out.status)) return { status: 'none', why: lineOf(out.reason || '') };

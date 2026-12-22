@@ -11,7 +11,8 @@
 // time of each step in past runs (typicalStepTimes), for the roadmap card's ring; runClock,
 // clockText and timerTone (#272): the card's run timer.
 // #184: a step polling a PR with no check yet carries `wait` (an i18n key) on its trail entry, its station and the estimate.
-// #402: so does a poll of the PR watcher that did not wake the agent (its reason: an i18n key or the sentence).
+// #402: so does a poll of the PR watcher that did not wake the agent (its reason: an i18n key or the sentence);
+// #646: with `waitSince`, when the run began to wait for these checks.
 // endingGroups, OPEN_PR and groupName (#792): the group where a run's work lands, named after how the run ends, and its name on screen.
 // Browser: window.RunProgress; Node: module.exports.
 // Loaded before the renderer's files, like every packages/shared/ module (app.js draws its run lists with it).
@@ -105,15 +106,23 @@
       const polled = ev.probe === 'pr_checks' && ev.action === 'poll';
       const watched = polled && ev.wake !== undefined; // the watcher's polls carry `wake`
       const wait = polled && ev.state === 'none' ? WAITING_PR_CHECKS_NONE : (watched && (ev.reason_key || ev.reason)) || null;
-      if ((entry.wait || null) === wait) return false;
+      const draft = !!wait && ev.draft === true; // #621: its PR/MR is still a draft
+      const since = (wait && ev.since) || null; // #646: since when it waits for these checks
+      if ((entry.wait || null) === wait && !!entry.draft === draft && (entry.waitSince || null) === since) return false;
+      if (since) entry.waitSince = since;
+      else delete entry.waitSince;
       if (wait) entry.wait = wait;
       else delete entry.wait;
+      if (draft) entry.draft = true;
+      else delete entry.draft;
     },
 
     'step.finished'(ev) {
       const entry = this.visitOf(ev.step_id);
       if (!entry) return false;
       delete entry.wait;
+      delete entry.waitSince;
+      delete entry.draft;
       entry.status = ev.error ? 'failed' : 'done';
       entry.durationMs = ev.duration_ms || 0;
     },
@@ -339,17 +348,41 @@
     if (ending !== 'pr' && ending !== 'fork') return groups;
     return (groups || []).map((g) => (g.name === MERGE ? { ...g, name: OPEN_PR } : g));
   }
+  /**
+   * #1011: the groups a run is drawn with: the ones it recorded when it started, so renaming a workflow's groups
+   * leaves its past runs as they were; without any, the installed workflow's. A step only the installed workflow
+   * groups (added since) joins the recorded group of its neighbours, so it is no station of its own.
+   */
+  function runGroups(recorded, installed) {
+    if (!recorded?.length) return installed || [];
+    // a run ending in a PR recorded its Merge group as OPEN_PR (endingGroups): the drawn name stays the workflow's Merge
+    const ownOpenPr = !installed?.length || installed.some((g) => g.name === OPEN_PR);
+    const out = recorded.map((g) => ({ ...g, name: g.name === OPEN_PR && !ownOpenPr ? MERGE : g.name, steps: [...(g.steps || [])] }));
+    const known = new Set(out.flatMap((g) => g.steps));
+    for (const g of installed || []) {
+      const steps = g.steps || [];
+      const added = steps.filter((id) => !known.has(id));
+      if (!added.length) continue;
+      const host = out.find((o) => o.steps.some((id) => steps.includes(id)));
+      if (host) host.steps.push(...added);
+      else out.push({ ...g, steps: added });
+    }
+    return out;
+  }
   /** #792: a group's name on screen (`t`: the screen's translator): OPEN_PR is translated. #36: a name the catalog knows
    * (run_list.group_<name>, the bundled workflows' Tests, Develop, Review, …) follows the interface language, the
    * workflow's own name in English and for any other name. */
   const i18n = () => (typeof module === 'object' && module.exports ? require('./i18n') : root.I18n);
+  // A gate splits rounds, a loose step does not (#209). The header and timeline share this mapping.
+  const stationGroups = (stations) => stations.map((st) => ({ name: st.key, steps: st.steps, grouped: st.grouped || !!st.gate }));
+  const stationLabel = (st, t, agentLabel, stepNames) => st.gate ? t('run.your_check') : st.grouped ? groupName(st.name, t) : agentLabel(st.name, stepNames);
   const groupName = (name, t) => (name === OPEN_PR ? t('run_list.open_pr') : i18n()?.translated?.(`run_list.group_${String(name ?? '').replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`, name) || name);
   function trailStations({ steps = [], groups = [], mode = null, start = null, values = null, progress = [], status = 'running', sentBackBy = null } = {}) {
     const stations = workflowStations({ steps, groups, mode, start, values });
     const idle = (st) => ({ ...st, state: st.na ? 'na' : st.gate ? 'gate' : 'todo', round: 0, current: null, agents: [] });
     // #209: a lone step's station does not split the group around it into two rounds; a mode gate's does (the owner's change request
     // is a real loop back to Develop, even when the steps after it are in no group).
-    const chips = progressGroups(progress, stations.map((st) => ({ name: st.key, steps: st.steps, grouped: st.grouped || !!st.gate })), status);
+    const chips = progressGroups(progress, stationGroups(stations), status);
     const indexOf = (chip) => stations.findIndex((st) => chip.key === `group:${st.key}`);
     const visits = chips.map(indexOf);
     // where the run is: the last station it entered (a step of no station, a human gate, stays on it)
@@ -368,8 +401,9 @@
       }
       const state = i === at ? now : i < at || over ? 'done' : sentBackBy && st.steps.includes(sentBackBy) ? 'back' : st.gate ? 'gate' : 'todo';
       // #184: the station the run is at says what its step waits for (an i18n key), while it runs
-      const wait = i === at && now === 'running' ? chips.at(-1).steps.at(-1)?.wait || null : null;
-      return { ...st, state, round: Math.max(...mine.map((c) => c.round)), current: i === at ? chips.at(-1).current : null, agents, ...(wait ? { wait } : {}) };
+      const polling = i === at && now === 'running' ? chips.at(-1).steps.at(-1) : null;
+      const wait = polling?.wait || null;
+      return { ...st, state, round: Math.max(...mine.map((c) => c.round)), current: i === at ? chips.at(-1).current : null, agents, ...(wait ? { wait, ...(polling?.waitSince ? { waitSince: polling.waitSince } : {}), ...(polling?.draft ? { draft: true } : {}) } : {}) };
     });
   }
 
@@ -544,6 +578,8 @@
     endingGroups,
     estimateProgress,
     groupName,
+    stationGroups,
+    stationLabel,
     hydrationEvents,
     pauseLabel,
     pipeline,
@@ -551,6 +587,7 @@
     runClock,
     runEnded,
     runFailed,
+    runGroups,
     startStep,
     timerTone,
     trailOf,

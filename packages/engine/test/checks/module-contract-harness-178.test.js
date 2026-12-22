@@ -30,6 +30,7 @@ const ENGINE_TEST = path.join(__dirname, '..');
 const harness = () => require('../helpers/module-contract');
 const allowanceList = () => require('../helpers/exports-without-contract');
 const contractScript = () => require(path.join(REPO_ROOT, 'scripts', 'contract.js'));
+const moduleContracts = () => require(path.join(REPO_ROOT, 'scripts', 'module-contracts.js'));
 
 const FIRST_FIVE = ['platform', 'project', 'providers', 'run', 'workspace'];
 
@@ -170,31 +171,24 @@ test('#178 the limit of a contract: an export typed any passes whatever it retur
 // ---- the allowance and the modules of this repository ---------------------------------------------
 
 test('#178 the allowance is well formed: sorted, no duplicates, a reason each, real exports of real entries', () => {
+  // #654: the rule lives in scripts/module-contracts.js, which the check command runs too
+  const { allowanceProblems } = moduleContracts();
   const list = allowanceList();
   assert.equal(Array.isArray(list), true);
-  const keys = list.map((e) => `${e.module}.${e.export}`);
-  assert.deepEqual(keys, [...keys].sort(), 'sorted by module, then export');
-  assert.equal(new Set(keys).size, keys.length, 'no duplicates');
-  for (const e of list) assert.equal(String(e.reason || '').trim().length >= 10, true, `a reason for ${e.module}.${e.export}`);
   const entries = contractScript().moduleEntries();
-  for (const e of list) {
-    assert.equal(typeof entries[e.module], 'string', `${e.module} has an entry`);
-    const exported = Object.keys(require(path.join(REPO_ROOT, entries[e.module])));
-    assert.equal(exported.includes(e.export), true, `${e.module} exports ${e.export}`);
-  }
+  const exportsOfEntry = (entry) => Object.keys(require(path.join(REPO_ROOT, entry)));
+  assert.deepEqual(allowanceProblems(list, entries, exportsOfEntry), []);
+  const bad = [{ module: 'zz', export: 'b', reason: 'short' }, { module: 'zz', export: 'a', reason: 'long enough reason' }];
+  assert.equal(allowanceProblems(bad, { zz: 'x.js' }, () => ['a']).length, 3, 'unsorted, no reason, not exported');
 });
 
 test('#178 every module with an entry has a contract test, unless the allowance lists all its exports', () => {
+  const { modulesWithoutContract } = moduleContracts();
   const entries = contractScript().moduleEntries();
-  const list = allowanceList();
-  const missing = [];
-  for (const [mod, entry] of Object.entries(entries)) {
-    if (fs.existsSync(path.join(ENGINE_TEST, mod, 'contract.test.js'))) continue;
-    const exported = Object.keys(require(path.join(REPO_ROOT, entry)));
-    const allowed = new Set(list.filter((e) => e.module === mod).map((e) => e.export));
-    if (exported.some((name) => !allowed.has(name))) missing.push(mod);
-  }
+  const exportsOfEntry = (entry) => Object.keys(require(path.join(REPO_ROOT, entry)));
+  const missing = modulesWithoutContract(REPO_ROOT, entries, allowanceList(), exportsOfEntry);
   assert.deepEqual(missing, [], 'modules whose exports have no contract test and no allowance');
+  assert.deepEqual(modulesWithoutContract(REPO_ROOT, { 'no-such-module-654': 'x.js' }, [], () => ['f']), ['no-such-module-654']);
 });
 
 test('#178 the first five modules have an entry and a contract test that uses the harness', () => {

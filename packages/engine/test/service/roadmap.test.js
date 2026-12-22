@@ -391,6 +391,7 @@ test('roadmap: #168 a real item reads the platform right before it starts; the c
   const item = api['roadmap:get']({ projectId: p.id }).stages[0].items[0];
   assert.equal(item.title, 'Fresh title'); // the item's read-only copy was brought up to date too
   assert.equal(item.body, 'Fresh body');
+  assert.equal(backlog.readBacklog(ws.backlog, p.id).issues[0].body, 'Fresh body'); // #956: and the synced backlog
 });
 
 test('roadmap: #168 an issue found closed on the fresh read is skipped at start, although the cache (and the item) still show it open; the freed slot starts the next item right away', async (t) => {

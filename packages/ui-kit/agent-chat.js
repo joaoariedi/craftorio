@@ -16,6 +16,11 @@
 //   like a send of this chat;
 // - the working line ("<agent> is working… 0:12") and the live turn (#180, window.LiveTurn: drawn at
 //   the end of the conversation, redrawn each second, its Stop calls onStop);
+// - the window of messages (#660): only the last 40 are drawn; "Show earlier"
+//   ([data-testid="agent-chat-earlier"]) draws the 40 before, as many times as asked, until the person
+//   leaves the conversation (showLatest, setVisible(false)); a message is drawn once: a redraw keeps the
+//   element of each message whose markup did not change, adds the new ones and removes those that left
+//   the window, so a long history never grows the page (onRender gets the elements just drawn);
 // - scroll: the owner's position is kept on a redraw unless they were at the end; Send scrolls to the end;
 // - attachments and pasted images (#130) for the next send (addAttachment; with pasteImages, a pasted
 //   image becomes one), as removable chips;
@@ -31,6 +36,7 @@
   const i18n = () => (typeof module === 'object' && module.exports ? require('@craftorio/shared/i18n') : root.I18n);
   const t = (...a) => i18n()?.t(...a) ?? a[0];
   const NEAR_END = 40;
+  const PAGE = 40; // #660: the messages drawn from the end, and how many more "Show earlier" draws
   const SLOTS = ['head', 'top', 'pills', 'compose', 'actions', 'foot'];
   /* global esc, markdownHtml, fmtCost, errMsg */
   const escape = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -105,7 +111,7 @@
    * result (fromBox false: a pill or ask(), not the text box),
    * placeholder, sendLabel, onUnreadChange(unread); and for a view's own parts: renderMessage(m, i, all)
    * (markup, '' to skip one, undefined for the default), roleOf(m), emptyHtml(), pendingHtml(flight),
-   * afterHtml() (after the live turn), onRender(log), workingText(), workingLine(time) (#781: the working line as
+   * afterHtml() (after the live turn), onRender(log, added) (added: the message elements just drawn), workingText(), workingLine(time) (#781: the working line as
    * ActivityLine's options, null for the default one; time: the elapsed m:ss), canSend() / inputEnabled() (the
    * controls' state besides busy), sendTitle() (#322: the reason a disabled Send or text box shows in its
    * title), beforeSend(text, attachments) (false: not sent, the text stays),
@@ -117,7 +123,9 @@
     const o = { agent: 'Agent', ...opts };
     const ids = o.ids || {};
     const cls = o.classes || {};
-    const s = { messages: [], extBusy: false, flight: null, turn: null, live: null, error: '', attachments: [], visible: true, unread: false, seen: 0, started: false, timer: null };
+    const s = { messages: [], extBusy: false, flight: null, turn: null, live: null, error: '', attachments: [], visible: true, unread: false, seen: 0, started: false, timer: null,
+      // #660: how many messages are drawn from the end, and the messages drawn ({ i, role, html, el }, in order)
+      limit: PAGE, drawn: [] };
     const p = o.parts ? adopt(container, o) : build(container, o, ids, cls);
     const { root: rootEl, log, input, send: sendBtn, form, working, chips, slots } = p;
 
@@ -161,15 +169,15 @@
     }
     const wrap = (role, html, extra = '') => `<div class="agent-chat-msg${extra}" data-testid="agent-chat-message" data-role="${role}">${html}</div>`;
     const liveHtml = () => (s.live && root.LiveTurn ? root.LiveTurn.html(s.live, { stop: !!o.onStop }) : '');
-    function logHtml() {
-      const list = s.messages;
+    // the markup before the messages: the empty state, or "Show earlier" when older messages are not drawn
+    function headHtml(start) {
+      if (!s.messages.length && !inFlight() && o.emptyHtml) return o.emptyHtml();
+      if (start <= 0) return '';
+      return `<div class="agent-chat-earlier-row"><button type="button" class="btn ghost sm agent-chat-earlier" data-testid="agent-chat-earlier" data-agent-chat-earlier>${e(t('agent_chat.show_earlier'))}</button></div>`;
+    }
+    // the markup after the messages: the message in flight, the live turn, the view's own, the error
+    function tailHtml() {
       const out = [];
-      if (!list.length && !inFlight() && o.emptyHtml) out.push(o.emptyHtml());
-      list.forEach((m, i) => {
-        const own = o.renderMessage ? o.renderMessage(m, i, list) : undefined;
-        const html = own === undefined || own === null ? messageHtml(m, o.agent) : own;
-        if (html) out.push(wrap(roleOf(m), html));
-      });
       if (pendingShown()) {
         const f = inFlight();
         const own = o.pendingHtml ? o.pendingHtml(f) : undefined;
@@ -179,6 +187,60 @@
       if (o.afterHtml) out.push(o.afterHtml());
       if (s.error) out.push(`<p class="error small agent-chat-error" data-testid="agent-chat-error" role="alert">${e(s.error)}</p>`);
       return out.join('');
+    }
+    const doc = () => log.ownerDocument || root.document;
+    function nodesOf(html) {
+      if (!html) return [];
+      const box = doc().createElement('div');
+      box.innerHTML = html;
+      return [...(box.childNodes || [])];
+    }
+    // a DOM that parses no markup (the page tests' fake DOM, which keeps strings): the log as one string
+    let parses = null;
+    const parsesMarkup = () => (parses ??= nodesOf('<i></i>').length === 1); // i18n-ignore
+    // #660: the last s.limit messages, each drawn once; returns the message elements just drawn
+    function paintLog() {
+      const list = s.messages;
+      const start = Math.max(0, list.length - s.limit);
+      const shown = [];
+      for (let i = start; i < list.length; i++) {
+        const m = list[i];
+        const own = o.renderMessage ? o.renderMessage(m, i, list) : undefined;
+        const html = own === undefined || own === null ? messageHtml(m, o.agent) : own;
+        if (html) shown.push({ i, role: roleOf(m), html });
+      }
+      if (!parsesMarkup()) {
+        log.innerHTML = headHtml(start) + shown.map((d) => wrap(d.role, d.html)).join('') + tailHtml();
+        return [log];
+      }
+      // what is in the log besides the messages drawn (the parts around them, an adopted log's own
+      // markup, something a view wrote there) is drawn again
+      const mine = new Set(s.drawn.map((d) => d.el));
+      for (const n of [...log.childNodes]) if (!mine.has(n)) log.removeChild(n);
+      const old = new Map(s.drawn.map((d) => [d.i, d]));
+      const next = [];
+      const added = [];
+      for (const d of shown) {
+        const kept = old.get(d.i);
+        // the same message, drawn as before and still in place: its element stays
+        if (kept && kept.html === d.html && kept.role === d.role && kept.el.parentNode === log) { old.delete(d.i); next.push(kept); continue; }
+        const el = nodesOf(wrap(d.role, d.html))[0];
+        next.push({ ...d, el });
+        added.push(el);
+      }
+      for (const d of old.values()) d.el.parentNode?.removeChild(d.el);
+      // in order, from the end: an element already before the next one does not move
+      let ref = null;
+      for (let k = next.length - 1; k >= 0; k--) {
+        const el = next[k].el;
+        if (el.parentNode !== log || el.nextSibling !== ref) log.insertBefore(el, ref);
+        ref = el;
+      }
+      s.drawn = next;
+      const first = log.firstChild;
+      for (const n of nodesOf(headHtml(start))) log.insertBefore(n, first);
+      for (const n of nodesOf(tailHtml())) log.appendChild(n);
+      return added;
     }
     function renderWorking() {
       if (!working) return;
@@ -221,8 +283,8 @@
     function render({ end = false } = {}) {
       const top = log.scrollTop;
       const toEnd = end || atEnd();
-      log.innerHTML = logHtml();
-      o.onRender?.(log);
+      const added = paintLog();
+      o.onRender?.(log, added);
       renderAttachments();
       syncControls();
       if (toEnd) scrollToEnd(); else log.scrollTop = top;
@@ -297,6 +359,16 @@
     });
     // the live turn's Stop and its steps' toggle (#180)
     log.addEventListener('click', (ev) => {
+      // #660: "Show earlier" draws the PAGE messages before; what was in view stays in place
+      if (ev.target.closest('[data-agent-chat-earlier]')) {
+        const top = log.scrollTop;
+        const height = log.scrollHeight;
+        s.limit += PAGE;
+        const added = paintLog();
+        o.onRender?.(log, added);
+        log.scrollTop = top + (log.scrollHeight - height);
+        return;
+      }
       if (ev.target.closest('[data-agent-chat-live]') && root.LiveTurn) root.LiveTurn.onClick(ev, s.live, { onStop: o.onStop, render: renderLive });
     });
 
@@ -354,7 +426,13 @@
       attachments: () => s.attachments.slice(),
       setVisible(on) {
         s.visible = !!on;
-        if (s.visible) markSeen();
+        if (s.visible) markSeen(); else s.limit = PAGE; // #660: hidden, the earlier messages asked for leave on the next draw
+      },
+      /** #660: the person left the conversation: only the last messages are drawn again. */
+      showLatest() {
+        if (s.limit === PAGE) return;
+        s.limit = PAGE;
+        render({ end: true });
       },
       isUnread: () => s.unread,
       markSeen,
@@ -374,7 +452,7 @@
     return chat;
   }
 
-  const AgentChat = { create, elapsed, messageHtml };
+  const AgentChat = { create, elapsed, messageHtml, PAGE };
   if (typeof module === 'object' && module.exports) module.exports = AgentChat;
   if (typeof window !== 'undefined') root.AgentChat = AgentChat;
 }(typeof window !== 'undefined' ? window : globalThis));

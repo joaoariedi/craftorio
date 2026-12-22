@@ -133,7 +133,7 @@ test('release run (mock): the review prompt carries every fix round, the release
   assert.match(prompt, /e2e/i, 'the suites\' trail');
 });
 
-test('release run (mock): the summary leads the ship gate message, above "Not on origin yet", and the choices stay ship and hold (#290)', { timeout: 120000 }, async (t) => {
+test('release run (mock): the summary leads the ship gate message, above "Not on origin yet", and the choices are ship, test again (#613) and hold (#290)', { timeout: 120000 }, async (t) => {
   const { started, shipGate } = await runRelease(t, { mockSequences: { suite: { unit: ['fail', 'pass'], e2e: ['pass'] } } });
   assert.ok(shipGate, `the ship gate opened (steps: ${started.join(', ')})`);
   const message = String(shipGate.message || '');
@@ -142,7 +142,7 @@ test('release run (mock): the summary leads the ship gate message, above "Not on
   assert.ok(timeline >= 0, `the summary's Timeline is in the gate message:\n${message}`);
   assert.ok(origin >= 0, 'the gate message still lists what is not on origin');
   assert.ok(timeline < origin, 'the summary comes before "Not on origin yet"');
-  assert.deepEqual((shipGate.choices || []).map((c) => c.id), ['ship', 'hold']);
+  assert.deepEqual((shipGate.choices || []).map((c) => c.id), ['ship', 'test_again', 'hold']);
 });
 
 test('release run (mock): release-summary.md in the run folder has a verdict, Timeline, The fixes, Before you ship, Follow-ups in that order (#290)', { timeout: 120000 }, async (t) => {

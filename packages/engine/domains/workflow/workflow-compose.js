@@ -76,7 +76,7 @@ const TOOLCHAIN = {
   rust: ['bash:cargo'],
 };
 // a test command's runner the policy allows, beyond the language's own
-const RUNNERS = ['./gradlew', './mvnw', 'cargo', 'dotnet', 'go', 'gradle', 'mvn', 'node', 'npm', 'npx', 'pnpm', 'poetry', 'py', 'pytest', 'python', 'python3', 'uv', 'yarn'];
+const RUNNERS = ['./gradlew', './mvnw', 'bundle', 'cargo', 'composer', 'dotnet', 'go', 'gradle', 'make', 'mvn', 'node', 'npm', 'npx', 'pnpm', 'poetry', 'py', 'pytest', 'python', 'python3', 'uv', 'yarn'];
 
 // the workflow provider definition of the CLI the agents run on (its adapter's, as the Builder writes it)
 const PROVIDERS = { claude: registry.byId('claude').definition };
@@ -316,6 +316,8 @@ function changeSteps(s, review) {
     { when: "output.status == 'blocked'", goto: 'verify_failed' },
     { when: 'true', goto: 'develop', max_visits: 2, on_exhausted: 'verify_failed' },
   ];
+  // #621: no draft on the repository: the suite (by module above) runs whole here before the PR opens ready
+  const wholeSuite = { id: 'whole_suite', fragment: 'pr-pipeline', command: literal(s.testCommand) };
   return [
     { id: 'code_review', fragment: 'dev-pipeline', agent: 'reviewer', transitions: [
       // #203: a blocking security finding (critical or high, high confidence, an exploit) goes back like a rejection
@@ -337,9 +339,9 @@ function changeSteps(s, review) {
     ...(local
       ? [{ id: 'resolve_merge', fragment: 'local-merge-pipeline', agent: 'developer' }, { id: 'merge_blocked', fragment: 'local-merge-pipeline' }, { id: 'push_main', fragment: 'local-merge-pipeline' }]
       : prCi
-        ? [{ id: 'ci', fragment: 'pr-pipeline', agent: 'ci_pusher' }, { id: 'ci_failed', fragment: 'pr-pipeline' }, { id: 'pr_monitor', fragment: 'pr-pipeline' }]
+        ? [{ id: 'ci', fragment: 'pr-pipeline', agent: 'ci_pusher' }, { id: 'ci_failed', fragment: 'pr-pipeline' }, wholeSuite, { id: 'pr_monitor', fragment: 'pr-pipeline' }]
         // #807 stack_follow: a stacked run follows its parent PR/MR there until it merges
-        : [{ id: 'pr_open', fragment: 'pr-pipeline', agent: 'ci_pusher' }, { id: 'stack_follow', fragment: 'pr-pipeline', agent: 'ci_pusher' }, { id: 'pr_monitor', fragment: 'pr-pipeline' }]),
+        : [{ id: 'pr_open', fragment: 'pr-pipeline', agent: 'ci_pusher' }, { id: 'stack_follow', fragment: 'pr-pipeline', agent: 'ci_pusher' }, wholeSuite, { id: 'pr_monitor', fragment: 'pr-pipeline' }]),
   ];
 }
 

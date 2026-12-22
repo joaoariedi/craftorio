@@ -48,6 +48,12 @@ release on the Releases screen. It is a recommendation: the choices are unchange
 answer the gate. A run with one green round of each suite skips it; a review that fails or times out
 never blocks: the gate opens with a line saying the summary is missing.
 
+The next release (Code & Build › Releases) holds what merged since the last one: the runs merged locally and
+(#686) the runs whose pull request merged and that no release tag holds yet, plus the issues the base's commits
+since the last tag close or name (`Closes #n`, `(#n)`; a run's own PR number is not an issue). A project whose
+backlog is not synced reads its issues' labels from GitHub / GitLab (once each), else takes the type of the commit
+that closes them, so the notes' sections and the suggested version follow its bugs and enhancements.
+
 It starts from Code & Build › Releases, or when a roadmap reaches a **cut line**: "Release here"
 on a stage of the Roadmap draws one after it, with the release's name, and the stages after the
 line wait until that release shipped (a held or failed release pauses the roadmap there; a release
@@ -137,8 +143,14 @@ the pt-BR translation; a failed turn or an unusable answer keeps the draft, with
 The same version written again replaces its section. The files are committed on `release-fix-<run id>`
 before the suites, so Ship merges and tags them; the Ship gate shows the section and names the merged
 issues that had no changeset; to change the section before it ships, Hold, commit your edit on that
-branch and resume from the gate. A release without a product skips the step; a simulation writes
-nothing, calls no model and says which files and items it would write. The feature and fix runs add the changesets: the developer adds
+branch and resume from the gate. A simulation writes nothing, calls no model and says which files and items it would write.
+#685: a project that declares no products is a single product: its root `CHANGELOG.md` gets the section from
+what merged since its last tag. An existing `## [Unreleased]` section (Keep a Changelog) becomes the version's
+section: its items stay where they are and the generated items are added once (one whose `#n` it already lists is
+left out; Added / Fixed match Features / Fixes). A project with no `CHANGELOG.md` gets none created, and the Ship
+gate says so. The notes saved in Code & Build › Releases (input `release_notes`, filled only when edited there)
+are the section written, instead of the draft and the agent's turn. A shipped release whose suites were green at
+their first round (no review turn) gets its summary made from its run, so the Releases screen opens it. The feature and fix runs add the changesets: the developer adds
 `.changeset/<slug>-<issue>.md` (each package changed, `patch` / `minor` / `major`, one user-facing line)
 when it changes a package's code, none for a change of only tests or docs.
 
@@ -192,13 +204,48 @@ A project works one of two ways, set in Project settings › General › Branch:
     earlier version's pull request merge, a merge commit whose files are exactly the tested commit's.
     A protected production that refuses the push gets a pull request instead.
   - `pull_request` (the default in Remote and Fork modes, a team working by pull request): Craftorio
-    opens the pull request from the work branch to production with `gh` / `glab` and the run stops
-    at Ship failed with its link. Merge it, then **Try again**: production already holds the commit,
-    so only the tag is put. A pull request merged with a squash counts as landed too: one commit on
-    what production had, with exactly the tested commit's files.
+    opens the pull request from the work branch to production with `gh` / `glab`; its description
+    lists the changes and issues since production, in the project's language, with the suites'
+    counts. In Remote and Fork modes the run then **waits** at `wait_approval` ("waiting for the
+    team to approve the version", with the link the platform's CLI returned, never one written by a
+    model), sees the merge by itself (a `pr_monitor`, as a feature's run does) and puts the tag; in
+    Local mode it stops at **Ship failed**: merge it, then Try again. A pull request
+    closed without merging stops at **Version's pull request closed** (Try again / Stop). A team
+    that merged more into the work branch while the version waited lands those changes too: the
+    run then puts no tag and says what production holds beyond the tested commit
+    (`landed_with_more`), for the owner to decide. A pull
+    request merged with a squash counts as landed too: one commit on what production had, with
+    exactly the tested commit's files.
   The tag goes on production after the commit landed (`domains/releases/release-production.js`).
+- **Where the version comes from (#613)**: in Remote and Fork modes (input `mode`, filled by the
+  app) the version is made from **origin's work branch**, fetched at the start; the version's
+  commit is made on top of it in the run's own copy and goes up from there. The person's local
+  branch is not needed nor changed, except a fast-forward when it has nothing of its own. In
+  Local mode, a remote that is ahead is asked about before anything is tested (**The team has new
+  changes**: "the team has 2 changes you do not have here", **Bring them** recommended), never only
+  in the log. A project with one branch and no remote is unchanged.
+- **The remote moved while the suites ran**: the Ship gate says what is new (`remote_moved`) and
+  offers **Test again** (brings it into the release's branch and runs the suites again) or Ship
+  what was tested. In Local mode the push of the local branch is refused while origin has changes
+  the version has not: the gate says so, Ship stops before merging anything and **Ship failed**
+  offers Test again. The Ship gate also lists what goes up (changes and issues between production
+  and the version, in the person's language, the same list before the first version) and says
+  "N changes are not in this version" when origin has more.
+- **Issues delivered into the work branch**: GitHub and GitLab close an issue only when its pull
+  request enters the default branch. When a feature's pull request merges into a work branch that
+  is not the default one, Craftorio comments on each issue (naming the branch and the commit) and
+  closes it (the default, `close_issues_at: merge`). With `close_issues_at: release` in the project's
+  `.craftorio/project.yaml`, they stay open until the version goes up.
 - **The project's own automation**: with `release_ci: wait`, the run waits for the CI runs the push
-  to production and the tag start, and tells their result; Craftorio does not publish again.
+  to production and the tag start, and tells their result; Craftorio does not publish again. #687: the app
+  fills `wait` when the repository has a CI file a version tag starts (GitHub Actions on `push: tags`, GitLab on
+  `$CI_COMMIT_TAG`); the project's or the repository's own `release_ci` still wins.
+- **The release's mode (#687)**: a release takes the mode its project's runs take: this project's Feature / Fix
+  parameters, the repository's `kinds` (`.craftorio/project.yaml`), then the run defaults (the wizard's pick, the
+  ways-of-working profile); Local when none says. The Releases screen says it before Run checks. In Remote and Fork
+  modes on **one branch**, Ship never pushes the base: it pushes the tested commit to `release/<tag>`, opens the
+  version's pull request to the base and waits for the team's checks and merge (**Waiting for the team's
+  approval**), then tags the team's merge (the tested commit, its squash, or the merge commit that brought it in).
 - **An urgent fix** (`workflows/fix.yaml`, `hotfix: true`) starts from production in every mode:
   the run's `base_branch` becomes the production branch and `work_branch` the work branch when it
   starts (`service/seed-runs.js`), and the run log and the Start panel (`start-hotfix-branches`)
@@ -218,6 +265,39 @@ A project works one of two ways, set in Project settings › General › Branch:
       second closed, saying the work branch did not get it.
     - **Fork**: the first one goes to the original's production; the log says so at the start,
       and the run stops when it opens it if the original refuses it.
+- **The hotfix lane** (#787, `fragments/hotfix-lane.yaml`): with `hotfix: true` a fix lands in minutes, not after
+  the whole pipeline.
+  - **The exception**: a hotfix is the only run that reaches the base before its whole suite is green (the owner's
+    decision of 2026-12-13 against `quality-not-negotiable`). The whole suite still runs, right after the merge.
+  - **Rollback first**: the Start panel asks whether a rollback solves it and, when the project has a release,
+    offers a revert of the last one (`start-hotfix-rollback`, `workflows/revert.yaml`) before the hotfix.
+  - **Before the merge**: reproduce, develop (the smallest change with its regression test), the rule, secret
+    and dependency checks, then `hotfix_tests` (the tests of the touched files and their direct dependents,
+    `scope: affected`, no whole-suite fallback), `hotfix_smoke` (the project's `smoke_command`, else the E2E
+    tagged `@smoke`; none configured: the run says so at the start) and `hotfix_review` (one reviewer on a fast
+    model, blocking only on correctness and security). No code review round, whole suite, E2E nor verify step.
+  - **The owner's gates stay**: a breaking change still writes its migration notes and waits at the breaking
+    gate; `approve_before_merge` waits at **Your approval (hotfix)** (`hotfix_validate`) before the merge.
+  - **The merge**: Local mode merges and pushes at once (`push_main`). Remote mode opens the pull request with
+    no CI wait and `pr_monitor` merges it with the owner's bypass (as for factory PRs) when the only thing in the
+    way is the CI still running or the branch protection; never over a check that already failed, a change
+    request or a conflict, with the project's merge method (else a squash). Without the right to bypass, the card
+    says the run waits for the CI. Only the hotfix's own pull request: the second one, to the work branch, follows
+    the project's auto-merge as any other. Fork + PR: the
+    pull request opens with no CI wait and the original's maintainers merge it.
+  - **Right after** (**Verifying after the hotfix**, `hotfix_verify`, `base_check: false`): the whole test command
+    (Local: on the merged base; Remote: on the run's branch as it was merged), and the CI on the base started by
+    hand where the platform allows it (`gh workflow run <ci> --ref <base>`). The run stays open until it ends.
+    Green ends the run and says so; a suite that could not run (no test command, the environment) ends partial
+    with nothing filed.
+  - **Red after the hotfix** (`hotfix_red`, a failed test, not the environment): a fix issue is filed with the
+    failing tests and the hotfix's commit (labels `bug`, `hotfix-followup`), the person is notified (phone push
+    when enabled), and the gate offers **Revert the hotfix** (a child revert run) or keeping it to fix forward.
+  - **On screen**: the run's banner (`run-hotfix-banner`) says it is a hotfix, which tests ran, which were
+    postponed and that the whole suite runs after the merge.
+  - **Brought back**: the two-branch behaviour above (#611) stays; the verification runs right after the merge
+    into production, before the second pull request, whatever it says; not green there, the run ends partial
+    even when the work branch already had the hotfix.
 - **Diverged branches** (somebody changed production by hand): the release run checks right after
   the version step, before the suites, and stops at the **Production changed** gate with the
   commits production has and the work branch has not. **Bring them** merges them into the release's
@@ -226,7 +306,7 @@ A project works one of two ways, set in Project settings › General › Branch:
   keep merge commits (`keep_merges: true`), so production's commits brought in stay ancestors even
   when another run moved the local work branch meanwhile.
 - **Stopping halfway**: a work branch that moved since the check (`moved`), a refused push
-  (`push_refused`), a pull request waiting (`pull_request`) or a diverged pair (`diverged`) leaves
+  (`push_refused`) or a diverged pair (`diverged`) leaves
   production as it was and nothing tagged. A restart finds production already at the commit and
   only tags; a second Ship does nothing.
 
@@ -235,7 +315,7 @@ A project works one of two ways, set in Project settings › General › Branch:
 
  1 release run   ─► version + notes on work ─► suites ─► Ship gate: "N commits go up to <production>"
  2 Ship          ─► check production and the tag ─► push work ─► merge (or pull request) ─► tag
- 3 pull request  ─► merged by the team ─► Try again ─► tag only
+ 3 pull request  ─► wait_approval (the run waits) ─► merged by the team ─► tag only
 ```
 
 Full Git Flow (a `release/x` branch, its fixes going back) is not supported yet.

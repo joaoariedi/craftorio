@@ -12,12 +12,11 @@
 //                      run-security (#203: a finished run's "Security notes"; --mode clean: none)
 //                      (default dashboard, the menu's Home (#255: the flow strip, "What needs you" and
 //                      "Today" on demo data; its Analytics tab: --view analytics; home-empty: Home in a
-//                      new workspace, no project and no run: how to start; onboarding (#644): the new-project
-//                      wizard over that Home, --mode start | repository | cloning | access-error | analysis |
-//                      review); projects: the Projects screen; roadmap: the
+//                      new workspace, no project and no run: how to start; onboarding (#644, #607): the
+//                      project import over that Home, --mode <its screen> (scripts/screenshot/views/onboarding.js));
+//                      projects: the Projects screen; roadmap: the
 //                      same as backlog --mode roadmap; the Supervisor's drawer: --view workflows --click
-//                      "[data-testid=supervisor-fab]"; a folded menu group: --click ".nav-group[data-group=workflows]
-//                      .nav-group-title"; oracle: Settings with the Oracle's drawer open from its
+//                      "[data-testid=supervisor-fab]"; an area's menu (#622): --click "#rail-automation"; oracle: Settings with the Oracle's drawer open from its
 //                      header button; Home shows its docked panel; nightwatch (#172): two
 //                      replayed nights, packages/engine/domains/night/night-watch-demo.js, also Home's morning
 //                      summary; its turn-on form: --click "#nw-switch", the permissions' Save /
@@ -29,7 +28,7 @@
 //                      than the Dashboard, whose panel reads the answers; the Edit form of its
 //                      memory: --click "#oracle-dock [data-oracle-memory]")
 //   --tab <name>       settings: general | interface | notifications | agents | execution | backlog | budget | oracle | data | advanced | about; workflows: runs | definitions | builder | pipelines;
-//                      project: overview | conflicts | architecture | refactor | security (#154: its modes in views/project.js; conflicts --mode loading | no-runs | not-git;
+//                      project: overview | conflicts | architecture | refactor | probe (#627: its modes and the offer's, --tab summary --mode offer | offer-pr, in screenshot/probe-states.js) | security (#154: its modes in views/project.js; conflicts --mode loading | no-runs | not-git;
 //                      architecture --mode map-refresh: a saved city plan that covers part of the files, #372;
 //                      architecture --mode city: the project city of #373, a demo repository with a city plan;
 //                      architecture --mode city-agents: that city with two simulated runs in progress on it, #374;
@@ -61,6 +60,20 @@
 //                      [data-testid=discovery-card-title]" --click "[data-testid=discovery-commit]";
 //                      #259: Shape's automation runs on a card (Running…), Ready's is off; a column's
 //                      automation settings: --click "[data-testid=discovery-column-automation][data-column=shape]")
+//                      settings (#919, with --tab agents): accounts-v2 (Agents and accounts, each state of an
+//                      account) | accounts-v2-waiting (work waiting for an account) | accounts-v2-empty | accounts-v2-error |
+//                      accounts-v2-add (#920: accounts-v2 with API offered too and a simulated sign-in terminal; the form:
+//                      --click "[data-testid=accounts-v2-add]" --fill "[data-testid=accounts-v2-form-type]=api"
+//                      --fill "[data-testid=accounts-v2-form-billing]=postpaid"; the open sign-in: --click
+//                      "[data-testid=accounts-v2-sign-in]") |
+//                      accounts-v2-distribution (#924: no account in exclusive use; the tab: --click "#agents-tab-distribution") |
+//                      accounts-v2-next-priority | -alternating | -smart | -missing | -wait | -failed (#925: the same tab
+//                      with the next run's card: each strategy in force, Smart with missing data, an expected wait, no forecast) |
+//                      accounts-v2-exclusive-menu | -dialog | -api (#927: no exclusive use yet; each opens itself Work's
+//                      ⋯ menu, its start dialog, or Codex API's dialog with the charges box) |
+//                      accounts-v2-exclusive-until (#928: the banner with an end; accounts-v2 shows it with no end;
+//                      accounts-v2-exclusive-distribution opens the read-only Distribution tab under it); a
+//                      narrow page (#929): --size 1100x800 --oracle conversation, accounts-v2-more opens its More menu
 //   --run <mock|dir>   run-chat: a simulated software-development run (default) or a copy of a run folder
 //   --workflow <file>  the workflow of the simulated run (default software-development.yaml)
 //   --pipeline <file>  run: starts this saved pipeline instead (#135, e.g. release-then-refactors.yaml):
@@ -96,7 +109,11 @@
 //                      simulated, "Pausing after stage 2" with Cancel pause; --click "[data-rm=pause]"
 //                      opens the Pause menu) | parked (#395: the item waiting at the developer's gate
 //                      parked, "Parked at Developer check" and the bar's "1 parked at a gate") |
-//                      memory (#128: running, the next start held for memory, "Waiting for memory: …")
+//                      memory (#128: running, the next start held for memory, "Waiting for memory: …") |
+//                      files (#698: an item whose issue names no file, "No files named", and one with the
+//                      files the Product Owner named) | refresh (#956: an item whose refinement was rejected, its
+//                      problems and the closed proposal; --click "[data-testid=rm-refresh-proposal] summary" opens it) |
+//                      keys (#618: three items waiting for the running one over translation catalogs and a file)
 //   --project <p>      backlog / roadmap: the demo project as gitlab | self-hosted | rust-backend (#735,
 //                      #745; scripts/screenshot/demo-project.js), e.g. its run dialog: --click ".bl-check"
 //                      --click "#btn-bl-assign" --fill "#assign-workflow=feature.yaml"
@@ -174,9 +191,12 @@ const evidence = require('@craftorio/engine/domains/evidence/evidence');
 const I18n = require('@craftorio/shared/i18n');
 const machineSlot = require('@craftorio/engine/engine/machine-slot');
 const {
+  demoAccountsAdd,
+  demoAccountsWaiting,
   demoKeepAwake,
   demoMemoryHold,
   demoMissingClis,
+  demoNextRun,
   simulateChannels,
 } = require('./screenshot/channels');
 const { writeChecks } = require('./screenshot/checks');
@@ -248,9 +268,7 @@ const VALUE_OPTIONS = {
   '--release-filter': 'releaseFilter',
   '--review': 'review',
   '--roadmap': 'roadmap',
-  '--source': 'source',
   '--stable': 'stable',
-  '--taken': 'taken',
 };
 
 function parseArgs(argv, views = VIEWS) {
@@ -414,7 +432,7 @@ function main() {
   try {
     slot = machineSlot.acquireSlotSync(machineSlot.SCREENSHOT_SLOT, {
       holder: `npm run screenshot (${args.view})`,
-      onWait: (h) => console.log(`screenshot: waiting for the screenshot slot (held by pid ${h?.pid ?? '?'}${h?.holder ? `, ${h.holder}` : ''})`),
+      onWait: (h, queue) => console.log(`screenshot: waiting for the screenshot slot (held by pid ${h?.pid ?? '?'}${h?.holder ? `, ${h.holder}` : ''}): ${machineSlot.lineText(queue)}`),
     });
   } catch (e) {
     console.error(`screenshot: ${e.message}`);
@@ -518,8 +536,10 @@ function main() {
   }
 
   app.on('browser-window-created', (_e, win) => {
-    win.setMinimumSize(400, 300);
-    win.setContentSize(...args.size);
+    const resize = () => { if (!win.isDestroyed()) { win.setMinimumSize(400, 300); win.setContentSize(...args.size); } };
+    resize();
+    // the constructor sets the app's own minimum (1100 wide) after this event: a narrower --size is set again once it returned
+    setImmediate(resize);
     win.webContents.on('console-message', (ev) => { if (ev.level === 'error') console.log(`[renderer:error] ${ev.message}`); });
     // #263: the Agents window (opened from the main window with --agents-window) is the one captured;
     // #346: so is the Mockups editor window (opened by a view whose secondWindow(args) says so)
@@ -636,11 +656,9 @@ function main() {
       el.focus();
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));`);
     await pause(1500); // the app's first load (account, settings, workflows)
-    // every capture starts with the menu's groups open: a fold made in an earlier capture is remembered (#254)
-    await js('document.querySelectorAll(\'.nav-group.collapsed .nav-group-title\').forEach((b) => b.click());');
     const page = { args, click, grab: () => grab(win), js, pause, project, run, runDirs, win };
     if (args.workflowGiven && !view.live) await js(`await api.setSettings({ lastWorkflow: ${JSON.stringify(args.workflow)} });`);
-    // the view's seed module opens its screen, else its menu entry (#254); a lab screen with
+    // the view's seed module opens its screen, else its menu entry (#254; in its area's menu, #622); a lab screen with
     // --developer-mode off has no menu entry: showView draws its lab panel (#388)
     const labLocked = args.developerMode === 'off' && LAB_VIEWS.includes(args.view);
     if (labLocked) await js(`showView(${JSON.stringify(args.view)});`);
@@ -692,7 +710,7 @@ function main() {
     }
   }
 
-  const answers = { ...demoMissingClis(appDir, args.missingClis), ...demoMemoryHold(appDir, args.roadmap) };
+  const answers = { ...demoMissingClis(appDir, args.missingClis), ...demoMemoryHold(appDir, args.roadmap), ...demoAccountsWaiting(args.mode), ...demoAccountsAdd(args.mode), ...demoNextRun(args.mode) };
   simulateChannels(ipcMain, demoKeepAwake(appDir, args.keepAwake), Object.keys(answers).length ? answers : null, args.oracle === 'answering', args.po);
   require(path.join(appDir, 'apps', 'desktop', 'host', 'main'));
 }

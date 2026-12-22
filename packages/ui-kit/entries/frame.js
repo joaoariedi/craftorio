@@ -15,6 +15,8 @@ const FrameEntry = {
   applyDeveloperMode,
   /** Shows or hides the Simulation checkboxes as Simulation mode says (Settings › Execution). */
   applySimulationMode,
+  /** Whether Developer mode is on (Settings › Execution, #215): the lab screens and the switches behind it (#606). */
+  developerMode,
   /** Whether a run this window follows is running. */
   isRunLive,
   /** Why a shortcut to the lab screen `view` is disabled: it names the screen and the switch (#215). */
@@ -31,6 +33,8 @@ const FrameEntry = {
   openNextGate,
   /** Opens a run this window does not follow: its recorded events are replayed into the run view. */
   openPastRun,
+  /** Follow a newly started execution when Activity opens before its first event. */
+  followRunActivity,
   /** Lights the open screen's menu entry. */
   paintNav,
   /** The gates waiting for an answer in the runs this window follows. */

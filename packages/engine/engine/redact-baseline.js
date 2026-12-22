@@ -4,6 +4,8 @@
 // `env` values of a spawn's `--mcp-config` JSON (`redactMcpConfig`) and the output of a
 // environment dump tool call (`isEnvDump`, `redactEnvDump`). The one list of token shapes:
 // packages/engine/domains/evidence/findings.js scrubs finding bundles with `redactBaseline` too.
+// #1000: also a password inside a link (`https://user:<password>@host/path`) and the value after `password:`;
+// text that only mentions the word stays. docs-push.js leaves these two out of its check of documents.
 
 'use strict';
 
@@ -28,6 +30,15 @@ const BASELINE = [
   { name: 'sk-key', re: /\bsk-[A-Za-z0-9_-]{8,}/g, replace: REDACTED },
   // Slack tokens
   { name: 'slack', re: /\bxox[abprs]-[A-Za-z0-9-]+/g, replace: REDACTED },
+  // `https://user:<password>@host/path`: the user, the host and the path stay. Up to the last `@` before the path (a
+  // password may hold one; the user may be an e-mail); a port before a query (`localhost:3000?mail=a@b.c`) is no password.
+  // User and password may hold an apostrophe; one before punctuation (`'redis://:pw@host','a@b.c'`) closes the link,
+  // unless no `@` comes before it
+  { name: 'link-password', re: /(:\/\/[^\s/:"\\]*:)(?!\d+(?:[?#]|'[,;:)\]}]))(?:(?:[^\s/"'\\]|'(?![,;:)\]}]))+|[^\s/"\\]+)@/g, replace: `$1${REDACTED}@` },
+  // `password: <value>`, `"password": "<value>"`, also with escaped quotes (`\"`): the name and the quotes stay; a
+  // quoted value may hold spaces. A quote or backtick that closes a mention (`password:` in prose) is no value, nor is
+  // the Markdown emphasis that closes a label (`**password:** <value>`, `**password**: <value>`)
+  { name: 'password-value', re: /(password(?:[*_]{1,3}:|\\*["']:|:(?:[*_]{1,3}(?=[\s"'\\]|$)|(?![*_]{1,3}(?:[\s"'\\]|$)))(?!\\*["'][.,;:)]*(?:\s|$)))(?![ \t]*`[.,;:)]*(?:\s|$))[ \t]*(?:\\*["'])?)(?:(?<=")[^"\\\r\n]+|(?<=')[^'\\\r\n]+|[^\s"'\\]+)/gi, replace: `$1${REDACTED}` },
 ];
 
 /** The string with every baseline pattern redacted. */

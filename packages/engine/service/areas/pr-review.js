@@ -33,6 +33,7 @@ const triggers = require('../../domains/triggers');
 const prReview = require('../../engine/pr-review');
 const simulation = require('../../engine/simulation');
 const { withProjectDefaults } = require('../seed-runs');
+const { timedAs } = require('../../engine/blocking');
 const { platformOrDefault } = require('@craftorio/shared/platforms');
 
 const TICK_MS = 60 * 1000;
@@ -251,7 +252,7 @@ module.exports = (ctx) => {
   // (Re)starts the watcher of the open workspace (setWorkspace calls it)
   function watchPrReviews() {
     stopPrReviews();
-    timer = setInterval(() => { tick().catch((e) => console.error('[pr-review]', e.message)); }, TICK_MS);
+    timer = setInterval(timedAs('PR review check', () => { tick().catch((e) => console.error('[pr-review]', e.message)); }), TICK_MS);
     timer.unref?.();
   }
 

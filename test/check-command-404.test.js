@@ -75,13 +75,8 @@ test('package.json has a check script', () => {
   assert.ok(pkg.scripts.check.trim().length > 0);
 });
 
-test('npm run check passes on this checkout, in a few minutes at most', { timeout: TIMEOUT + 10000 }, () => {
-  const { status, out, seconds } = npmCheck(root);
-  assert.equal(status, 0, `npm run check failed:\n${out.slice(-3000)}`);
-  // the issue asks for about a minute; a busy machine measures its own load, not the check (Windows has no load average: 0)
-  const busy = os.loadavg()[0] > os.cpus().length / 2;
-  assert.ok(busy || seconds < 180, `npm run check took ${seconds} s`);
-});
+// #661: `npm run check` passing on this checkout is the run's own check step (and CI's), not a unit test: it ran the
+// whole check inside the suite and failed whenever any pull request left a rule red.
 
 test('npm run check fails on a copy that breaks every rule, with one finding per rule naming what broke', { timeout: TIMEOUT + 60000 }, (t) => {
   let dir;

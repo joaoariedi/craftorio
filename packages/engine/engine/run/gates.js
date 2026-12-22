@@ -31,10 +31,12 @@ const {
   evalExpr,
   render,
 } = require('./templates');
+const { GATE } = require('./field-rules');
 const { parseDuration } = require('./load');
 const { extractJson, validateSchema } = require('./outputs');
 const { pausedError } = require('./resume');
 const { gateScope } = require('./supervision');
+const { asksDelegation, handsOff } = require('./delegation');
 
 // #423: an answer that only ends the run needs no slot: the Stop of the engine's own gates (their `stop`
 // choice: context limit, stuck step, restack), or a workflow gate's answer whose transition goes to `end` with no
@@ -133,7 +135,54 @@ function gateDependencies(step, ctx) {
 // never a human_edit gate (#647), which only the person ends
 const supervisedGate = (step, exhausted) => step.type === 'human_approval' && (step.kind === 'escalation' || !!exhausted);
 
+const stepAgentLabel = (s) => (s.agents ? s.agents.join(' · ') : s.agent || null);
+
+/** A recovery may reuse a human answer for the same paths in the same run. */
+function sensitiveApprovalIn(/** @type {any[]} */ events, /** @type {string[]} */ paths) {
+  const expected = JSON.stringify(paths);
+  const gate = events.findLast((e) => e.type === 'approval.requested' && e.owner_only && JSON.stringify(e.sensitive_paths) === expected);
+  return !!gate && events.some((e) => e.type === 'approval.resolved' && e.approval_id === gate.approval_id && e.by === 'user' && e.choice === 'allow');
+}
+
+const ownerGateFields = (step) => step.owner_only ? { owner_only: true, sensitive_paths: step.sensitive_paths } : {};
+// lands_red: <answer> (#729): the answer that goes on with a red suite; the Oracle never recommends it
+// without the engine's proof that the red is on the base (oracle-gate-brief.js gateOptions)
+const landsRedField = (step) => step.lands_red ? { lands_red: String(step.lands_red) } : {};
+
 const methods = {
+  seedSensitivePaths(/** @type {string[] | undefined} */ paths, /** @type {any} */ recover) {
+    this.sensitivePaths = Array.isArray(paths) ? [...paths].sort() : [];
+    this.sensitiveApproved = sensitiveApprovalIn(recover?.events || [], this.sensitivePaths);
+  },
+
+  /** Resolve the project owner's authorization before starting work. */
+  async approveSensitivePaths(/** @type {string} */ stepId) {
+    if (!this.sensitivePaths?.length || this.sensitiveApproved) return true;
+    const paths = this.sensitivePaths;
+    const what = I18n.t('engine.sensitive_paths_what', { count: paths.length });
+    const choices = ['allow', 'stop'].map((id) => ({ id, label: I18n.t(`engine.sensitive_paths_${id}`), help: I18n.t(`engine.sensitive_paths_${id}_help`) }));
+    const { answer } = await this.requestApproval({
+      id: stepId, raw: true, owner_only: true, sensitive_paths: paths,
+      message: [what, ...paths].join('\n'), choices,
+      shape: { what, recommend: null, no_recommendation: I18n.t('engine.sensitive_paths_decision'),
+        options: choices.map(({ id, help }) => ({ id, consequence: help })), details: paths },
+    });
+    if (answer === 'allow') return true;
+    this.endStatus = { status: 'cancelled', message: I18n.t('engine.sensitive_paths_stop_help') };
+    return false;
+  },
+
+  // A step's visit starts (runStep): counted and recorded → the gate a recovery kept open (#451: the visit its log
+  // started goes on, no second step.started), else null
+  startVisit(step, st) {
+    st.visits++;
+    st.firstVisitAt ??= Date.now();
+    this.noteRecoveredVisit(); // #10
+    const restored = GATE.includes(step.type) ? this.takeRestoredGate(step.id) : null;
+    if (!restored) this.emitEvent('step.started', { step_id: step.id, visit: st.visits, iteration: st.iteration, step_type: step.type || 'agent', agent: stepAgentLabel(step) });
+    return restored;
+  },
+
   // A gate step's visit (runStep, packages/engine/engine/workflow.js): `kind: escalation`, or a gate an exhausted loop
   // leads to: the supervisor on call tries first; else the gate opens with its diagnosis or the answer it may not take
   // alone (#124). A decision gate: it may only send the run back. A human_edit gate (#647) is the person's.
@@ -164,6 +213,19 @@ const methods = {
   // restored: the gate a recovery kept open (#451): its check already ran before it opened, only the watch goes on.
   /** @param {{ id: string, answered: Promise<any> } | null} [restored] */
   async openGate(step, t0, diagnosis = null, restored = null) {
+    // #613 `remote_moved`: origin's work branch read again right before the gate, on every path and in every mode,
+    // so it says what the team pushed while the suites ran; a failed fetch only leaves the last reading
+    if (step.remote_moved && !restored && this.worktree?.repo && this.worktree?.base && this.machine?.fetchBase) {
+      await this.machine.fetchBase({ repo: this.worktree.repo, base: this.worktree.base })
+        .catch((e) => this.emitEvent('log', { level: 'warn', step_id: step.id, message: `${step.id}: could not fetch origin/${this.worktree.base} (${String(e.message).split('\n')[0]})` }));
+    }
+    // #613 `ci_run`: the CI run of that ref (the release's tag) read from the platform, its link never an agent's
+    // answer: `release.ci_run` ({ url, status, conclusion }, null when none) for the gate's message
+    if (step.ci_run && !restored && this.machine?.ciRun) {
+      const ref = render(String(step.ci_run), this.ctx).trim();
+      const run = ref ? await this.machine.ciRun({ repo: this.worktree?.repo || this.inputs.repo_path, ref }).catch(() => null) : null;
+      this.ctx.release = { ...(this.ctx.release || {}), ci_run: run || null };
+    }
     const c = step.check;
     if (!c) return this.requestApproval(step, diagnosis, restored);
     const failed = (r) => !!c.on_fail && !['passed', 'error'].includes(r.state);
@@ -212,9 +274,12 @@ const methods = {
   },
 
   // #588: the Ship gate's target branch and what goes up since the last version (never empty when a target is set)
+  // #613 `remote_moved`: what origin's work branch got while the suites ran (omitted when nothing)
   gateShip(step) {
     const target = step.ship_target ? this.gateText(step, step.ship_target) : '';
-    return target ? { target, goes_up: this.gateText(step, step.goes_up) || I18n.t('engine.release_ship_nothing_new') } : null;
+    if (!target) return null;
+    const moved = step.remote_moved ? this.gateText(step, step.remote_moved) : '';
+    return { target, goes_up: this.gateText(step, step.goes_up) || I18n.t('engine.release_ship_nothing_new'), ...(moved ? { remote_moved: moved } : {}) };
   },
 
   // Resolves to { answer, feedback }. `feedback: true | { label, placeholder, label_key?, placeholder_key? }` on the step asks the
@@ -303,9 +368,11 @@ const methods = {
       ...(diagnosis ? { supervisor: diagnosis } : {}),
       // #438: an engine gate (raw), for the card to guess an older record's status with the engine's rule
       ...(step.raw ? { raw: true } : {}),
+      ...ownerGateFields(step),
       // save_to_issue: <choice> (#125): a run about an issue also offers "<choice> and save to issue #n";
       // the answer is that choice (transitions unchanged) with intent save_to_issue
       ...(step.save_to_issue && this.issues?.[0] ? { save_to_issue: { choice: step.save_to_issue, issue: this.issues[0] } } : {}),
+      ...landsRedField(step),
       // #567: an agent's own question (agentQuestion): who asks, and a decision only the owner takes
       // and its default, the choice --auto-approve answers
       // #647: a human_edit gate also takes the person's edit requests (requestEdit), for this agent
@@ -349,8 +416,8 @@ const methods = {
   },
 
   // #451: a recovered run that waited at a workflow gate opens it again as it was recorded (`ev`, its
-  // approval.requested: same id, message, choices and requested_at), with no new event: nothing wakes the Oracle
-  // or notifies again, and the step that opened it is not entered again (runStep takes it, takeRestoredGate).
+  // approval.requested: same id, message, choices and requested_at). The subsequent run.recovered wakes
+  // the Oracle's gate analysis (#714). The step that opened it is not entered again (takeRestoredGate).
   // Its timeout counts from when it was first asked. Returns the gate's id.
   restoreGate(step, ev) {
     const { seq, ts, run_id: runId, type, ...fields } = ev;
@@ -392,7 +459,10 @@ const methods = {
     }
     this.emitEvent('step.finished', { step_id: step.id, visit: st.visits, iteration: st.iteration, output, duration_ms: Date.now() - t0, needs_human: true });
     st.asks = (st.asks || 0) + 1;
-    const answer = (await this.superviseQuestion(step, st, q)) || await this.askHuman(step, q);
+    const supervised = await this.superviseQuestion(step, st, q);
+    // #1128: the step's declared hand-off (its reserved choice, or the impediment gate); the supervisor never picks it
+    if (!supervised && asksDelegation(step, q)) return this.askDelegation(step, st, q);
+    const answer = supervised || await this.askHuman(step, q);
     st.humanAnswer = answer;
     this.emitEvent('step.transition', { from: step.id, to: step.id, when: answer.by === 'supervisor' ? 'needs_human: supervisor on call' : 'needs_human' });
     return step.id;
@@ -400,15 +470,18 @@ const methods = {
 
   // The gate of an agent's question: its options as choices (an answer box alone without any), free
   // text, the agent's default under the message. Resolves to the human_answer of the next turn.
-  async askHuman(step, q) {
+  // #1128 `reserved` ({ id, label, consequence }): the engine's hand-off choice, first; the agent's own hand-off
+  // options are dropped, it is never the default, and the answer says who gave it (answeredBy)
+  async askHuman(step, q, /** @type {{ id: string, label: string, consequence: string } | null} */ reserved = null) {
     const options = (Array.isArray(q.options) ? q.options : [])
-      .filter((o) => o && String(o.id ?? '').trim())
+      .filter((o) => o && String(o.id ?? '').trim() && !(reserved && (handsOff(o) || String(o.id) === reserved.id)))
       .map((o) => ({ id: String(o.id), label: String(o.label || o.id) }));
-    const choices = options.length ? options : [{ id: 'answer', label: I18n.t('engine.needs_human_send') }];
+    const own = options.length ? options : [{ id: 'answer', label: I18n.t('engine.needs_human_send') }];
+    const choices = reserved ? [{ id: reserved.id, label: reserved.label }, ...own] : own;
     const def = q.default != null ? String(q.default) : null;
     const defLabel = def && options.find((o) => o.id === def)?.label;
     const agent = this.displayNames().agents[step.agent] || step.agent;
-    const offered = choices.some((c) => c.id === def) ? def : null;
+    const offered = own.some((c) => c.id === def) ? def : null;
     // #438: the question is line 1 (lines 1-2 are enough to answer; repairShape clips a long one to 30 words, the
     // whole question goes to Details); a question in English in a pt-BR interface stays in Details only (one
     // language per card); a question line 1 shows whole is not repeated in Details; its default is the recommendation
@@ -420,10 +493,10 @@ const methods = {
       ...(offered
         ? { recommend: { option: offered, reason: I18n.t('engine.needs_human_recommend') } }
         : { recommend: null, no_recommendation: I18n.t('engine.needs_human_no_recommendation') }),
-      options: choices.map((c) => ({ id: c.id, consequence: options.length ? I18n.t('engine.needs_human_option', { label: c.label }) : I18n.t('engine.needs_human_answer') })),
+      options: choices.map((c) => ({ id: c.id, consequence: reserved && c.id === reserved.id ? reserved.consequence : options.length ? I18n.t('engine.needs_human_option', { label: c.label }) : I18n.t('engine.needs_human_answer') })),
       details: foreign || !fitsWhat(what) ? [question] : [],
     };
-    const { answer, feedback } = await this.requestApproval({
+    const { answer, feedback, by } = await this.requestApproval({
       id: step.id, raw: true, by: 'agent', agent: step.agent, default: offered, shape,
       message: `${agent} asks: ${String(q.question).trim()}${def ? `\n\nIts default: ${defLabel ? `${defLabel} (${def})` : def}` : ''}`,
       choices, feedback: options.length
@@ -431,10 +504,10 @@ const methods = {
         : { label: I18n.t('engine.needs_human_feedback_required'), label_key: 'engine.needs_human_feedback_required' },
     });
     // a yes/no answer (an auto-approve): yes takes the agent's default
-    const choice = typeof answer === 'boolean' ? (answer ? def : null) : answer;
+    const choice = typeof answer === 'boolean' ? (answer && def !== reserved?.id ? def : null) : answer;
     return {
       question: String(q.question).trim(), choice, label: options.find((o) => o.id === choice)?.label || null,
-      feedback: feedback || '', default: def, by: 'owner',
+      feedback: feedback || '', default: def, by: 'owner', ...(reserved ? { answeredBy: by } : {}),
     };
   },
 
@@ -593,6 +666,7 @@ const methods = {
   resolveApproval(id, answer, by = 'user', feedback = '', intent = null, images = [], answeredBy = null) {
     const a = this.approvals.get(id);
     if (!a) return false;
+    if (a.gate?.owner_only && (by !== 'user' || !a.gate.choices?.some((c) => c.id === answer))) return false;
     const text = String(feedback ?? '').trim();
     if (!text && a.gate?.choices?.find((c) => c.id === answer)?.feedback_required) return false;
     // copied before the approval is taken: a failed copy throws and leaves the gate open to answer again
@@ -648,4 +722,5 @@ const methods = {
 module.exports = {
   answerEnds,
   methods,
+  stepAgentLabel,
 };

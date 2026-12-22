@@ -23,3 +23,24 @@ Where a run's tests run (`tests_where`, a project choice): on this computer (the
   (its next step's last event a `poll` / `rerun` probe, recover.js inCiWait) continues without a slot.
 - **Merged only green**: the PR monitor and the project's auto merge (#422) are unchanged: they merge only when
   every required check passed on the last commit.
+- **A draft until green (#621)**: in Remote and Fork every PR/MR of a run opens as a draft, wherever the tests ran,
+  and `run/pr-draft.js` (decideDraftPr) says when it stops being one:
+  - **Opened**: `--draft` in the pr-pipeline's `ci`, `pr_open` and `bring_pr` prompts; the version's by
+    release-production.js openProductionPullRequest (`requestCreateCommand`, a draft by default).
+  - **Green → ready** (`requestReadyCommand`: `gh pr ready`, `glab mr update --ready`): at the end of the `ci` wait
+    (readyAfterChecks, before any gate that merges it), else at a read of the PR monitor. Once per PR and head; a
+    command that failed is tried again.
+  - **No CI on pull requests → ready at once** (`ci` none/release, the `ci` step's `untested`, ciRunsOnPrs). The card
+    says "tested on this computer" only when the suite ran whole here, else "not tested on CI".
+  - **Red**: the CI fix path, still a draft. Past MAX_FIX_ROUNDS it stays a draft and the run says why.
+  - **A CI that skips drafts**: no check for 10 minutes (`DRAFT_CHECKS_GRACE_MS`, the wait's grace). The `ci` step
+    ends at its gate with the reason and what to do (draftNoChecks, `wait.infra_output`); the monitor says it once.
+  - **No draft on the repository** (`draftsUnavailable`: private, GitHub's free plan): the agent opens nothing and
+    answers `drafts_unavailable`. A run whose suite did not run whole here goes to `whole_suite` first (the unit
+    suite; a `tests_where: ci` run's E2E scenarios stay with the CI); then the PR opens ready, and the log says why.
+  - **The version's PR**: followed in the background while the release waits at its gate (watchVersionDraft); after a
+    restart of the app, Try again starts it again.
+  - **The exception**: sync-fork.yaml's PR, from the fork to itself, opens ready: its suite ran whole here and the
+    run ends there, with nothing left to mark it.
+  - **Shown**: the monitor's card (`draft`, PrCard's State line), the Merge station while the `ci` step polls
+    (`step.probe`'s `draft`), the PRs screen. The auto-merge waits for ready (a draft blocks it).

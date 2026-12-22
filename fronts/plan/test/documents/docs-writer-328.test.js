@@ -9,9 +9,8 @@
 //
 // The contract (the developer implements exactly this):
 // Export: like docs-changes.js / docs-decisions.js, an IIFE over `typeof window !== 'undefined' ? window : globalThis`;
-//   module.exports = { requestFor, add, edit, remove, sendState, modes, toggleQueue, close, closesOn } under Node
-//   (requiring ./docs-sections.js itself), and window.DocsWriter = { the same, headerHtml, queueHtml,
-//   selectionActionsHtml } in the page (the markup uses the page's globals t and esc; DocsSections from the page).
+//   module.exports = { requestFor, add, edit, remove, marked, locate, toggleQueue, close, closesOn } under Node
+//   (requiring ./docs-sections.js itself), and window.DocsWriter = { the same, headerHtml, queueHtml } in the page (the markup uses the page's globals t and esc; DocsSections from the page).
 //
 // A request: { id, text, section, passage, selection, attachments? }.
 // requestFor({ text, selection, markdown }) → { text (trimmed), section, passage, selection }: selection is
@@ -22,32 +21,27 @@
 //   a blank text adds nothing. edit(queue, id, text) → a NEW queue where that request's text is the new one
 //   (trimmed; section and passage kept); a blank text changes nothing. remove(queue, id) → a NEW queue without it.
 //   None of them modifies its arguments.
-// run: { moment, gate }: moment the id of DocsRun.current (null when none), gate the open approval.requested event
-//   (gate.edit set at the edit gate) or null.
-// sendState(run) → { ok, why }: the queue may be sent only when the edit gate is open and no moment runs; why = ''
-//   when ok, 'docs.queue_wait_review' while the reviewer reads (moment 'reviewing'), else 'docs.queue_wait'.
-// modes(run) → { now: { disabled, why }, queue: { disabled, why } }: "Apply now" disabled while the reviewer reads
-//   (why 'docs.apply_now_wait_review'); "Queue" stays usable then (disabled false, why '').
+// #567 no request waits for a click ("Apply now" / "Queue" and the queue's Apply are gone, docs-requests.js sends it):
+// marked(selection, markdown) → the selection with its lines' text (`block`); locate(selection, markdown) → it at the
+//   lines that text is at now (the nearest when it is there twice), unchanged when the text itself changed.
 // Drawer state: { panel, back }, panel a string ('closed', 'request', 'chat', … or 'queue').
 // toggleQueue(state) → opening ({ panel: X }) gives { panel: 'queue', back: X }; collapsing ({ panel: 'queue',
 //   back: X }) gives { panel: X, back: null } (X 'closed' when back is missing). close(state) → { panel: 'closed',
 //   back: null }. closesOn(keyEvent) → true for { key: 'Escape' } only.
 // headerHtml({ request, queueCount, queueOpen }) → the drawer's header row, in this order: the title
-//   t('docs.writer_open') ("Pedir ao writer"), the selection (request.section · request.passage, escaped), the queue
+//   t('docs.writer_open') (#567 "Pedir uma mudança"), the selection (request.section · request.passage, escaped), the queue
 //   toggle (data-docs-queue-toggle, aria-expanded="<queueOpen>", its text holding queueCount when > 0), and LAST the
 //   close button: data-testid="docs-writer-close", data-docs-writer-close, title and aria-label
 //   t('docs.writer_close_tooltip') ("Fechar (Esc)" / "Close (Esc)"), its text the icon ×.
-// queueHtml(queue, { send }) → one data-testid="docs-writer-queue" element (also for an empty queue); per request a
+// queueHtml(queue, { why }) → one data-testid="docs-writer-queue" element (also for an empty queue); per request a
 //   data-testid="docs-queue-item" (data-docs-queue-id="<id>") holding a data-testid="docs-queue-item-section" (the
 //   section), a data-testid="docs-queue-item-passage" (the passage), the request's text, an edit control
 //   (data-docs-queue-edit="<id>", t('docs.queue_edit')) and a remove control (data-docs-queue-remove="<id>",
-//   aria-label t('docs.remove_from_queue')); everything escaped. The apply control (data-docs-queue-apply,
-//   t('docs.apply_queued')) is disabled with title t(send.why) when !send.ok.
-// selectionActionsHtml() → one data-testid="docs-selection-actions" element with two buttons,
-//   data-docs-selection-action="now" (t('docs.apply_now')) and data-docs-selection-action="queue" (t('docs.queue')).
+//   aria-label t('docs.remove_from_queue')); everything escaped. #567 no apply control: `why` says what they wait for; a
+//   failed one (error) has its Try again (data-docs-queue-retry="<id>").
 // i18n (packages/shared/i18n/en.json and pt-BR.json): docs.writer_close_tooltip ("Close (Esc)" / "Fechar (Esc)"),
-//   docs.queue_edit ("Edit" / "Editar"), docs.queue_wait_review, docs.apply_now_wait_review (new); docs.apply_now,
-//   docs.queue, docs.writer_open, docs.remove_from_queue, docs.queue_wait, docs.apply_queued (existing).
+//   docs.queue_edit ("Edit" / "Editar"), docs.queue_wait_review, docs.queue, docs.writer_open, docs.remove_from_queue,
+//   docs.queue_wait.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -136,31 +130,20 @@ test('#328 remove: a queued request removed before it is sent', () => {
 });
 
 // ---- queue while it works --------------------------------------------------------------------------------
-const EDIT_GATE = { type: 'approval.requested', approval_id: 'g1', step_id: 'edit', edit: { agent: 'writer' } };
-const SIGN_OFF = { type: 'approval.requested', approval_id: 'g2', step_id: 'approval' };
+const SOURCE = ['# Export', '', '## Problem', '', 'People copy the runs.', '', '## Users', '', 'Owners.', ''].join('\n');
 
-test('#328 sendState: the queue is held while the reviewer reads and sent when the edit gate waits again', () => {
-  const { sendState } = load();
-  assert.deepEqual(plain(sendState({ moment: 'reviewing', gate: null })), { ok: false, why: 'docs.queue_wait_review' });
-  assert.deepEqual(plain(sendState({ moment: null, gate: SIGN_OFF })), { ok: false, why: 'docs.queue_wait' }, 'the sign-off gate takes no request');
-  assert.deepEqual(plain(sendState({ moment: null, gate: EDIT_GATE })), { ok: true, why: '' });
+test('#567 a waiting selection finds its passage again once a request above it added lines', () => {
+  const { marked, locate } = load();
+  const waiting = marked({ file: 'intent.md', src: '9', text: 'Owners.' }, SOURCE);
+  const moved = SOURCE.replace('People copy the runs.', 'People copy the runs.\n\nBy hand.');
+  assert.deepEqual([locate(waiting, SOURCE).src, locate(waiting, moved).src], ['9-9', '11-11']);
 });
 
-test('#328 sendState: never while another moment runs (the first draft, a request being applied, the merge)', () => {
-  const { sendState } = load();
-  for (const moment of ['first-draft', 'applying', 'merging', 'filing-issues']) {
-    assert.deepEqual(plain(sendState({ moment, gate: moment === 'applying' ? EDIT_GATE : null })), { ok: false, why: 'docs.queue_wait' }, moment);
-  }
-});
-
-test('#328 modes: while the reviewer reads, "Apply now" is paused and "Queue" stays usable', () => {
-  const { modes } = load();
-  assert.deepEqual(plain(modes({ moment: 'reviewing', gate: null })), {
-    now: { disabled: true, why: 'docs.apply_now_wait_review' },
-    queue: { disabled: false, why: '' },
-  });
-  const editing = plain(modes({ moment: null, gate: EDIT_GATE }));
-  assert.deepEqual([editing.now.disabled, editing.queue.disabled], [false, false]);
+test('#567 a waiting selection whose own passage changed keeps its lines; the nearest of two equal passages is taken', () => {
+  const { marked, locate } = load();
+  const waiting = marked({ file: 'intent.md', src: '9', text: 'Owners.' }, SOURCE);
+  assert.equal(locate(waiting, SOURCE.replace('Owners.', 'Project owners.')).src, '9');
+  assert.equal(locate(waiting, `Owners.\n\n${SOURCE}`).src, '11-11');
 });
 
 // ---- the drawer's state -----------------------------------------------------------------------------------
@@ -182,9 +165,9 @@ test('#328 close and Esc: the drawer closes, Esc only', () => {
 
 // ---- the page part --------------------------------------------------------------------------------------
 const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-function page(lang = 'en') {
+function page(lang = 'en', extra = {}) {
   const I18n = require('@craftorio/shared/i18n');
-  const sandbox = { t: (k, p) => I18n.t(k, p, lang), esc: escHtml, console, Icons: require('@craftorio/ui-kit/icons.js') }; // #503: the kit's icons load early
+  const sandbox = { t: (k, p) => I18n.t(k, p, lang), esc: escHtml, console, Icons: require('@craftorio/ui-kit/icons.js'), ...extra }; // #503: the kit's icons load early
   sandbox.window = sandbox;
   for (const f of [path.join(DIR, 'docs-sections.js'), path.join(DIR, 'docs-writer.js')]) {
     vm.runInNewContext(fs.readFileSync(f, 'utf8'), sandbox, { filename: path.basename(f) });
@@ -213,17 +196,40 @@ function inner(html, mark) {
 }
 const buttons = (html) => tags(html, '<button');
 
+// #567 the drawer over a page with no dialog open: what it closes and what it wakes (ctx.wake: the requests' sender)
+function drawer(editing) {
+  const { api } = page('en', { document: { querySelector: () => null } });
+  const o = { queue: [{ id: 'q1', text: 'Name them.' }], queueEditing: editing, drawer: { panel: 'chat', back: null }, messages: [] };
+  const seen = { open: true, woken: [] };
+  const w = api.create({ docs: { open: o }, moment: () => null, setDrawer: (v) => { seen.open = v; }, drawerOpen: () => seen.open,
+    retry() {}, wake: (x) => seen.woken.push(x.queueEditing), reopenNote() {}, readOnly: () => null });
+  const esc = () => w.keydown({ key: 'Escape', target: null, defaultPrevented: false, preventDefault() {} });
+  return { o, seen, esc };
+}
+
+test('#567 Esc closes the drawer and lets the waiting request being edited go', () => {
+  const { o, seen, esc } = drawer('q1');
+  esc();
+  assert.deepEqual([seen.open, o.queueEditing, seen.woken], [false, null, [null]]);
+});
+
+test('#567 Esc with no request being edited only closes the drawer', () => {
+  const { seen, esc } = drawer(null);
+  esc();
+  assert.deepEqual([seen.open, seen.woken], [false, []]);
+});
+
 test('#328 in the page the module is window.DocsWriter with the pure functions and the markup', () => {
   const { api } = page();
-  const names = ['requestFor', 'add', 'edit', 'remove', 'sendState', 'modes', 'toggleQueue', 'close', 'closesOn', 'headerHtml', 'queueHtml', 'selectionActionsHtml'];
+  const names = ['requestFor', 'add', 'edit', 'remove', 'marked', 'locate', 'toggleQueue', 'close', 'closesOn', 'headerHtml', 'queueHtml'];
   assert.deepEqual(names.filter((k) => typeof api[k] !== 'function'), []);
 });
 
-test('#328 headerHtml: "Pedir ao writer" · the selection · Fila · the close × last, with the tooltip "Fechar (Esc)"', () => {
+test('#328 headerHtml: "Escritor" · the selection · Fila · the close × last, with the tooltip "Fechar (Esc)"', () => {
   const { api } = page('pt-BR');
   const html = String(api.headerHtml({ request: { section: 'Requisitos', passage: 'A tela lista os itens' }, queueCount: 2, queueOpen: false }));
   const text = textOf(html);
-  const order = ['Pedir ao writer', 'Requisitos', 'A tela lista os itens'].map((w) => text.indexOf(w));
+  const order = ['Escritor', 'Requisitos', 'A tela lista os itens'].map((w) => text.indexOf(w));
   assert.deepEqual(order.map((i) => i >= 0), [true, true, true], text);
   assert.deepEqual([...order].sort((a, b) => a - b), order, `title, then the section, then the passage: ${text}`);
   const list = buttons(html);
@@ -257,7 +263,7 @@ test('#328 queueHtml: each queued request shows its section and its passage, wit
   const { api, t } = page('pt-BR');
   const q = api.add(api.add([], REQ_A), { ...REQ_B, passage: 'the <i>detail</i> on the right' });
   const ids = q.map((x) => x.id);
-  const html = String(api.queueHtml(q, { send: { ok: true, why: '' } }));
+  const html = String(api.queueHtml(q));
   assert.equal(tags(html, 'data-testid="docs-writer-queue"').length, 1);
   const items = tags(html, 'data-testid="docs-queue-item"');
   assert.deepEqual(items.map((x) => attr(x, 'data-docs-queue-id')), ids);
@@ -270,38 +276,25 @@ test('#328 queueHtml: each queued request shows its section and its passage, wit
   assert.deepEqual(tags(html, 'data-docs-queue-edit=').map((x) => attr(x, 'data-docs-queue-edit')), ids);
   assert.deepEqual(tags(html, 'data-docs-queue-remove=').map((x) => attr(x, 'data-docs-queue-remove')), ids);
   assert.equal(textOf(html).includes(t('docs.queue_edit')), true, 'no "Editar" control');
-  const apply = tags(html, 'data-docs-queue-apply')[0] || '';
-  assert.equal(/\sdisabled\b/.test(apply), false, 'the apply control is disabled although the run allows it');
+  assert.deepEqual([tags(html, 'data-docs-queue-apply').length, tags(html, 'data-docs-queue-retry').length], [0, 0], 'a button asks to send what the screen sends');
 });
 
-test('#328 queueHtml: held while the reviewer reads, the apply control says why; an empty queue still has its box', () => {
+test('#567 queueHtml: what the requests wait for is said in words; only a failed one has its Try again; an empty queue still has its box', () => {
   const { api, t } = page('pt-BR');
-  const q = api.add([], REQ_A);
-  const html = String(api.queueHtml(q, { send: { ok: false, why: 'docs.queue_wait_review' } }));
-  const apply = tags(html, 'data-docs-queue-apply')[0] || '';
-  assert.equal(/\sdisabled\b/.test(apply), true, apply);
-  assert.equal(attr(apply, 'title'), escHtml(t('docs.queue_wait_review')));
-  const empty = String(api.queueHtml([], { send: { ok: true, why: '' } }));
+  const q = api.add(api.add([], REQ_A), REQ_B).map((x, i) => (i ? { ...x, error: 'O writer parou' } : x));
+  const html = String(api.queueHtml(q, { why: t('docs.queue_wait_review') }));
+  assert.equal(textOf(html).includes(textOf(t('docs.queue_wait_review'))), true, textOf(html));
+  assert.equal(textOf(html).includes('O writer parou'), true, textOf(html));
+  assert.deepEqual(tags(html, 'data-docs-queue-retry').map((x) => attr(x, 'data-docs-queue-retry')), [q[1].id]);
+  const empty = String(api.queueHtml([]));
   assert.equal(tags(empty, 'data-testid="docs-writer-queue"').length, 1);
   assert.equal(tags(empty, 'data-testid="docs-queue-item"').length, 0);
 });
 
-test('#328 selectionActionsHtml: a selection offers "Aplicar agora" or "Fila" in pt-BR, "Apply now" or "Queue" in English', () => {
-  // #566: the queue is named "Seus pedidos" / "Your requests"
-  for (const [lang, labels] of [['pt-BR', ['Aplicar agora', 'Seus pedidos']], ['en', ['Apply now', 'Your requests']]]) {
-    const { api } = page(lang);
-    const html = String(api.selectionActionsHtml());
-    assert.equal(tags(html, 'data-testid="docs-selection-actions"').length, 1, lang);
-    const b = buttons(html);
-    assert.deepEqual(b.map((x) => attr(x, 'data-docs-selection-action')), ['now', 'queue'], lang);
-    assert.deepEqual(['now', 'queue'].map((a) => inner(html, `data-docs-selection-action="${a}"`)), labels, lang);
-  }
-});
-
 // ---- i18n ---------------------------------------------------------------------------------------------
 const catalog = (lang) => JSON.parse(fs.readFileSync(path.join(I18N, `${lang}.json`), 'utf8'));
-const KEYS = ['docs.writer_close_tooltip', 'docs.queue_edit', 'docs.queue_wait_review', 'docs.apply_now_wait_review',
-  'docs.apply_now', 'docs.queue', 'docs.writer_open', 'docs.remove_from_queue', 'docs.queue_wait', 'docs.apply_queued'];
+const KEYS = ['docs.writer_close_tooltip', 'docs.queue_edit', 'docs.queue_wait_review', 'docs.queue', 'docs.writer_open',
+  'docs.remove_from_queue', 'docs.queue_wait', 'docs.queue_run_ended'];
 
 test('#328 i18n: every language catalog has the writer drawer\'s texts', () => {
   const langs = fs.readdirSync(I18N).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, ''));
@@ -317,7 +310,7 @@ test('#328 i18n: "Fechar (Esc)" / "Close (Esc)", "Editar" / "Edit", the review h
   const pt = catalog('pt-BR');
   assert.deepEqual([en['docs.writer_close_tooltip'], pt['docs.writer_close_tooltip']], ['Close (Esc)', 'Fechar (Esc)']);
   assert.deepEqual([en['docs.queue_edit'], pt['docs.queue_edit']], ['Edit', 'Editar']);
-  assert.match(String(en['docs.queue_wait_review']), /review/i);
-  assert.match(String(pt['docs.queue_wait_review']), /revis/i);
-  assert.deepEqual([pt['docs.apply_now'], pt['docs.queue'], pt['docs.writer_open']], ['Aplicar agora', 'Seus pedidos', 'Pedir ao writer']); // #566: the queue is "Seus pedidos"
+  assert.match(String(en['docs.queue_wait_review']), /document is ready/i);
+  assert.match(String(pt['docs.queue_wait_review']), /documento estiver pronto/i);
+  assert.deepEqual([pt['docs.queue'], pt['docs.writer_open']], ['Seus pedidos', 'Pedir uma mudança']); // #566: the queue is "Seus pedidos"
 });

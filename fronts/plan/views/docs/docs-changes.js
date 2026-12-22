@@ -14,7 +14,7 @@
 // #362 frame C1: before / after in the language shown (an item's `translation` passage, from docs:read-at's pt-BR
 // text), the counter keeping its position (answer(commit) records o.answered), Enter = Looks good (keydown(e)) with
 // its hint, the actions under the two sides, and next() → the bar's step while changes are left ({ commit } | { section }
-// | #569 { change }: one no section of the text shows, opened in Compare versions); undo(commit) the change reverted
+// | #569 { change }: one no section of the text shows, opened in Compare versions); undo(commit) the change reverted → true
 // (#569 a refusal named in plain words, with Open that change). ctx: { docs, liveChanges(o), shownMarkdown(o), sectionAt(o, list),
 // renderChip, setDrawer, accept(commit), reload, editorError, showTab }. Uses app.js globals ($, esc, t, api, errMsg, showToast).
 // #366 reviewedAt / changedSince: the commits the reviewer read, and whether the text changed after its verdict;
@@ -329,14 +329,16 @@
       const change = (o.changes || []).find((/** @type {any} */ c) => c.commit === commit);
       try {
         const res = await api.undoDocChange(docs.projectId, commit, o.runId);
-        if (res && !res.commit) return blocked(o, res.blockedBy);
+        if (res && !res.commit) { blocked(o, res.blockedBy); return false; }
+        g.DocsActions?.published?.(res?.publish); // #652 the undo published
         answer(commit);
         o.changeOpen = null;
         o.focusReview = true;
         await ctx.reload();
-        showToast(t('docs.change_undone'), change?.subject || '');
+        showToast(t('docs.change_undone'), change ? requestText({ kind: kindOf(change), subject: change.subject }) : '');
+        return true;
       } catch (e) { ctx.editorError(errMsg(e)); }
-      return undefined;
+      return false;
     }
     /** @param {any} o @param {{ commit?: string, subject?: string } | null | undefined} later */
     function blocked(o, later) {

@@ -7,7 +7,7 @@ Feature: Pasting into a session's terminal in a browser tab
   language, never the browser's raw "Failed to execute 'readText' on 'Clipboard': ..." message.
 
   # #746. The served engine and its browser UI: features/support/served.js. A writable terminal in
-  # simulation is the gate card's "Terminal there" (a shell in the run's folder: the simulated run
+  # simulation is the run's "Open worktree terminal" action (a shell in the run's folder: the simulated run
   # works in the project's folder); a read-only one is a session's "Live terminal" on the Run screen.
   # Playwright cannot make the browser paste for real: "I press Ctrl+V" sends the key (Chromium runs
   # no paste command for it) and then dispatches the paste event the browser fires for Ctrl+V, a
@@ -34,7 +34,7 @@ Feature: Pasting into a session's terminal in a browser tab
     And I pick "Validated" for "Validation"
     And I start a simulated run with the task "Add a /health endpoint"
     Then a gate card waits for my approval
-    When I open the gate card's "Terminal there"
+    When I open the run action "Open worktree terminal" for the worktree
     And I press Ctrl+V in the terminal with "echo paste746-$((40+2))" in the clipboard
     Then the browser was free to paste for the Ctrl+V
     And the terminal shows "echo paste746-$((40+2))"
@@ -46,7 +46,7 @@ Feature: Pasting into a session's terminal in a browser tab
     Then the terminal bar says "Use Ctrl+V to paste"
     And the terminal bar does not show the browser's clipboard error
 
-  # #275: the orchestrator's Live terminal (Details tab) opened a file named undefined.txt; it follows
+  # #275: the orchestrator's Live terminal (Sessions dialog) opened a file named undefined.txt; it follows
   # the run's orchestrator log (events.jsonl) in a read-only tab, never anything named "undefined".
   @issue-746 @issue-275 @issue-407
   Scenario: A read-only terminal tab refuses a Ctrl+V paste with its message
@@ -58,7 +58,7 @@ Feature: Pasting into a session's terminal in a browser tab
     And I pick "Validated" for "Validation"
     And I start a simulated run with the task "Add a /health endpoint"
     Then a gate card waits for my approval
-    When I open the run's "Artifacts" tab
+    When I open the run's "Activity" tab
     And I open the Live terminal of the run's first agent session
     And I press Ctrl+V in the terminal with "paste746-readonly" in the clipboard
     Then the terminal bar says "This terminal is read-only."

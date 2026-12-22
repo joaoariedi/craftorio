@@ -237,10 +237,11 @@ async function runRecommendation(i) {
   try {
     // images pasted into the instruction (#130), for the first resumed step
     const images = r.action === 'resume' ? await PasteImage.collect($(`#rec-${i}-ins`)) : [];
-    const { runId } = await api.resumeRun(sup.runId, step, instruction || undefined, ...(images.length ? [undefined, undefined, images] : []));
+    const started = await resumeAsked([sup.runId, step, instruction || undefined, ...(images.length ? [undefined, undefined, images] : [])]); // #691
     sup.recMsgs = {};
+    if (!started) { if (btn) btn.disabled = false; renderSupervisor(); return; }
     closeSupervisor();
-    showRun(runId, { running: true });
+    showRun(started.runId, { running: true });
   } catch (e) {
     sup.recMsgs[i] = { text: errMsg(e), error: true };
     renderSupervisor();

@@ -73,6 +73,25 @@ Human gates (feedback, choices, summaries), the supervisor, refused tool calls, 
   off or past its limits, the gate opens. Without `ask_human`, `needs_human` is an ordinary field and
   a `warn` log. Bundled opt-in: `develop` of software-development; mock: `mockSequences.needs_human:
   { <step>: n }` asks on the first n visits.
+- The delegated answer (#1128, packages/engine/engine/run/delegation.js): an `ask_human` step may declare
+  `delegation: { test_writer: <step>, then: <step>, blocked: <gate>, when: <expr> }` (load checks that
+  test_writer is another single-agent step of another agent, then exists, blocked is a gate). Its
+  `needs_human` then also offers `delegate: test_writer` (an enum) and `paths`. When the question asks for
+  the hand-off (that field, or an option of the agent naming the test writer), the gate gets the engine's
+  reserved choice `engine:delegate_test_writer` first and loses the agent's own hand-off options; it is
+  never the default, so a yes (auto-approve), a timeout or the supervisor never take it, and an agent's
+  option id or the feedback text never routes the run. The owner picking it ends the question with
+  `step.transition` to the target (`when: needs_human: delegated`): its prompt scope has `delegation: {
+  from, agent, question, paths, owner, then }`, its turn runs with `edits_code: false` (its test and
+  support files only, `e2e-suites.json` included; the asking step's protections are unchanged), its
+  usual output stays in `steps.<id>.output` (the answer is `delegated_output`). A commit goes to `then`
+  (`when: delegation: committed`, feature: `rule_check`, whose routes and `check_returns` are unchanged);
+  the asking step does not run before. Guard: one hand-off per check round (`st.delegated`, cleared when
+  the `then` step's output is not `fail`). Impediment: the target missing, off (`skip:` or `when`), a
+  second request in the round, or a target turn with no commit opens an engine gate on the asking step
+  with the reason (`log` kind `delegation_blocked`): `check` (to `blocked`, feature: `check_failed`),
+  `agent` (the step runs again with the reason and the owner's text as `human_answer`) or `stop`.
+  Bundled: feature's `develop` → `acceptance_tests`, when the project has a test command.
 - `save_to_issue: <choice id>` on a gate (#125, writer-reviewer's `decide` / `out_of_rounds`): when the
   run has an issue, the gate's event carries `save_to_issue: { choice, issue }` and the UI adds
   "Accept and save to issue #n". It answers that choice (transitions unchanged) with `intent:
@@ -95,7 +114,7 @@ Human gates (feedback, choices, summaries), the supervisor, refused tool calls, 
   step already visited (instruction → `supervisorNote`), `route` one of the gate's answers
   (output `by: 'supervisor'`), `user_action` / `escalate` → the gate opens with its diagnosis
   under the message and in `approval.requested.supervisor`. Over its limits the gate opens with
-  its last diagnosis. #124: the supervisor's `route` is applied alone only when it is the gate's
+  its last diagnosis (#646: marked as old once the commit or the error changed). #124: the supervisor's `route` is applied alone only when it is the gate's
   recommended answer, an answer whose transition merges and pushes nothing (ends the run as not
   successful, or goes back to a step already visited), or the last suite's failures were all
   confirmed pre-existing by the engine on the base (#211, `preexisting_failures`; an agent's report
@@ -129,6 +148,7 @@ Human gates (feedback, choices, summaries), the supervisor, refused tool calls, 
   `orchestrator` row in `decisions.tsv`. Blocked = no tool call ran, or calls were refused and the
   enum/number/boolean fields of the answer (`decisionKey`) repeat. A delegation resets the count.
   Simulate with `mockSequences.permission_denials: { step: n }`.
+- How the `ci` step waits for a pull request's checks, and its gate (#646): [ci-wait.md](ci-wait.md).
 - `wait: { probe, target, output?, infra_output?, grace? }` on a single-agent `/loop` step (`loadWorkflow`
   validates it): when the step loops back to itself without a delegation or supervisor note,
   `pollStep` runs the probe (`packages/engine/engine/probes.js`, `gh`/`glab`, no tokens) instead of the agent.
@@ -165,6 +185,21 @@ Human gates (feedback, choices, summaries), the supervisor, refused tool calls, 
   (memory `st.prWatch`, kept across turns); a new head waits for its checks. An infrastructure failure (`classifyFailure`)
   is re-run once (`machine.rerunJobs`: `gh run rerun --failed` / the GitLab job retry), then `infra_output`. Every
   `step.probe` carries `reason` (+ `reason_key`, `wake`); the Merge station shows it while the step polls.
+  #819 a comment the run's agents posted (`gh pr comment`, `glab mr note`) never wakes: told by the link its command
+  printed (`run.ownComments`), never by its login, which the person shares.
+- #639 how a run reads a red CI (`engine/check-logs.js readFailedJob`, `engine/ci-reports.js`): the engine, not the
+  agent, reads each failed job of the run's own PR/MR by more than one way and stops at the first that gives text.
+  GitHub: `gh run view --log-failed`, then the job's log through the REST API (`actions/jobs/<id>/logs`), then its
+  check run's annotations (Actions' bare "Process completed with exit code N" does not count), then the run's artifact
+  named after the job (same words, same numbers: `e2e (10/15)` → `e2e-results-10-of-15`, at most 200 MB, downloaded to
+  a temporary folder and removed) whose Playwright JSON or JUnit XML lists the failed tests. GitLab: the job's trace,
+  then its pipeline's test report (`pipelines/<id>/test_report`, the job's own suites). The text is data (parsed,
+  never run), the failed tests first (name, file:line, message), then the log's end, under 12,000 characters; a log
+  read another way names the ways that failed before it. When nothing is read, the snapshot job carries `log_tried`
+  and the agent's `failure_log` lists each way and why it failed, and tells it to run that job's tests on this
+  computer before it asks the person. A pushed correction is a new head: the older red wakes nobody.
+  The likely cause of #613's empty log (not confirmed): `gh` matches the job to the files of the run's log archive by
+  name, and a `/` in a shard's name is not kept in a file name.
 - How a run ends: a transition with `goto: end` may carry `status: success | failed | cancelled | partial`
   (default success; also valid with `on_exhausted: end`; `loadWorkflow` rejects other values).
   Rejecting a failure gate → `failed`; rejecting `human_review`/`approve_merge` → `cancelled`.
@@ -202,6 +237,16 @@ Human gates (feedback, choices, summaries), the supervisor, refused tool calls, 
   run chat shows it (`run-waiting-credits`) and a `fallback` notice is sent. The owner can add or
   enable an account for the next run, or Stop (the run ends `cancelled`). It is not a gate: nothing
   is answered, and a human gate still waits for its answer as before.
+  **With Accounts v2 on (#912)** the run waits only after every eligible account of the provider and the fallbacks, also
+  when out of credits. The event also has `reason` (after a stopped call `usage-limit`, `out-of-credits` or
+  `account-limit`, the API account's own limits; `none-eligible` or `no-accounts` when a session could not open) and
+  `next_attempt` (the same instant as `until`): the earliest known return, else now plus `accountCooldownMinutes`, the
+  owner's interval. Then the run chooses again among the accounts as they are by then, and each new wait is an event of
+  its own. The wait is no work for `max_total_duration` (`asWait`). The general budget, the ledger and a damaged accounts
+  file still fail the step.
+  **Under exclusive use (#917)** the run waits with no fallback tried, and the event also has `exclusive_use`, the chosen
+  account's id, and after a provider's limit `limited_until`, the limited account's own return (both absent otherwise). The wait looks every minute whether exclusive use still holds for that account: when it
+  expired, was turned off or changed account, the run chooses again with the rules in force then, fallback included.
 - **Parked roadmap items** (#395, Move on): a roadmap item whose run waits at a human gate (live, or
   interrupted there by a closed app) can be parked: `roadmap:item` `action: 'park'`, a stage's
   `roadmap:park-stage` (its gate items parked, its planned items skipped; refused while one of its
@@ -224,7 +269,18 @@ Human gates (feedback, choices, summaries), the supervisor, refused tool calls, 
   or pushed; and the local base must still be an ancestor of the worktree's HEAD (it did not move
   since the suites ran), else the transition fails. `shipRelease` gets the worktree's HEAD as
   `expect` and pushes nothing when the base is another commit. A failure goes to the transition's
-  `on_error` like a failed merge. `base_check: false` on a `type: suite` step (release.yaml's
+  `on_error` like a failed merge.
+  #613: `ship:` is also accepted on a `pr_monitor` step (release.yaml's `wait_approval`): the team's merge of the
+  version's pull request (`ctx.release.pr_url`, opened by the owner's Ship, `ctx.release.waiting`) only puts the
+  tag, so that step ships without a gate answer. In Remote and Fork modes (`wt.remote`) the local base is not
+  compared: the version was made on origin's work branch and goes up from the run's own copy. In Local mode
+  `shipGuard` refuses (code `origin_ahead`, before the merge) while origin/<base> has commits neither the version
+  nor the local base has; `ship_failed` then offers Test again. After the merge, a production that holds more than
+  the tested commit fails with code `landed_with_more` (nothing pushed or tagged: the owner decides). While the
+  version waits, `ctx.release` records `{ waiting, tested, pr_url }` (never `commit`), so a run that ends there is
+  not recorded as shipped. A gate's `remote_moved: <ref>` says what origin's work branch got since the run read it
+  (`vars.origin_at`); `ci_run: <ref>` reads the CI run of that ref from the platform (`release.ci_run`, its link
+  never an agent's answer); `auto_merge: false` on a `pr_monitor` step never uses the project's auto-merge. `base_check: false` on a `type: suite` step (release.yaml's
   suites, whose worktree is the base itself) skips the "fails on the base too" check (#211), so
   every failing test fails the step. Event
   `release.shipped`; `summary.release` = `{ tag, base, commit, pushed, issues }`. A simulation pushes
@@ -266,6 +322,14 @@ Human gates (feedback, choices, summaries), the supervisor, refused tool calls, 
   merging"). A failed read keeps the last card and never ends the run; the step keeps no state, so a
   resumed run reads again and picks up a merge made meanwhile. The run holds no slot while it waits
   (`slotProblem` skips `run.prMonitor`); Stop only aborts the wait, the PR stays as it is.
+  #667: the run's own PR (Remote mode, not stacked, not simulated) in conflict with its base while its checks
+  are green or running is brought up to date by the run (run/pr-conflict.js, before the auto-merge): git merges
+  `origin/<base>` into the branch (a merge commit, never a rebase) and pushes it (never forced); a conflict git
+  cannot solve gets one turn of the monitor's delegate agent (the developer); still not merged, a question
+  "Resolve again / I'll resolve it / Stop the run" with the files. One attempt per PR head; each outcome is a
+  `pr.conflict` event and a timeline line ("conflict with main in <files>, resolved by git / by the developer /
+  asked you"), seeded back after a restart. The project's `resolve_conflicts: false` (manifest, run setting
+  `ctx.resolve_conflicts`) turns it off.
   #810: each `pr.monitor` also carries `merge_options` (run-pr.js `mergeOptions`: `merge`, `bypass`,
   `close`, `blockers` as codes, `ignores`), from which the card shows Merge, Merge ignoring protection
   (only approvals or a protection rule block it and the account may bypass; never on GitLab, never in
@@ -316,6 +380,19 @@ Human gates (feedback, choices, summaries), the supervisor, refused tool calls, 
   `head`, `files_changed` (the resolved files only) and `behaviour_changed`; its transition sets
   `vars.recheck` (`resolution`, or empty when behaviour changed). With `resolution`: `code_review` gets
   `git range-diff <base> <approved> <branch>` (approved = `action_error.head`, else `previous_head`),
-  findings outside it non-blocking; `test` runs the related tests + a smoke check (full suite past 5
-  files); `build` unchanged; `evidence` is skipped (its earlier evidence is kept); `verify_change`
+  findings outside it non-blocking; `test` runs the related tests + a smoke check, then `suite` runs whatever the
+  number of files (#578); `build` unchanged; `evidence` is skipped (its earlier evidence is kept); `verify_change`
   re-checks only the claims whose files were touched.
+- After a merge conflict, every workflow (#671, owner 2026-12-11): a resolution is never merged as it is, since
+  both sides passed alone and only their combination is new. The local merge that fails (or the push rejected
+  because origin moved, #370) goes to `resolve_merge`; once resolved, the run goes to the workflow's `suite` (its
+  `e2e` after it when due), whatever the number of files, and the merge follows through the workflow's own way to
+  it (verify_change, clean_history, perf's and refactor's review, revert's regression check). A red suite goes back
+  to the developer like any red suite, in the same rounds. `behaviour_changed: true` goes through the full checks:
+  `code_review` first when the workflow has one (fragment's `if_step`). Per workflow: the fragment
+  (`fragments/local-merge-pipeline.yaml`: fix, security, deps, perf, refactor, revert) goes to `suite`; feature to
+  its scoped re-check above (#99, #578); chore to `suite` (`code_review` when behaviour changed); sync-fork to
+  `suite`, then `approve_sync` again (you approve the result with its tests); revert lands after its regression
+  check with no second reopen comment (`steps.reopen_issue.output`). Only `merge_blocked` (a human gate) merges
+  with no new suite: the owner decides. `npm run check` (scripts/workflow-recheck-rule.js) walks every bundled
+  workflow from `resolve_merge` and reports one that reaches the merge without its `suite` step.

@@ -64,6 +64,20 @@ async function clickIn(app, name, value = '') {
   await app.click(`#t-click-${clicks}`, { dataset: { [key]: value }, attrs: { [name]: value }, within: ['#docs-editor'] });
   await app.settle(10);
 }
+async function select(app, { src, passage, heading }) {
+  const head = { nodeType: 1, tagName: 'H2', textContent: heading, previousElementSibling: null };
+  const block = { nodeType: 1, tagName: 'P', dataset: { src }, textContent: passage, previousElementSibling: head };
+  block.closest = (sel) => (String(sel).includes('data-src') ? block : null);
+  const selection = { isCollapsed: false, rangeCount: 1, toString: () => passage, getRangeAt: () => ({ startContainer: block }), removeAllRanges() {} };
+  const listeners = {};
+  const page = { addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); }, removeEventListener() {}, getSelection: () => selection };
+  const reader = app.el('#docs-reader');
+  reader.contentDocument = page;
+  for (const fn of reader.listeners.load || []) await fn({ type: 'load', target: reader });
+  for (const fn of listeners.mouseup || []) await fn({ type: 'mouseup' });
+  await app.settle(10);
+}
+
 // `message` sent from the writer's text box: every chat's submit listener is tried, newest first, until `sent()`
 async function sendFromChat(app, message, sent) {
   const input = app.el('[data-testid="agent-chat-input"]');
@@ -108,7 +122,7 @@ test('#328 a request that waits (the writer busy) refuses only an image: the err
   const app = await editorApp({ clipboardSaveImage: async () => ({ path: 'C:/shots/image-1.png' }), requestEdit: async () => ({}) });
   app.sandbox.FileReader = class { readAsDataURL() { this.result = 'data:image/png;base64,QUFB'; this.onload?.(); } };
   await openSpec(app, [REVIEW, EDIT_GATE, BUSY()]); // #566: the writer busy instead of the removed Queue mode toggle
-  await clickIn(app, 'data-docs-note-edit', '0'); // the R1 passage selected
+  await select(app, { src: '5-5', passage: 'work items', heading: 'Requirements' });
   const input = app.el('[data-testid="agent-chat-input"]');
   const file = { name: 'shot.png', type: 'image/png', size: 3 };
   for (const fn of input.listeners.paste || []) fn({ type: 'paste', clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }] }, preventDefault() {} });
@@ -118,7 +132,7 @@ test('#328 a request that waits (the writer busy) refuses only an image: the err
   assert.equal(text(allMarkup(app)).includes(needsText), true, 'no "needs text" error');
   assert.equal(queueItems(app).length, 0, 'an image-only request entered the queue');
   assert.equal(app.callsTo('requestEdit').length, 0);
-  assert.equal(text(fragment(allMarkup(app), 'doc-selection-chip')).includes('Documents screen'), true, 'the selection was cleared');
+  assert.equal(text(fragment(allMarkup(app), 'doc-selection-chip')).includes('Requirements'), true, 'the selection was cleared');
   assert.equal(allMarkup(app).includes('data:image/png;base64,QUFB') || text(allMarkup(app)).includes('shot.png'), true, 'the image left the text box');
 });
 
@@ -128,31 +142,29 @@ test('#328 the open queue with no request says it is empty', async () => {
   await clickIn(app, 'data-docs-queue-toggle');
   const queue = fragment(allMarkup(app), 'docs-writer-queue');
   assert.equal(queueItems(app).length, 0);
-  assert.equal(text(queue).includes('No request waits.'), true, text(queue)); // #566: the queue is "Your requests", its empty text "No request waits. …"
+  assert.equal(text(queue).includes('No pending requests.'), true, text(queue));
 });
 
 test('#328 a queued request shows the section of the selection, as the drawer\'s header names it, and its passage', async () => {
   const app = await editorApp();
   await openSpec(app, [REVIEW, EDIT_GATE, BUSY()]); // #566: the writer busy instead of the removed Queue mode toggle
-  await clickIn(app, 'data-docs-note-edit', '0');
+  await select(app, { src: '5-5', passage: 'work items', heading: 'Requirements' });
   await sendFromChat(app, 'Name the offline case.', () => queueItems(app).length > 0);
   const items = queueItems(app);
   assert.equal(items.length, 1);
   const section = text(fragment(items[0], 'docs-queue-item-section'));
-  assert.equal(section.includes('Documents screen'), true, `section "${section}"`);
+  assert.equal(section, 'Requirements');
   assert.equal(text(fragment(items[0], 'docs-queue-item-passage')).length > 0, true, 'no passage');
   assert.equal(text(items[0]).includes('Name the offline case.'), true);
 });
 
 // ---- the run's end and its moments -----------------------------------------------------------------------
-test('#328 run.interrupted ends the followed run: no moment, a review note can no longer be applied', async () => {
+test('#829 run.interrupted clears the progress without surfacing the internal review', async () => {
   const app = await editorApp();
   const ts = new Date().toISOString();
   await openSpec(app, [{ ts, type: 'step.started', step_id: 'review', visit: 1 }, REVIEW, { ts, type: 'run.interrupted' }]);
   assert.equal(fragments(allMarkup(app), 'docs-run-moment').length, 0, 'a moment after the run ended');
-  const note = fragment(allMarkup(app), 'docs-review-note');
-  assert.equal(note === '', false, 'the note left with the run');
-  assert.equal(openTag(fragment(note, 'docs-note-apply')).includes('disabled'), true, openTag(fragment(note, 'docs-note-apply')));
+  assert.equal(fragment(allMarkup(app), 'docs-review-note'), '');
 });
 
 // two past write-doc runs of the project: a real one whose first draft took 4 min, a simulated one of 2 s

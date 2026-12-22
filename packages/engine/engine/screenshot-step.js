@@ -34,9 +34,11 @@ const {
   runShim,
   shellArg,
 } = require('../domains/machine/shell');
+const { changedPages, pageRoute } = require('./project-pages');
 const { readChecks, screenChecks } = require('./ui-review-checks');
 const {
   acquireSlot,
+  lineText,
   SCREENSHOT_SLOT,
   SCREENSHOT_SLOT_ENV,
 } = require('./machine-slot');
@@ -171,7 +173,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // One Electron screenshot at a time on the machine (#199): each capture takes the machine-wide slot
 // (packages/engine/engine/machine-slot.js) and gives it to its `npm run screenshot` child (SCREENSHOT_SLOT_ENV),
-// which then does not wait for it. onSlotWait(holder) is called when a capture has to wait.
+// which then does not wait for it. onSlotWait(holder, queue) is called when a capture has to wait, and when its place changes (#645).
 async function withSlot({ signal, onSlotWait, slot }, fn) {
   let held;
   try {
@@ -180,6 +182,14 @@ async function withSlot({ signal, onSlotWait, slot }, fn) {
     return { code: null, output: `waiting for the screenshot slot: ${e.message}`, timedOut: false };
   }
   try { return await fn(held.token); } finally { held.release(); }
+}
+
+// A run's onSlotWait: its `screenshots.waiting` event and the log line with its place in the line (#645)
+function slotWaitTeller(run, stepId) {
+  return (holder, queue) => {
+    run.emitEvent('screenshots.waiting', { step_id: stepId, holder_pid: holder?.pid ?? null, holder: holder?.holder || null });
+    run.emitEvent('log', { level: 'info', kind: 'screenshot_slot', message: `${stepId}: waiting for the screenshot slot (held by pid ${holder?.pid ?? '?'}${holder?.holder ? `, ${holder.holder}` : ''}): ${lineText(queue)}` });
+  };
 }
 
 // #387: the deterministic checks of a screen's modified side (none when it was not taken), baselines
@@ -316,8 +326,10 @@ async function captureScreenshots({ entries, cwd, runDir, folder, round, base, e
 // #237: the entries to capture: `from`'s screenshots; none listed and the step's `derive_views: true` (the
 // repository's hero workflows): the screens of the changed views folders (fronts/<front>/views/<view>/), without
 // asking `from` again. `logs`: the run log lines (the derived views, from's no_screens_reason).
-/** @param {any} step @param {any} from @param {any} uiFolders @returns {{ entries: any, logs: string[] }} */
-function screenEntries(step, from, uiFolders) {
+// #576: still none, no reason given and no E2E suite in the run (`ctx`: its worktree_dir and inputs): the pages the
+// change shows (pageEntries).
+/** @param {any} step @param {any} from @param {any} uiFolders @param {{ worktree_dir?: string | null, inputs?: any }} [ctx] @returns {{ entries: any, logs: string[] }} */
+function screenEntries(step, from, uiFolders, ctx = {}) {
   const listed = from?.screenshots;
   if (Array.isArray(listed) && listed.length) return { entries: listed, logs: [] };
   const logs = [];
@@ -325,7 +337,34 @@ function screenEntries(step, from, uiFolders) {
   if (derived.length) logs.push(`${step.id}: no screens listed; capturing the changed views: ${derived.map((e) => e.args[1]).join(', ')}`);
   const reason = String(from?.no_screens_reason || '').trim();
   if (reason) logs.push(`${step.id}: no screens: ${reason}`);
-  return { entries: derived.length ? derived : listed, logs };
+  const dir = ctx.worktree_dir;
+  const hasE2e = ctx.inputs?.e2e_tests !== 'off' && !!String(ctx.inputs?.e2e_command || '').trim();
+  if (derived.length || reason || !dir || hasE2e) return { entries: derived.length ? derived : listed, logs };
+  const pages = pageEntries(dir, from?.files_changed, uiFolders);
+  return { entries: pages.entries.length ? pages.entries : listed, logs: pages.logs.map((l) => `${step.id}: ${l}`) };
+}
+
+// #576: the screens of a change that listed none, in a project captured by Run App (its `--path` opens a page; a
+// project's own screenshot command has options of its own): the pages that load what changed, else every known
+// page, at most MAX_SCREENS, what is left out said in `logs`.
+/** @param {string} dir @param {any} files @param {any} folders @returns {{ entries: any[], logs: string[] }} */
+function pageEntries(dir, files, folders) {
+  const source = captureSource(dir);
+  if (source.kind !== 'run-app') return { entries: [], logs: [] };
+  const { pages, every } = changedPages(dir, files, folders);
+  if (!pages.length) return { entries: [], logs: [] };
+  const all = pages.map((page) => ({ page, route: pageRoute(page, source.cwd) }));
+  const open = all.filter((p) => p.route);
+  const shown = open.slice(0, MAX_SCREENS);
+  const logs = [];
+  if (shown.length) logs.push(`no screens listed; capturing ${every ? 'every known page (which ones load the change is not known)' : 'the pages that show the change'}: ${shown.map((p) => p.page).join(', ')}`);
+  if (open.length > shown.length) logs.push(`${open.length} pages to capture, over the limit of ${MAX_SCREENS} screens; left out: ${open.slice(MAX_SCREENS).map((p) => p.page).join(', ')}`);
+  const closed = all.filter((p) => !p.route).map((p) => p.page);
+  if (closed.length) logs.push(`no address known from the file, not captured: ${closed.slice(0, MAX_SCREENS).join(', ')}${closed.length > MAX_SCREENS ? ` and ${closed.length - MAX_SCREENS} more` : ''}`);
+  return {
+    entries: shown.map(({ page, route }) => ({ name: page.replace(/[^\w.-]+/g, '-'), caption: `The page ${page}, derived from the changed files.`, args: ['--path', route] })),
+    logs,
+  };
 }
 
 module.exports = {
@@ -335,5 +374,6 @@ module.exports = {
   MAX_SCREENS,
   screenEntries,
   screenshotCommand,
+  slotWaitTeller,
   splitArgs,
 };

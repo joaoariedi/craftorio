@@ -16,7 +16,11 @@ test('every relative file the web page names is served by the engine server and 
   const html = fs.readFileSync(path.join(root, ui, 'index.html'), 'utf8');
   const refs = [...html.matchAll(/<(?:img|script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/g)].map((m) => m[1])
     .filter((r) => !/^(?:[a-z]+:|\/\/|#|data:)/i.test(r));
-  assert.ok(refs.some((r) => r.endsWith('logo.png')), 'the page names its logo');
+  assert.equal(refs.filter((r) => r.endsWith('/brand/craftorio-n2.svg')).length, 2, 'header and login use the same wordmark');
+  const css = fs.readFileSync(path.join(root, 'packages/ui-kit/style.css'), 'utf8');
+  const font = css.match(/url\("\.\/(brand\/[^"]+\.woff2)"\)/);
+  assert.ok(font, 'the brand font is local');
+  refs.push('../../../packages/ui-kit/' + font[1]);
   const served = staticDirs(root, ui);
   const bad = [];
   for (const ref of refs) {

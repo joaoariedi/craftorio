@@ -1,7 +1,7 @@
 # =============================================================================
 # Workflow: Refactor (#355): one refactor, done safely, in any language
 # -----------------------------------------------------------------------------
-#   pin_behaviour ─► green_check ─► refactor ─► rule_check ─► suite ─► build ─► task_check ─► review ─┬─ Local:       merge: local ─► end
+#   pin_behaviour ─► green_check ─► refactor ─► rule_check ─► suite ─► build ─► task_check ─► review ─┬─ Local:       merge: local ─► push_main ─► end
 #        ▲               │             ▲             │          │        │           │           │      └─ Remote|Fork: clean_history ─► ci (PR + CI) ─► pr_monitor ─► end
 #        │               │             │             │          │        │           └─(a task not done)─► end (partial)
 #        └──(red: fails on the unchanged code)       └──────────┴────────┴───────────────────────┘ (behaviour changed, or not simpler)
@@ -32,13 +32,16 @@
 #      check_command, the `check` script, else its own linter and type checker, only for what the change
 #      added. Back to refactor at most twice, then check_failed; an environment failure (#30) stops at
 #      check_environment (fragments/check-pipeline.yaml).
-#   5. Gates: the project's full suite (suite, no agent; in this repository it includes the
+#   5. Validate: the project's full suite (suite, no agent; in this repository it includes the
 #      code-health ratchets) and the build audit (build, build-audit-<language>).
 #   6. review: one question, "same behaviour, simpler structure?", from the target's before/after
 #      figures (lines, files touched by the change, complexity where a tool exists for the language,
 #      otherwise the reviewer's reading). A behaviour change, or no simpler structure, goes back to
 #      refactor. Approved, by the project's way of working (input `mode`, #130, as feature and fix):
-#      Local: the branch merges into the local base (merge: local, never pushed). Remote: the CI pusher
+#      Local: the branch merges into the local base (merge: local), then push_main pushes it when the
+#      project's push_after_merge is on (#690, as fix, feature and chore: #573, off by default; no agent, #861;
+#      fragments/local-merge-pipeline.yaml, a push rejected because origin moved goes to resolve_merge, #370).
+#      Kept local, the issue stays open until the base is pushed. Remote: the CI pusher
 #      pushes it, opens the pull request and waits for its CI (fragments/pr-pipeline.yaml), the team
 #      merges it. Fork + PR: the same, the branch pushed to the fork and the PR opened against upstream.
 #      The characterization, the contract kind's test rule and the review are the same in every mode.
@@ -115,10 +118,10 @@ inputs:
   language:
     label: "Language"
     type: string
-    enum: [js, python, go, java, csharp, rust]
-    default: js
+    enum: [js, python, go, java, csharp, rust, php, ruby, other]
+    default: other
     multiple: true
-    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust }
+    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust, php: PHP, ruby: Ruby, other: "Other (general skills)" }
     description: The project's languages, main one first, for the characterization tests and the build checks. A repository that mixes several takes them all; a run loads the skills of the languages whose files it changed.
   base_branch:
     label: "Base branch"
@@ -133,6 +136,21 @@ inputs:
     default: local
     options: { local: "Local", remote: "Remote (pull request)", fork: "Fork + PR" }
     description: "Local: merged into the local base branch, pushed only when Push after the merge is on (push main). Remote: the run pushes its branch, opens a pull request and waits for its CI; the team merges it on the platform. Fork + PR (no push access to the original): the run pushes its branch to your fork (origin) and opens the pull request against the original (upstream); the maintainers merge it."
+  # #573, #690: one choice for the whole project (saved as Feature's, packages/shared/run-inputs.js PROJECT_WIDE), "no"
+  # by default: the change stays in the local base and the run says so
+  push_after_merge:
+    label: "Push after the merge"
+    label_key: workflow_texts.feature_push_after_merge_label
+    help_key: workflow_texts.feature_push_after_merge_desc
+    options_key: workflow_texts.feature_push_after_merge_opt
+    group: How it runs
+    project: true
+    type: string
+    enum: ["yes", "no"]
+    default: "no"
+    options: { "yes": "Push the local base", "no": "Keep it local" }
+    show_if: "mode == 'local'"
+    description: "Local mode, for every workflow of the project: once the change is merged into the local base, push it to the remote (yes) or keep it on your computer for you to push when you want (no, the default)."
   # #184: what the project's CI runs on (the project's run default: the triggers of its CI files, else Ways of
   # working); none or release: a Remote / Fork + PR run opens the pull request with no CI wait (pr_open)
   ci:
@@ -203,7 +221,7 @@ inputs:
     group: Tests
     project: true
     options: { full: Whole suite, module: By module, affected: Affected }
-    description: "Whole suite: every round runs the whole suite (the default). By module: each round runs the tests of the changed modules and of the modules that use them directly (packages/engine/modules.json); a project without that map, or a changed file in no module, selects as Affected. Affected: the test files the change reaches through imports. Either selection is the run's gate and says how many of the suite's test files it ran: the whole suite runs only when the selection reaches more than half of the test files or none of the changed code, or cannot be computed, and at release and at night. Turn a selection on only when the project's modules have contracts and a described map. A move refactor always runs the whole suite, which checks that the moved test files are collected."
+    description: "Whole suite: every round runs the whole suite (the default). By module: each round runs the tests of the changed modules and of the modules that use them directly (the project's modules.json); a project without that map, or a changed file in no module, selects as Affected. Affected: the test files the change reaches through imports. Either selection is the run's gate and says how many of the suite's test files it ran: the whole suite runs only when the selection reaches more than half of the test files or none of the changed code, or cannot be computed, and at release and at night. Turn a selection on only when the project's modules have contracts and a described map. A move refactor always runs the whole suite, which checks that the moved test files are collected."
 
   # #50: the project's fast rule checks, run after each developer commit (rule_check)
   check_command:
@@ -213,6 +231,57 @@ inputs:
     description: "The project's fast rule checks (lint, types...) the orchestrator runs after each developer commit; failures go back to the developer. Empty: the project's `check` script (npm run check), else the linter and the type checker the project itself configures and has installed (only what the change added goes back); a project with none skips the step. off: no checks."
 
 # -----------------------------------------------------------------------------
+  # #619 (owner 2026-12-11): a refactor runs the project's E2E suite before the merge, whole by default, with
+  # feature.yaml's settings (the same project values); nobody writes scenarios here, so Write runs none
+  e2e_tests:
+    type: string
+    enum: ["off", write, write_and_run]
+    default: write_and_run
+    label: E2E tests
+    label_key: workflow_texts.feature_e2e_tests_label
+    help_key: workflow_texts.code_e2e_tests_desc
+    options_key: workflow_texts.feature_e2e_tests_opt
+    group: Tests
+    project: true
+    options: { "off": "Off", write: Write, write_and_run: Write and run }
+    description: "Write and run: after a green unit suite the orchestrator runs the project's E2E suite (no agent while it passes); a change of documents only runs none. Write or Off: no E2E suite here."
+  e2e_command:
+    type: string
+    default: ""
+    label: E2E command
+    label_key: workflow_texts.feature_e2e_command_label
+    help_key: workflow_texts.code_e2e_command_desc
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    description: "The project's E2E command. Empty: the project's own (its run defaults), else npm run test:e2e."
+  e2e_selection:
+    type: string
+    enum: [full, changed, smoke]
+    default: full
+    label: E2E selection
+    label_key: workflow_texts.feature_e2e_selection_label
+    help_key: workflow_texts.code_e2e_selection_desc
+    options_key: workflow_texts.feature_e2e_selection_opt
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    options: { full: Whole suite, changed: Changed screens, smoke: Smoke only }
+    description: "Whole suite (the default): every scenario. Changed screens: @smoke and the suites of the screens the branch changed. Smoke only: no E2E suite here (it adds only an issue's own scenarios, which this workflow does not write)."
+  # #396, #619: set before the run, never changed by an agent while it runs
+  suite_red_outside_change:
+    type: string
+    enum: [ask, continue]
+    default: ask
+    label: Suite red outside the change
+    label_key: workflow_texts.feature_suite_red_outside_change_label
+    help_key: workflow_texts.code_suite_red_outside_change_desc
+    options_key: workflow_texts.feature_suite_red_outside_change_opt
+    group: Tests
+    project: true
+    options: { ask: Ask, continue: Continue }
+    description: "When the E2E suite fails only outside the change (every failing scenario fails or hangs on the base too): no round of fixes. Ask: the gate waits for you. Continue: the run goes on, reported as not tested green. A scenario that passes on the base and fails on the branch is the change's own."
+
 providers:
   claude:
     type: claude-code
@@ -225,7 +294,7 @@ providers:
 
 x-tools:
   # every supported language toolchain: the language skill says which one to use
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:pip-audit, bash:osv-scanner, bash:go, bash:govulncheck, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:pip-audit, bash:osv-scanner, bash:go, bash:govulncheck, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   # #130: the CI pusher of Remote and Fork + PR
   vcs: &vcs [bash:git, bash:gh, bash:glab]
 
@@ -319,9 +388,12 @@ agents:
       `node_modules`.
       {% if inputs.issue or (inputs.issues | length) %}End every commit message with one line per issue this run implements,
       `Closes #<number>` (the numbers from: {{ inputs.issue }}{% for u in inputs.issues %} {{ u }}{% endfor %}).
-      {% endif %}Commit messages are Conventional Commits (commit-message skill), unless the project keeps
+      {% endif %}{% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's
+      recent commits, with the issue's number (#<n>).
+      {% else %}Commit messages are Conventional Commits (commit-message skill), unless the project keeps
       its own convention: this run's start with `{{ commit_prefix('refactor') }}`, e.g.
       `{{ commit_prefix('refactor') }}: <imperative subject> (#<n>)`.
+      {% endif %}
       When you finish a requested fix, report the commit hash.
 
   reviewer:
@@ -365,16 +437,16 @@ agents:
       passes. You do not fix code and you do not merge.
 
 groups:
-  - name: Pin
+  - name: Tests
     steps: [pin_behaviour, green_check, pin_failed]
-  - name: Refactor
+  - name: Develop
     steps: [refactor, rule_check, migrate_tests]
-  - name: Gates
-    steps: [dependency_check, dependency_found, dependency_gate, suite, build, check_failed, check_environment, tests_failed, build_failed]
+  - name: Validate
+    steps: [dependency_check, dependency_found, dependency_gate, suite, e2e, build, check_failed, check_environment, tests_failed, build_failed]
   - name: Review
     steps: [task_check, task_check_incomplete, review, review_blocked, migration_notes, breaking_gate]
   - name: Merge
-    steps: [clean_history, merge_blocked, ci, ci_failed, pr_open, stack_follow, pr_monitor]
+    steps: [clean_history, resolve_merge, merge_blocked, push_main, ci, ci_failed, whole_suite, pr_open, stack_follow, pr_monitor]
 
 # -----------------------------------------------------------------------------
 steps:
@@ -541,6 +613,7 @@ steps:
       {% endif %}
       In `files_changed`, list the files you changed; in `summary`, the moves you made and anything
       you left (a bug you saw, a rename the issue did not name) with the reason.
+      {{ worktree_dir | check_before_answer(inputs.check_command) }}
     stall:
       same_output_fields: [commit_sha, summary, files_changed]
     output_schema:
@@ -676,6 +749,10 @@ steps:
     # collected by the suite (packages/engine/engine/suite-test-files.js); keep and change: no check
     same_test_files: "{{ steps.pin_behaviour.output.commit if contract == 'move' else '' }}"
     transitions:
+      # #619: the project's E2E suite (E2E on, the tests run here, a change of code: e2e-wide.js e2eDue)
+      - when: "output.status == 'pass' and (inputs | e2e_due(worktree_dir))"
+        goto: e2e
+        set: { tested: "" }
       - when: "output.status == 'pass'"
         goto: build
         set: { tested: "{{ 'awaiting CI' if inputs.tests_where == 'ci' else '' }}" }
@@ -709,6 +786,40 @@ steps:
         max_visits: 2
         on_exhausted: tests_failed
 
+  # #619: the project's E2E suite, no agent (fragments/dev-pipeline.yaml). A red in the change goes to the developer
+  # (2 rounds, then tests_failed); a red only outside the change (#396: in_change 0) takes no round: the owner's policy
+  - id: e2e
+    fragment: dev-pipeline
+    display_key: workflow_texts.code_step_e2e
+    transitions:
+      - when: "output.status == 'pass'"
+        goto: build
+      # nothing ran, or it stopped with no failing scenario (#570): nothing for the developer to repair
+      - when: "output.status == 'blocked' or (output.status == 'fail' and output.no_failed_test)"
+        goto: tests_failed
+      - when: "output.status == 'fail' and output.failure_kind == 'environment'"
+        goto: check_environment
+      - when: "output.status == 'fail' and output.in_change == 0 and inputs.suite_red_outside_change == 'continue'"
+        goto: build
+        set: { tested: "not green" }
+      - when: "output.status == 'fail' and output.in_change == 0"
+        goto: tests_failed
+        set: { e2e_outside: "1" }
+      - when: "output.status == 'fail'"
+        delegate:
+          agent: developer
+          prompt: |
+            The project's E2E suite fails after the refactor on branch `{{ steps.refactor.output.branch }}`:
+            {{ output | suite_failures }}
+            The whole log: {{ run_dir }}/{{ output.log }} (read only the failing scenarios' part).
+            The scenarios pin the behaviour: a failure means the refactor changed it. Fix the production code
+            only, structurally (never a scenario), run only the failing scenarios, commit and report the commit hash.
+        goto: suite
+        max_visits: 2
+        on_exhausted: tests_failed
+      - when: "true"
+        goto: build
+
   # #404: still failing after the developer's rounds. A decision: neither the supervisor nor a retry answers it
   - id: check_failed
     fragment: check-pipeline
@@ -730,18 +841,29 @@ steps:
 
   - id: tests_failed
     type: human_approval
-    recommend: "reject: {% filter translated('engine.refactor_tests_failed_recommend') %}the suite is red; the refactor is not tested green.{% endfilter %}"
+    lands_red: approve   # #729: the Oracle names it only when the red is on the base
+    recommend: "{% if vars.e2e_outside == '1' %}approve: {% filter translated('engine.verify_failed_recommend_e2e_outside') %}the E2E scenarios that fail are not this run's (red or hung on the base too); the change lands reported as not tested green.{% endfilter %}{% else %}reject: {% filter translated('engine.refactor_tests_failed_recommend') %}the suite is red; the refactor is not tested green.{% endfilter %}{% endif %}"
     kind: escalation   # the supervisor on call tries first
     summary: "{% filter translated('engine.gate_suite_red_summary') %}The project's test suite is not green with the change.{% endfilter %}"
     message: |
-      {% if steps.suite.output and steps.suite.output.status == 'blocked' %}The project's test suite could not run:
+      {% if vars.e2e_outside == '1' %}{% filter translated('engine.verify_failed_e2e_outside', { failed: steps.e2e.output.failed }) %}The E2E suite is red only outside the change: its {{ steps.e2e.output.failed }} failing scenario(s) fail or hang on the base too. They are not this run's red, so no round of fixes was spent on them.{% endfilter %}
+      {{ steps.e2e.output | suite_failures }}
+      Approve: the change goes on to the build, reported as not tested green. Reject: stop the run as failed (its branch keeps the work).
+      {% else %}{% if previous_step == 'e2e' %}The project's E2E suite is not green ({{ steps.e2e.output.status }}): {{ steps.e2e.output.message }}
+      {{ steps.e2e.output | suite_failures }}
+      {% elif steps.suite.output and steps.suite.output.status == 'blocked' %}The project's test suite could not run:
       {{ steps.suite.output.reason }}
       Set the workflow's `test_command` input (e.g. npm test) when the project's files do not give it.
       {% else %}The suite still fails after {{ steps.suite.visits }} round(s) of fixes:
       {{ steps.suite.output | suite_failures }}
       {% endif %}
       Approve: run the suite again (after you fixed the environment). Reject: stop the run as failed (its branch keeps the work).
+      {% endif %}
     transitions:
+      # #619: a red only outside the change, Approve: the change goes on, not tested green
+      - when: "approved and vars.e2e_outside == '1'"
+        goto: build
+        set: { tested: "not green", e2e_outside: "" }
       - when: "approved"
         goto: suite
       - when: "rejected"
@@ -788,7 +910,7 @@ steps:
     transitions:
       - when: "output.build_status == 'success' and output.vulnerabilities.critical == 0 and output.vulnerabilities.high == 0"
         goto: task_check
-      - when: "output.build_status == 'failed' and output.failure_class == 'infra'"
+      - when: "output.build_status == 'failed' and (output | failure_kind('build_status')) != 'code'"
         goto: build_failed
       # a refactor upgrades no dependency: a vulnerable one is reported to you, never fixed here
       - when: "output.build_status == 'success'"
@@ -1036,7 +1158,7 @@ steps:
         goto: clean_history
       - when: "true"
         merge: local
-        goto: end
+        goto: push_main
         on_error: merge_blocked
 
   # a human gate in every mode: in Remote / Fork + PR its Approve pushes and opens the pull request
@@ -1048,7 +1170,7 @@ steps:
       The reviewer still does not find the same behaviour with a simpler structure after 3 rounds:
       same behaviour: {{ steps.review.output.same_behaviour }}, simpler structure: {{ steps.review.output.simpler_structure }}.
       {{ steps.review.output.findings | to_yaml }}
-      {% if inputs.mode == 'local' %}Approve: merge the branch into the local {{ inputs.base_branch }} as it is (nothing is pushed).{% else %}Approve: push the branch and open the pull request{% if inputs.mode == 'fork' %} against the original (upstream){% endif %} as it is; the team merges it.{% endif %} Reject: stop the run as failed (its branch keeps the work).
+      {% if inputs.mode == 'local' %}Approve: merge the branch into the local {{ inputs.base_branch }} as it is ({% if inputs.push_after_merge == 'yes' %}then pushed{% else %}not pushed{% endif %}).{% else %}Approve: push the branch and open the pull request{% if inputs.mode == 'fork' %} against the original (upstream){% endif %} as it is; the team merges it.{% endif %} Reject: stop the run as failed (its branch keeps the work).
     diff_base: "{{ inputs.base_branch }}"
     transitions:
       - when: "approved and breaking"
@@ -1057,7 +1179,7 @@ steps:
         goto: clean_history
       - when: "approved"
         merge: local
-        goto: end
+        goto: push_main
         on_error: merge_blocked
       - when: "rejected"
         goto: end
@@ -1076,7 +1198,7 @@ steps:
         goto: clean_history
       - when: "approved"
         merge: local
-        goto: end
+        goto: push_main
         on_error: merge_blocked
       - when: "rejected"
         goto: end
@@ -1110,7 +1232,7 @@ steps:
         goto: pr_open
       - when: "true"
         merge: local
-        goto: end
+        goto: push_main
         on_error: merge_blocked
 
   - id: merge_blocked
@@ -1124,11 +1246,18 @@ steps:
     transitions:
       - when: "approved"
         merge: local
-        goto: end
+        goto: push_main
         on_error: merge_blocked
       - when: "rejected"
         goto: end
         status: failed
+  # #690: once merged, the local base is pushed when the project's push_after_merge is on (the engine, no agent,
+  # #861); a push rejected because origin moved goes to resolve_merge (the developer rebases onto it, #370)
+  - id: resolve_merge
+    fragment: local-merge-pipeline
+    agent: developer
+  - id: push_main
+    fragment: local-merge-pipeline
 
   # ============================ REMOTE / FORK + PR (#130) ==========================
   - id: ci
@@ -1145,6 +1274,9 @@ steps:
   - id: stack_follow
     fragment: pr-pipeline
     agent: ci_pusher
+  # #621: the whole suite here, when the repository has no draft pull requests
+  - id: whole_suite
+    fragment: pr-pipeline
 
 # -----------------------------------------------------------------------------
 # What the run records (summary.json, with its cost) and hands to the next one (#134).

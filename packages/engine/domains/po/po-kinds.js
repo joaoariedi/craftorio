@@ -170,4 +170,5 @@ module.exports = {
   kindGroups,
   kindOf,
   kindsSection,
+  labelNames,
 };

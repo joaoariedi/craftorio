@@ -1,18 +1,13 @@
-// The Oracle (#122): the app-wide master agent, one persistent conversation that plays Product Owner,
-// supervisor, reliability engineer and operator's assistant. Built in like the supervisor and the
-// Product Owner (packages/engine/domains/agents/agents.js, id `oracle`: model and effort from agents/oracle.json); its
-// instructions are the bundled `oracle` skill. Claude Code only, resumed turn after turn
-// (claude --resume), read-only: no built-in tool, only its MCP tools (packages/engine/domains/oracle/oracle-tools.js over its
-// own packages/engine/domains/supervisor/supervisor-bridge.js). It proposes; it never writes, and never crosses a human gate.
-// Part 2 (#123): run events wake it (packages/engine/domains/oracle/oracle-wake.js → wake(): one short turn per batch); its
-// actions are cards (packages/engine/domains/oracle/oracle-actions.js → propose()) that the service performs only on the
-// owner's click (act()), or at once under the owner's Night watch for the repairs it allows; the
-// answers of the agents it delegates to are recorded with their cost (delegated()).
+// The Oracle (#122): the persistent, read-only Claude Code conversation guided by the bundled `oracle` skill.
+// Its own MCP bridge exposes the Oracle's tools. The Oracle proposes actions for the owner.
+// #714: gate analyses use separate sessions with the read-only tools and never answer gates.
+// Part 2 (#123): run events wake the Oracle (oracle-wake.js). Its action cards (oracle-actions.js) run on the
+// owner's click or under authorized Night watch permissions. Delegated answers record their cost.
 //
 // Its files, in <workspace>/oracle/ (written by the service, never by the model):
 //   messages.jsonl   the conversation (user, oracle and system messages), kept across resets
-//   state.json       the provider session id, model, context size, whether the next turn compacts,
-//                    when the last turn ran and whether it started the session
+//   state.json       the provider session id, model, account (`accountId` with Accounts v2 on, #913), context size,
+//                    whether the next turn compacts, when the last turn ran and whether it started the session
 //   state.md         #244: what a fresh session needs (runs watched, open questions, last exchanges
 //                    clipped), rewritten by the service after every turn, without a model call
 //   memory.md        the owner's standing decisions, saved only through oracle:saveMemory; #184: the
@@ -20,10 +15,7 @@
 //   session.md       the opening prompt of the current session (skill, the digest of the skills it
 //                    knows (#184, skills/oracle/knowledge.md), memory, state.md)
 //   handoffs/        one note per compaction or reset (<stamp>-<reason>.md)
-//   usage.jsonl      one line per real answer: tokens, the turn's own cost and the session's
-//                    cumulative cost (#244; older lines hold the cumulative cost only: usageLines);
-//                    #280: the agents' shared record (packages/engine/domains/agents/agents-usage.js), with whether the turn
-//                    resumed its session or why it started one, and `wake` (a wake-up's turn)
+//   usage.jsonl      shared agent usage (#280): tokens, turn and cumulative costs, session origin and wake-ups
 //   owner.json       the app process that answers (run-owner hold: pid, host, heartbeat)
 //   attachments/     the images pasted into questions (#171); the model reads them with view_attachment
 //   read.json        when the owner last read the conversation (the drawer's unread badge, #171)
@@ -34,8 +26,8 @@
 //   night-permissions.json, night-log.jsonl   what it may do alone at night and its night events (#172, packages/engine/domains/night/night-watch.js)
 // An action card is a message { role: 'oracle', kind: 'action', action }; its result is a later
 // { kind: 'action-result', actionId, status } that history() folds into the card (action.status).
-// A wake-up is a { role: 'system', kind: 'wake', events } message, then the Oracle's answer
-// ({ wake: true }). #244: routine events are { role: 'system', kind: 'notice', runId, status } messages
+// A wake-up posts a 'wake' message with the events, then the Oracle's answer ({ wake: true }).
+// #244: routine events are { role: 'system', kind: 'notice', runId, status } messages
 // written by the code, with no model call; wake-ups refused by a budget are `wake-refused` messages
 // that history() folds into one digest. A process that does not own the Oracle (another app on the
 // workspace) skips the wake-ups and refuses actions: it is read-only.
@@ -43,8 +35,9 @@
 // at the next question. A question sent during a wake-up turn waits for it (#244).
 // Sessions (#244): a turn resumes the provider session only while it is warm (the last turn less
 // than WARM_MS ago) and under settings.oracle.compactAtTokens; otherwise it starts a fresh session
-// from the skill, the memory and state.md. Past the cap (or on a model change) a handoff note is
-// written from the same state, without a model call. A turn is never cut.
+// from the skill, the memory and state.md. Past the cap (or on a model or account change, #896) a handoff note is
+// written from the same state, without a model call. A turn is never cut. Every real turn is a guarded call
+// (#913, packages/engine/domains/accounts/agent-turn.js); with Accounts v2 on the saved session changes only once it is answered.
 // Budget: settings.oracle.dailyBudgetUsd (0 = no cap) refuses questions once today's spend (the
 // owner's local day, settings.timeZone, #273, like Usage; each turn's own cost) reaches it, with
 // { refused: { reason: 'daily-budget',
@@ -56,12 +49,13 @@
 // (oracle-actions.watchState): propose() runs an allowed action alone by day as under the Night
 // watch, and wake({ findings }) answers the detectors' findings under FINDING_RULES (its turns count
 // in the daily budget like every turn).
-// One app process answers: a question from another live process is refused with its pid and host.
 // `mock` answers from the simulated Oracle (same tools, called in-process; no model, cost 0).
 // Live progress (#180, packages/engine/domains/chat/chat-progress.js): ask's `onItem` and `signal` stream and stop a question.
 // #560: wake({ reviews }) reviews each finished code run against its issue's task list, one short turn
 // per run in the daily budget (packages/engine/domains/oracle/oracle-review-turn.js).
-// #602: questionTurn(prompt), the Oracle beside a question: no tool, no MCP (oracle-args.js), in the budget.
+// #602: questionTurn runs in the budget with no tools by default. #722: import questions get a scoped bridge.
+// #782: a question that names a run (its screen or its text) carries that run's record (`runFolder(runId)`,
+// packages/engine/domains/oracle/oracle-run-context.js); the simulated Oracle answers from it.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -74,19 +68,36 @@ const Language = require('@craftorio/shared/language');
 const I18n = require('@craftorio/shared/i18n');
 const knowledge = require('./oracle-knowledge');
 const reviewTurns = require('./oracle-review-turn');
+const RunContext = require('./oracle-run-context');
+const {
+  rotationOf,
+  stateForTurn,
+  turnAccount,
+} = require('./oracle-session');
+const {
+  analyzeDecisionPoints,
+  refuseDecisionPoints,
+} = require('./oracle-gate-turn');
+const { DEFAULT_SETTINGS } = require('../workspace/settings');
 const { mockSteps, partialText } = require('../chat');
 const night = require('../night/night-watch');
 const { hold, ownerAlive } = require('../run/run-owner');
 const sessionCache = require('../session/session-cache');
 const { tokenFigure } = require('@craftorio/shared/session-cost');
 const { tokensText } = require('../usage/budget');
+const { sessionCost } = require('../usage/usage');
 
 const DEFAULT_MODEL = 'claude-opus-5-5';
 const DEFAULTS = Object.freeze({ dailyBudgetUsd: 20, dailyBudgetTokens: 0, compactAtTokens: 150000 });
 // #184: the cache one answer may re-read over its tool calls before the next question starts a fresh
 // session (a 60k context re-read by ~17 calls is 1M tokens); settings.oracle.compactAtCacheReadTokens
 const COMPACT_AT_CACHE_READ = 1000000;
-const { bareArgs, MCP_NAME, readOnlyArgs } = require('./oracle-args');
+const {
+  bareArgs,
+  gateTokenArgs,
+  MCP_NAME,
+  readOnlyArgs,
+} = require('./oracle-args');
 const SKILL_ID = 'oracle';
 const TIMEOUT_MS = 20 * 60e3;
 // #244: a wake-up turn is short; a session is resumed only while its prompt cache is warm
@@ -101,9 +112,13 @@ const MOCK_STEPS = [
   { name: `mcp__${MCP_NAME}__list_runs`, input: {} },
   { name: `mcp__${MCP_NAME}__list_workflows`, input: {} },
 ];
-// pasted screenshots (#171): per image and per message
-const ATTACHMENT_LIMITS = Object.freeze({ maxBytes: 5 * 1048576, maxCount: 4 });
-const IMAGE_TYPES = Object.freeze({ 'image/gif': 'gif', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' });
+// pasted screenshots (#171) and the question's text (#183): oracle-attachments.js
+const {
+  ATTACHMENT_LIMITS,
+  decodeImages,
+  IMAGE_TYPES,
+  questionText,
+} = require('./oracle-attachments');
 
 // a wake-up's turn: the events are data from the runs, never the owner's instructions
 const WAKE_RULES = [
@@ -203,38 +218,6 @@ function usageRuns(dir, timeZone = 'UTC') {
   return agentsUsage.dayRuns(usageLines(dir), { id: 'oracle', workflow: 'Oracle', timeZone });
 }
 
-// #183: what a question is about (a gate's context) is capped: the Oracle reads the rest with its tools
-const CONTEXT_MAX = 12000;
-
-/** The text sent for one question: the screen first, then the pasted images, then what the question
- * is about (#183: a gate's context, { label, text }), then the question. */
-function questionText(text, screen, attachments = [], context = null) {
-  const s = String(screen || '').trim();
-  const a = attachments.length ? `[Attachments] ${attachments.join(', ')} (pasted images: read each with view_attachment)` : '';
-  const c = context?.text ? `[Context] ${context.label || ''}\n${String(context.text).slice(0, CONTEXT_MAX)}` : '';
-  return [s && `[Screen] ${s}`, a, c, text].filter(Boolean).join('\n\n');
-}
-
-/**
- * Pasted images ({ dataUrl } or { type, data } in base64) → [{ ext, buf }]. Throws past
- * ATTACHMENT_LIMITS (count, bytes per image) or for a type that is not an image the model reads.
- */
-function decodeImages(images) {
-  const list = Array.isArray(images) ? images : [];
-  const { maxCount, maxBytes } = ATTACHMENT_LIMITS;
-  if (list.length > maxCount) throw new Error(`At most ${maxCount} images per message.`);
-  return list.map((img) => {
-    const m = /^data:([^;,]+);base64,(.*)$/s.exec(String(img?.dataUrl || ''));
-    const type = m ? m[1] : String(img?.type || '');
-    const ext = IMAGE_TYPES[type];
-    if (!ext) throw new Error(`Only PNG, JPEG, GIF or WebP images can be pasted (got ${type || 'an unknown type'}).`);
-    const buf = Buffer.from(m ? m[2] : String(img?.data || ''), 'base64');
-    if (!buf.length) throw new Error('A pasted image is empty.');
-    if (buf.length > maxBytes) throw new Error(`A pasted image is over ${maxBytes / 1048576} MB.`);
-    return { ext, buf };
-  });
-}
-
 /** Why a blocking monthly budget refuses a question ('' = it does not). `budget`: usage.budgetBaseline (+ peers). */
 function monthlyBlock(budget) {
   const b = budget?.claude;
@@ -248,22 +231,24 @@ function monthlyBlock(budget) {
  * The Oracle of a workspace. Functions are read at call time (the workspace can change):
  * `dir()` its folder; `tools()` its read-only tools; `bridge` its loopback bridge; `mcpCommand()`
  * how to start packages/engine/domains/supervisor/supervisor-mcp.js; `agent()` { model, effort } (agents.readAgent); `settings()`
- * the workspace settings; `budget()` the monthly budget state with every peer's spend.
+ * the workspace settings; `budget()` the monthly budget state with every peer's spend (or its Promise, #983).
  * Part 2 (#123): `perform(action, { mock })` → { ok, text, backup?, preview? } runs a card (the
  * service's functions); `restore(action, backup)` → { text } puts its backup back; `notify(notice)` a
  * push notification (an action taken under Night watch); `onChange(message)` a message was added;
  * `onNightEnd({ startedAt, until, by })` a Night watch ended (#172: its morning summary).
  * #560: `reviewFacts(runId, summary)` → { issues: [{ number, title, state, body }], commits: [{ sha,
  * subject }], changedFiles } the facts of a finished run's review, gathered by the service (gh/glab, git).
+ * #782: `runFolder(runId)` → the run's folder (null or a throw: not a run of the workspace).
  */
 function createOracle(/** @type {Record<string, any>} */ {
   dir, tools, bridge, mcpCommand, skillsDirs, resolveCommand, refuseReal, agent, settings, budget = () => null,
   perform = null, restore = null, notify = () => {}, onChange = () => {}, onNightEnd = () => {},
-  reviewFacts = async () => ({}),
+  reviewFacts = async () => ({}), runFolder = null,
+  gateTurn = null, gateChecker = null, gateOpen = null, gateBridge = null, appendRunEvent = null, createQuestionBridge,
 }) {
   let busy = null; // the turn in progress: 'ask', 'wake' or 'reset'
   let turnEnd = Promise.resolve(); // settles when that turn ends (#244: a question waits behind a wake-up)
-  const acting = new Set(); // action ids being performed
+  const acting = new Set(), advised = new Set(); // action ids being performed; #451/#1103: `runId:approvalId` gates analysed
   let owner = null; // our hold on owner.json
   // #273: the owner's IANA zone (the service's settings always name one; UTC otherwise)
   const timeZone = () => settings()?.timeZone || 'UTC';
@@ -391,7 +376,7 @@ function createOracle(/** @type {Record<string, any>} */ {
       ...(dailyBudgetTokens > 0 ? { spentTokens, limitTokens: dailyBudgetTokens, unit: usdPaused || !tokensPaused ? 'usd' : 'tokens' } : {}),
     };
   }
-  function refusal() {
+  async function refusal() {
     const day = budgetState();
     if (day.paused) {
       const resumes = `It resumes at midnight (${TimeZone.formatDateTime(day.resumesAt, timeZone())} ${timeZone()}), or raise the limit in Settings.`;
@@ -406,7 +391,7 @@ function createOracle(/** @type {Record<string, any>} */ {
         text: `Paused by budget: the Oracle spent ${day.spentUsd.toFixed(2)} USD today, its daily limit is ${day.limitUsd.toFixed(2)} USD. ${resumes}`,
       };
     }
-    const month = monthlyBlock(budget());
+    const month = monthlyBlock(await budget());
     return month ? { reason: 'monthly-budget', text: month } : null;
   }
 
@@ -416,18 +401,21 @@ function createOracle(/** @type {Record<string, any>} */ {
   function recordUsage({ model, tokens, costUsd, cumulativeUsd = null, sessionId, startReason = null, contextTokens = null, wake = false }) {
     ensure();
     let own = Number(costUsd) || 0;
+    const unreportedGateCost = startReason === 'gate' && costUsd == null && cumulativeUsd == null;
+    if (unreportedGateCost) own = sessionCost({ model, tokens }, settings()?.prices);
     if (cumulativeUsd != null) {
       const before = sessionTotal(dir(), sessionId);
       own = cumulativeUsd >= before ? +(cumulativeUsd - before).toFixed(6) : cumulativeUsd;
     }
-    agentsUsage.appendTurn(usageFile(dir()), { agent: 'oracle', model, tokens, costUsd: own, sessionId, startReason, contextTokens, extra: { cumulativeUsd, wake } });
+    const costStatus = unreportedGateCost ? { costEstimated: own != null, costNotRecorded: own == null } : {};
+    agentsUsage.appendTurn(usageFile(dir()), { agent: 'oracle', model, tokens, costUsd: own, sessionId, startReason, contextTokens, extra: { cumulativeUsd, wake, ...costStatus } });
     return own;
   }
 
   // ---- the model, real or simulated ----------------------------------------------------------
-  async function realTurn({ prompt, sessionId, model, effort, onItem = null, signal = null, timeoutMs = TIMEOUT_MS, startReason = null, wake = false, bare = false }) {
+  async function realTurn({ prompt, sessionId = undefined, sessionAccount = null, sessionAccountId = null, freshPrompt = undefined, model, effort = undefined, onItem = null, signal = null, timeoutMs = TIMEOUT_MS, startReason = null, wake = false, bare = false, maxTokens = 0, maxTurns = undefined, singleAttempt = false, turnBridge = bridge }) {
     refuseReal('the Oracle\'s CLI (claude)');
-    const { runTurn } = require('../../engine/providers');
+    const { runAgentTurn } = require('../accounts/agent-turn');
     const { render } = require('../../engine/workflow');
     const { dedupeFlags } = require('../../engine/capabilities');
     const { PROVIDERS } = require('../workflow/workflow-builder');
@@ -435,28 +423,31 @@ function createOracle(/** @type {Record<string, any>} */ {
     if (!resolveCommand(provider.command)) throw new Error(`The Oracle needs ${provider.command}, which is not installed.`);
     let flags = bareArgs();
     if (!bare) {
-      const { url, token } = await bridge.start();
+      const { url, token } = await turnBridge.start();
       const mcp = mcpCommand();
       flags = readOnlyArgs({ command: mcp.command, args: mcp.args, env: { ...mcp.env, SUPERVISOR_BRIDGE_URL: url, SUPERVISOR_BRIDGE_TOKEN: token } });
     }
+    if (maxTokens) flags = gateTokenArgs(flags, maxTokens, maxTurns);
     ensure();
     let contextTokens = null;
-    const res = await runTurn({
-      provider, model, effort: effort && effort !== 'default' ? effort : undefined, providerSessionId: sessionId, prompt, cwd: dir(),
+    // #913: the ledger gets this call's cost only, also after a restart
+    if (sessionAccountId) require('../../engine/providers').seedClaudeTotal(sessionId, sessionTotal(dir(), sessionId));
+    const res = await require('./oracle-gate-turn').countedTurn(runAgentTurn, { // #1103: with its model calls, for the gate escalation's audit
+      provider, model, effort: effort && effort !== 'default' ? effort : undefined, providerSessionId: sessionId, sessionAccount, sessionAccountId, freshPrompt, prompt, cwd: dir(),
       extraArgs: dedupeFlags(flags, provider.args || []), timeoutMs, render,
-      hint: { stepId: 'oracle', visit: 1, agent: 'oracle' }, signal,
+      hint: { stepId: 'oracle', visit: 1, agent: 'oracle' }, signal, oracleTurn: true, singleAttempt, // #1103: the gate escalation's caps hold for one attempt
       onItem: (it) => { if (it?.kind === 'context' && Number(it.tokens)) contextTokens = Number(it.tokens); onItem?.(it); },
     });
     const u = res.usage || {};
-    const sid = res.providerSessionId || sessionId;
+    const sid = res.providerSessionId || (res.startedFresh ? null : sessionId);
     const context = contextTokens ?? ((u.input || 0) + (u.cache_read || 0) + (u.cache_write || 0));
-    const own = recordUsage({ model, tokens: u, costUsd: res.costUsd, cumulativeUsd: res.cliTotalCostUsd ?? null, sessionId: sid, startReason, contextTokens: context, wake });
-    return { text: String(res.text || '').trim(), costUsd: res.costUsd == null && res.cliTotalCostUsd == null ? null : own, tokens: u, sessionId: sid, contextTokens: context };
+    const own = recordUsage({ model, tokens: u, costUsd: res.costUsd, cumulativeUsd: res.cliTotalCostUsd ?? null, sessionId: sid, startReason: res.startedFresh ? 'account-change' : startReason, contextTokens: context, wake });
+    return { text: String(res.text || '').trim(), ...require('./oracle-gate-turn').turnCost(res, own, startReason), tokens: u, sessionId: sid, contextTokens: context, account: res.account ?? sessionAccount, accountId: res.accountId, startedFresh: !!res.startedFresh, modelCalls: res.modelCalls };
   }
 
   // The simulated Oracle: what its tools see, the session it is in. `mockContextTokens` lets tests
   // report a large context (compaction without a model).
-  async function mockTurn({ prompt, sessionId, screen, mockContextTokens, fresh, attachments = [], about = null, wake = null }) {
+  async function mockTurn({ prompt, sessionId, screen, mockContextTokens, fresh, attachments = [], about = null, wake = null, run = null }) {
     if (wake) {
       const text = `Simulated Oracle: no model was called. Woken by ${wake.length} run event(s):\n\n${wake.map((l) => `- ${l}`).join('\n')}`;
       const prev = fresh ? 0 : Number(state().contextTokens) || 0;
@@ -475,6 +466,8 @@ function createOracle(/** @type {Record<string, any>} */ {
     const mem = memory().text.split('\n').filter((l) => l.trim()).length;
     const text = [
       'Simulated Oracle: no model was called.',
+      // #782: a question about a run is answered from its record, still in the same session paragraphs
+      run ? RunContext.runAnswer(run) : '',
       screen ? `You are on: ${screen}.` : 'I was not told which screen you are on.',
       attachments.length ? `You pasted ${attachments.length} image(s): ${attachments.join(', ')}.` : '',
       about ? `You asked about: ${about.label}. The real Oracle reads that gate's diff and files with its tools; it never answers the gate.` : '',
@@ -574,33 +567,28 @@ function createOracle(/** @type {Record<string, any>} */ {
     };
   }
 
+  async function rotate(st, why, model) {
+    const h = await writeHandoff(why);
+    const full = Number(st.cacheReadTokens) >= cacheReadCap(settings()) ? `The last answer re-read ${st.cacheReadTokens} tokens of cache` : `The context reached ${st.contextTokens} tokens`;
+    const cause = { compaction: full, 'model-change': `The model changed to ${model}`, 'account-change': 'The provider account changed' }[why];
+    post({ role: 'system', kind: why, handoff: path.basename(h.file), text: `${cause}: a new session starts from the skill, the memory and the handoff note ${path.basename(h.file)}.` });
+    const next = { ...st, sessionId: null, compactNext: false, contextTokens: 0, startReason: why };
+    saveState(next);
+    return next;
+  }
+
   // One turn of the conversation (a question or a wake-up): rotates the session first when due, then
   // answers and rewrites state.md. → the Oracle's message. `extra`: fields recorded on that message
   // (e.g. { wake: true }).
-  async function exchange({ text, heading, mock, mockContextTokens, screen = null, attachments = [], about = null, wake = null, extra = {}, onItem = null, signal = null, timeoutMs = TIMEOUT_MS }) {
+  async function exchange({ text, heading, mock, mockContextTokens, screen = null, attachments = [], about = null, wake = null, run = null, extra = {}, onItem = null, signal = null, timeoutMs = TIMEOUT_MS }) {
     const a = agent();
     const model = String(a.model || DEFAULT_MODEL);
-    let st = state();
-    const full = st.compactNext || shouldCompact({ contextTokens: st.contextTokens }, settings());
-    if (st.sessionId && (full || (!mock && st.model !== model))) {
-      const why = full ? 'compaction' : 'model-change';
-      const h = await writeHandoff(why);
-      const reached = Number(st.cacheReadTokens) >= cacheReadCap(settings())
-        ? `The last answer re-read ${st.cacheReadTokens} tokens of cache`
-        : `The context reached ${st.contextTokens} tokens`;
-      post({
-        role: 'system', kind: why, handoff: path.basename(h.file),
-        text: full
-          ? `${reached}: a new session starts from the skill, the memory and the handoff note ${path.basename(h.file)}.`
-          : `The model changed to ${model}: a new session starts from the skill, the memory and the handoff note ${path.basename(h.file)}.`,
-      });
-      st = { ...st, sessionId: null, compactNext: false, contextTokens: 0, startReason: why };
-      saveState(st);
-    } else if (st.sessionId && !(Date.now() - Date.parse(st.lastTurnAt || '') < WARM_MS)) {
-      // #244: idle past the prompt cache's lifetime: resuming would rewrite the whole context at the
-      // cache-write price, a fresh session from state.md costs a fraction of it
-      st = { ...st, sessionId: null, compactNext: false, contextTokens: 0, startReason: 'idle' };
-    }
+    const saved = state();
+    const { account, v2 } = turnAccount(saved, mock);
+    const full = saved.compactNext || shouldCompact({ contextTokens: saved.contextTokens }, settings());
+    const why = rotationOf(saved, { mock, model, account, v2, full });
+    // #913: with Accounts v2 on nothing is written before the answer, as no account may be left to give one
+    let st = why && !v2 ? await rotate(saved, why, model) : stateForTurn(saved, why, WARM_MS);
     const fresh = !st.sessionId;
     // #280: why this session starts, for usage.jsonl (state.json keeps it until a turn answers)
     const startReason = fresh ? st.startReason || 'first' : null;
@@ -609,21 +597,25 @@ function createOracle(/** @type {Record<string, any>} */ {
     const timed = `[Time] ${TimeZone.nowLine(timeZone())}\n${Language.languageLine(settings())}\n\n${text}`;
     const prompt = fresh ? openingPrompt(timed, heading) : timed;
     const res = mock
-      ? await mockTurn({ prompt, sessionId: st.sessionId, screen, mockContextTokens, fresh, attachments, about, wake })
-      : await realTurn({ prompt, sessionId: st.sessionId, model, effort: a.effort, onItem, signal, timeoutMs, startReason, wake: !!wake });
-    // #180: with a live view, the simulated turn streams fake steps and its text
-    if (mock && onItem) await mockSteps(onItem, { steps: MOCK_STEPS, text: res.text, signal });
+      ? await mockTurn({ prompt, sessionId: st.sessionId, screen, mockContextTokens, fresh, attachments, about, wake, run })
+      : await realTurn({ prompt, sessionId: st.sessionId, sessionAccount: account, sessionAccountId: st.accountId, freshPrompt: () => openingPrompt(timed, heading), model, effort: a.effort, onItem, signal, timeoutMs, startReason, wake: !!wake });
+    const began = fresh || !!res.startedFresh;
+    const ended = v2 && (why || (res.startedFresh && 'account-change'));
+    if (ended) st = await rotate(saved, ended, model);
+    // Stream simulated progress here. Show the answer once, when it is posted to the conversation.
+    if (mock && onItem) await mockSteps(onItem, { steps: MOCK_STEPS, signal });
     const now = new Date().toISOString();
     const cacheReadTokens = Number(res.tokens?.cache_read) || 0;
+    const accountId = mock ? saved.accountId : res.accountId;
     saveState({
-      sessionId: res.sessionId || st.sessionId || null, model: mock ? st.model || model : model,
+      sessionId: res.sessionId || st.sessionId || null, model: mock ? st.model || model : model, account: mock ? account : res.account, ...(accountId ? { accountId } : {}),
       contextTokens: res.contextTokens || 0, cacheReadTokens,
       compactNext: shouldCompact({ contextTokens: res.contextTokens, cacheReadTokens }, settings()),
-      sessionStartedAt: fresh ? now : st.sessionStartedAt || null, lastTurnAt: now, lastTurnFresh: fresh,
+      sessionStartedAt: began ? now : st.sessionStartedAt || null, lastTurnAt: now, lastTurnFresh: began,
     });
     const m = post({
       role: 'oracle', text: res.text || '(no answer)', model: mock ? null : model, costUsd: res.costUsd ?? null,
-      tokens: res.tokens || {}, contextTokens: res.contextTokens || 0, session: fresh ? 'fresh' : 'resumed',
+      tokens: res.tokens || {}, contextTokens: res.contextTokens || 0, session: began ? 'fresh' : 'resumed',
       ...(res.simulated ? { simulated: true } : {}), ...extra,
     });
     await writeStateNote();
@@ -705,14 +697,25 @@ function createOracle(/** @type {Record<string, any>} */ {
     const a = agent() || {};
     return api.oneTurn({ prompt, model: String(a.model || DEFAULT_MODEL), effort: a.effort, timeoutMs: WAKE_TIMEOUT_MS, startReason: 'review', wake: true });
   };
-  // #602 (oracle-question.js): a short fresh turn with no tool (`bare`); the prompt names the language itself
-  const questionTurn = (prompt) => {
-    const refused = refusal();
+
+  const questionTurn = async (prompt, { tools = [] } = {}) => {
+    const refused = await refusal();
     if (refused) throw new Error(refused.text);
     const a = agent() || {};
-    return realTurn({ prompt, model: String(a.model || DEFAULT_MODEL), effort: a.effort, timeoutMs: WAKE_TIMEOUT_MS, startReason: 'question', bare: true });
+    const questionBridge = tools.length ? createQuestionBridge(tools) : null;
+    return realTurn({ prompt, model: String(a.model || DEFAULT_MODEL), effort: a.effort, timeoutMs: WAKE_TIMEOUT_MS, startReason: 'question', bare: !questionBridge, turnBridge: questionBridge || bridge })
+      .finally(() => questionBridge?.close());
   };
-
+  // #729: a wake that cannot start a session (budget refused, another process owns the Oracle): each gate and
+  // banner that got thinking ends in failed with the reason
+  /** @param {{ gates: any[], banners: any[] }} points @param {string} reason */
+  const failDecisionPoints = (points, reason) => refuseDecisionPoints(points, { settings, defaults: DEFAULT_SETTINGS.oracle, agent, gateOpen, appendRunEvent }, reason);
+  async function beginTurn(kind) {
+    const end = begin(kind); // #983: before the budget is read, so that no other turn and no reset slips in meanwhile
+    const refused = await refusal().catch((e) => { end(); throw e; });
+    if (refused) end();
+    return { refused, end };
+  }
   const api = {
     history,
     memory,
@@ -735,16 +738,13 @@ function createOracle(/** @type {Record<string, any>} */ {
       const q = String(question || '').trim() || (pasted.length ? 'See the attached image.' : '');
       if (!q) throw new Error('Type a message for the Oracle.');
       claim();
-      // #244: a question sent during a wake-up turn waits for it
-      while (busy === 'wake') await turnEnd;
+      while (busy === 'wake') await turnEnd; // #244: a question sent during a wake-up turn waits for it
       if (busy) throw new Error('The Oracle is still answering the previous message.');
-      const refused = refusal();
-      if (refused) {
-        // #244: a refused question is kept (no answer is posted for it)
+      const { refused, end } = await beginTurn('ask');
+      if (refused) { // #244: a refused question is kept (no answer is posted for it)
         post({ role: 'user', text: q, screen: String(screen || '').trim() || null, refused: { reason: refused.reason, text: refused.text } });
         return { refused, message: null, messages: history(), state: status() };
       }
-      const end = begin('ask');
       try {
         if (lastUnanswered()) post({ role: 'system', kind: 'unanswered', text: 'The previous question got no answer (the app closed during the turn). This question continues the same conversation.' });
         const where = String(screen || '').trim() || null;
@@ -757,7 +757,8 @@ function createOracle(/** @type {Record<string, any>} */ {
         const written = [];
         const seen = onItem && ((it) => { if (it?.kind === 'text') written.push(String(it.text || '')); onItem(it); });
         try {
-          message = await exchange({ text: questionText(q, where, attachments, about && context), mock, mockContextTokens, screen: where, attachments, about, onItem: seen, signal });
+          const run = await RunContext.namedRun(runFolder, q, where); // #782
+          message = await exchange({ text: questionText(q, where, attachments, about && context, run.text), mock, mockContextTokens, screen: where, attachments, about, run: run.facts, onItem: seen, signal });
         } catch (e) {
           const partial = partialText(written);
           message = signal?.aborted
@@ -793,42 +794,42 @@ ${partial}` : ''}`, error: true });
       }
     },
 
-    /**
-     * A wake-up (#123): run events (packages/engine/domains/oracle/oracle-wake.js) → #244: each routine `notices` entry
-     * ({ runId, status, costUsd, text, issueKey?, issueTitle? }) is posted as a code-only notice; the `lines` that need a
-     * decision start one short model turn; #560: each `reviews` entry ({ runId, summary }) is one review
-     * turn (reviewRun). → { message, notices, reviews } | { deferred: true, notices } (answering:
-     * the notices are posted, the rest of the batch waits) | { skipped } (another process owns the Oracle: this one is read-only) |
-     * { refused } (a budget: the lines join the refused wake-ups' digest).
-     */
-    async wake({ lines, runIds = [], notices = [], reviews = [], mock, findings = [] } = {}) {
-      // #278: Self-healing's findings are lines too, answered under FINDING_RULES
+    async wake({ lines, runIds = [], notices = [], reviews = [], gates = [], banners = [], mock, findings = [] } = {}) {
       const found = (Array.isArray(findings) ? findings : []).map(String).filter(Boolean);
       const list = [...(Array.isArray(lines) ? lines : []).map(String).filter(Boolean), ...found];
       const news = (Array.isArray(notices) ? notices : []).filter((n) => n?.text);
-      // #560: finished code runs to review against their issue
       const asked = (Array.isArray(reviews) ? reviews : []).filter((r) => r?.runId && r.summary);
-      if (!list.length && !news.length && !asked.length) return { skipped: 'no-events' };
-      try { claim(); } catch { return { skipped: 'another-process' }; }
-      // the run's cost is `runCostUsd`: a notice itself costs nothing; #416: the run's issue names it in the feed.
-      // Posted first: a turn in progress, the budget or a failing review never delays or swallows it.
+      const approvals = gates.filter((g) => g?.runId && g.approvalId && g.brief);
+      const hasTurns = list.length || asked.length || approvals.length || (Array.isArray(banners) && banners.length); // #729
+      if (!hasTurns && !news.length) return { skipped: 'no-events' };
+      try { claim(); } catch (e) {
+        await failDecisionPoints({ gates: approvals, banners }, /** @type {Error} */ (e).message);
+        return { skipped: 'another-process' };
+      }
       const posted = news.map((n) => post({ role: 'system', kind: 'notice', runId: String(n.runId || ''), status: String(n.status || ''), runCostUsd: Number(n.costUsd) || null, text: String(n.text), issueKey: n.issueKey ? String(n.issueKey) : null, issueTitle: n.issueTitle ? String(n.issueTitle) : null }));
-      // only the lines and reviews wait (`notices`: the wake does not put the posted ones back)
-      if (busy && (list.length || asked.length)) return { deferred: true, notices: posted };
-      if (!list.length && !asked.length) return { message: null, notices: posted };
-      const refused = refusal();
+      if (!hasTurns) return { message: null, notices: posted };
+      if (busy) return { deferred: true, notices: posted };
+      const refuseWake = (refused, events, ids) => post({ role: 'system', kind: 'wake-refused', text: refused.text, refusal: refused.text, events, runIds: ids });
+      const { refused, end } = await beginTurn('wake');
       if (refused) {
-        const events = [...list, ...asked.map(reviewTurns.reviewEvent)];
-        const ids = [...new Set([...runIds, ...asked.map((r) => String(r.runId))])];
-        post({ role: 'system', kind: 'wake-refused', text: `Wake-up not answered (${events.length} run event${events.length === 1 ? '' : 's'}). ${refused.text}`, refusal: refused.text, events, runIds: ids });
+        refuseWake(refused, [...list, ...asked.map(reviewTurns.reviewEvent), ...approvals.map((g) => `${g.runId}: gate ${g.approvalId}`)], [...new Set([...runIds, ...asked.map((r) => String(r.runId)), ...approvals.map((g) => g.runId)])]);
+        // #729: no session starts, yet every gate and banner of the wake gets its failed advice with the reason
+        await failDecisionPoints({ gates: approvals, banners }, refused.text);
         return { refused, notices: posted };
       }
-      const end = begin('wake');
       try {
+        await analyzeDecisionPoints({ gates: approvals, banners }, mock, { settings, defaults: DEFAULT_SETTINGS.oracle, agent, refusal, gateChecker, gateOpen, gateTurn, post, appendRunEvent, recordUsage, advised, // #1103: gate bridge scoped to the gate's run; the escalation's own timeout
+          turn: (request) => realTurn({ ...request, timeoutMs: request.timeoutMs ?? WAKE_TIMEOUT_MS, wake: true, bare: !gateBridge, turnBridge: (typeof gateBridge === 'function' ? gateBridge(request.scope || {}) : gateBridge) || bridge }) });
+        const afterGates = await refusal();
+        if (afterGates && (asked.length || list.length)) {
+          refuseWake(afterGates, [...asked.map(reviewTurns.reviewEvent), ...list], [...new Set([...runIds, ...asked.map((r) => String(r.runId))])]);
+          return { refused: afterGates, notices: posted, reviews: [] };
+        }
         const reviewed = await reviewTurns.reviewEach(asked, { mock, reviewFacts, post, turn: reviewTurn, propose: api.propose, refusal });
         if (!list.length) return { message: null, notices: posted, reviews: reviewed };
+        const blocked = await refusal();
+        if (blocked) return { message: refuseWake(blocked, list, runIds), refused: blocked, notices: posted, reviews: reviewed };
         if (lastUnanswered()) post({ role: 'system', kind: 'unanswered', text: 'The previous question got no answer (the app closed during the turn).' });
-        // #121: the feed's line in the interface language (the events stay as the Oracle read them)
         post({ role: 'system', kind: 'wake', text: I18n.t('oracle.woken_by_count', { count: list.length }), events: list, runIds });
         let message;
         try {

@@ -1,6 +1,6 @@
 // #354 Projects back in the menu (Code & Build, before Backlog) and out of Settings; the Projects
 // screen (the project cards, Open folder and New project in its header, the empty state); a
-// project's page with the tabs Overview, Conflict map, Architecture and Refactor (the selected tab
+// project's page with its screens (#985: opened from the sidebar, no tabs on the page; the open screen
 // remembered per project, the header's project and the page kept in sync). Acceptance tests written
 // before the code. The Conflict map tab and the removals from the Roadmap and Analytics are in
 // test/renderer-project-conflict-map-354.test.js.
@@ -13,9 +13,7 @@
 //   section or the document);
 // - a project's page is the view 'project' (openProjectView(id) stays the global that opens it), its
 //   section data-testid="project-page" with the project's name in a heading (h1/h2) and its `menu`
-//   'projects'; its tabs are rendered as markup: role="tab" buttons labelled Overview, Conflict map,
-//   Architecture and Refactor, the selected one with aria-selected="true", re-rendered when the
-//   selection changes; a click on a tab is delegated (to its container, the section or the document);
+//   'projects'; each screen is a panel #project-panel-<id>, the others hidden (openScreens);
 // - the Overview is data-testid="project-overview"; the Refactor tab shows
 //   data-testid="refactor-state-no-report" until the project has an Architecture report (#357;
 //   the Architecture tab is #356's, fronts/analyser/features/architecture.feature).
@@ -24,7 +22,7 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const H = require('../roadmap-status-helpers');
 const { loadApp, navEntries, text } = require('@craftorio/ui-kit/test/renderer-app-harness');
-const { clickRendered, pageMarkup, region, tabsOf } = require('@craftorio/front-analyser/test/project-page-helpers');
+const { clickRendered, openFromSidebar, openScreens, pageMarkup, region, sidebarLabels, tabsOf } = require('@craftorio/front-analyser/test/project-page-helpers');
 
 const NAV_GROUPS = path.join(__dirname, '..', '..', '..', '..', 'packages', 'ui-kit', 'nav-groups.js');
 const navGroups = () => require(NAV_GROUPS);
@@ -33,7 +31,6 @@ const PROJECTS = [
   { id: 'p1', name: 'Project One', repo: 'https://github.com/o/one', folder: 'C:/work/one', exists: true, isGit: true },
   { id: 'p2', name: 'Project Two', repo: 'https://github.com/o/two', folder: 'C:/work/two', exists: true, isGit: true },
 ];
-const TAB_LABELS = ['Summary', 'Runs', 'Code', 'Quality', 'Security', 'Reports', 'Settings']; // #730, then the project screen's tabs
 
 function page({ projects = PROJECTS, storage = {}, api = {} } = {}) {
   return loadApp({
@@ -57,25 +54,17 @@ async function openProject(app, id) {
   await app.settle(10);
 }
 const projectPage = (app) => region(app, 'project-page');
-const tabs = (app) => tabsOf(projectPage(app));
-const selectedTabs = (app) => [...new Set(tabs(app).filter((t) => t.selected).map((t) => t.label))];
-async function selectTab(app, label) {
-  const tab = tabs(app).find((t) => t.label === label);
-  assert.ok(tab, `the project page has no "${label}" tab (role="tab")`);
-  await clickRendered(app, tab.el);
-}
 const headings = (app) => H.findAll(projectPage(app), (e) => /^h[1-3]$/.test(e.name)).map((e) => H.visibleText(e.inner));
 
 // ---- the menu and Settings ----------------------------------------------------------------------
 
-test('#354 the menu has "Projects" in Code & Build, right before Backlog', () => {
+// #622 Projects is an area of the bar of its own: All projects first, then the chosen project's settings
+test('#354 #622 the menu has "Projects" as an area, its first item the Projects screen', () => {
   const app = loadApp();
   const entry = navEntries(app.defs).find((e) => text(e.label) === 'Projects');
   assert.ok(entry, 'no menu entry labelled "Projects"');
-  assert.deepEqual([entry.id, entry.group], ['projects', 'build']);
-  const code = navGroups().navLayout(navEntries(app.defs)).find((b) => b.group === 'build');
-  const labels = code.items.map((i) => text(i.label));
-  assert.equal(labels.indexOf('Backlog') - labels.indexOf('Projects'), 1, `Code & Build: ${labels.join(', ')}`);
+  assert.deepEqual([entry.id, entry.area], ['projects', 'projects']);
+  assert.equal(navGroups().AREAS.find((a) => a.id === 'projects').items[0].view, 'projects');
 });
 
 test('#354 Settings has no Projects page any more', () => {
@@ -95,9 +84,10 @@ test('#354 showView(\'projects\') opens the Projects screen (not Settings) and r
   assert.equal(app.callsTo('listProjects').length - before, 1);
 });
 
-test('#354 a project\'s page lights the Projects menu entry', () => {
-  const app = loadApp();
-  assert.equal(app.defs.get('project').menu, 'projects');
+test('#354 #622 a project\'s settings are items of the Projects area, its other tabs of Understand', () => {
+  const sections = navGroups().AREAS.find((a) => a.id === 'projects').items.filter((i) => i.view === 'project').map((i) => [i.tab, i.section]);
+  assert.deepEqual(sections, [['settings', 'how'], ['settings', 'general'], ['settings', 'advanced']]);
+  assert.equal(navGroups().AREAS.find((a) => a.id === 'understand').items.every((i) => i.view === 'project' && i.tab !== 'settings'), true);
 });
 
 test('#354 the project page\'s back link opens the Projects screen', async () => {
@@ -116,8 +106,8 @@ test('#354 the New project entry points (Start drawer +, header "New project…"
   const app = page({ projects: [], storage: { 'craftorio.currentProject': '' } });
   await app.boot();
   const opened = [];
-  const wizardOpen = () => { const w = app.created.find((e) => e.id === 'project-wizard'); return !!w && w.hidden !== true; };
-  const closeWizard = () => app.run('window.ProjectWizard.close()');
+  const wizardOpen = () => { const w = app.created.find((e) => e.id === 'project-import'); return !!w && w.hidden !== true; };
+  const closeWizard = () => app.run('window.ProjectImport.close()');
   await app.click('#btn-drawer-new-project');
   await app.settle(10);
   opened.push(wizardOpen());
@@ -172,7 +162,7 @@ test('#354 with no project, the Projects screen shows the empty state, whose New
   app.el('#project-modal-title').textContent = '';
   await clickRendered(app, btn);
   await app.settle(10);
-  const wizard = app.created.find((e) => e.id === 'project-wizard');
+  const wizard = app.created.find((e) => e.id === 'project-import');
   assert.equal(!!wizard && wizard.hidden !== true, true, 'the wizard is shown');
   assert.equal(app.el('#project-modal-title').textContent, '', 'the old dialog was not opened');
 });
@@ -202,15 +192,15 @@ test('#354 a click on a card opens that project\'s page, and it becomes the head
 
 // ---- a project's page ---------------------------------------------------------------------------
 
-test('#354 #730 a project\'s page has the tabs Summary, Runs, Code, Quality, Security, Reports and Settings, Summary selected', async () => {
+test('#354 #985 a project\'s page opens on the Summary, with no tabs of its own', async () => {
   const app = page();
   await app.boot();
   await openProject(app, 'p1');
-  assert.deepEqual([...new Set(tabs(app).map((t) => t.label))], TAB_LABELS);
-  assert.deepEqual(selectedTabs(app), ['Summary']);
+  assert.deepEqual(openScreens(app), ['summary']);
+  assert.deepEqual(tabsOf(projectPage(app)).map((t) => t.label), []);
 });
 
-test('#354 the Summary tab shows the project\'s folder, repository and unpushed commits', async () => {
+test('#354 the Summary shows the project\'s folder, repository and unpushed commits', async () => {
   const app = page();
   await app.boot();
   await openProject(app, 'p1');
@@ -220,34 +210,34 @@ test('#354 the Summary tab shows the project\'s folder, repository and unpushed 
   assert.match(overview, /\b2 commits\b/);
 });
 
-test('#354 a click on a tab selects it', async () => {
+test('#354 a click on a project item of the sidebar opens its screen', async () => {
   const app = page();
   await app.boot();
   await openProject(app, 'p1');
-  await selectTab(app, 'Quality');
-  assert.deepEqual(selectedTabs(app), ['Quality']);
+  await openFromSidebar(app, 'Quality');
+  assert.deepEqual(openScreens(app), ['quality']);
 });
 
-test('#354 the selected tab is remembered per project', async () => {
+test('#354 the open screen is remembered per project', async () => {
   const app = page();
   await app.boot();
   await openProject(app, 'p1');
-  await selectTab(app, 'Code');
+  await openFromSidebar(app, 'Code map');
   await openProject(app, 'p2');
-  const p2 = selectedTabs(app);
+  const p2 = openScreens(app);
   await openProject(app, 'p1');
-  assert.deepEqual([p2, selectedTabs(app)], [['Summary'], ['Code']]);
+  assert.deepEqual([p2, openScreens(app)], [['summary'], ['code']]);
 });
 
-test('#354 the selected tab of a project is still selected in the next window', async () => {
+test('#354 the open screen of a project is still open in the next window', async () => {
   const app = page();
   await app.boot();
   await openProject(app, 'p1');
-  await selectTab(app, 'Quality');
+  await openFromSidebar(app, 'Quality');
   const next = page({ storage: Object.fromEntries(app.sandbox.localStorage.store) });
   await next.boot();
   await openProject(next, 'p1');
-  assert.deepEqual(selectedTabs(next), ['Quality']);
+  assert.deepEqual(openScreens(next), ['quality']);
 });
 
 test('#354 choosing another project in the header switches the open project page to it', async () => {
@@ -262,11 +252,11 @@ test('#354 choosing another project in the header switches the open project page
   assert.equal(app.callsTo('listProjectRuns').at(-1)[0], 'p2');
 });
 
-test('#354 #730 the Quality tab (#730\'s Health) of a project with no report says it was never analysed (no Refactor tab)', async () => {
+test('#354 #730 the Quality screen (#730\'s Health) of a project with no report says it was never analysed (no Refactor screen)', async () => {
   const app = page({ api: { architectureFacts: async () => ({ state: 'ok', model: null }), architectureReport: async () => ({ report: null, findings: [] }), listArchitectureReports: async () => [] } });
   await app.boot();
   await openProject(app, 'p1');
-  assert.equal(tabs(app).some((t) => t.label === 'Refactor'), false);
-  await selectTab(app, 'Quality');
+  assert.equal(sidebarLabels(app).includes('Refactor'), false);
+  await openFromSidebar(app, 'Quality');
   assert.ok(region(app, 'architecture-state-never'), 'the never-analysed state');
 });

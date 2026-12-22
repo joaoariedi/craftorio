@@ -31,7 +31,7 @@ test('runs board area: the board and the detail of recorded runs', async () => {
   write('20261204-ko', { status: 'failed', started_at: new Date(now - 90 * 60000).toISOString(), finished_at: new Date(now - 70 * 60000).toISOString(), duration_ms: 20 * 60000 });
   const a = area(ctxOf(ws));
   const b = await a.runsBoard({});
-  assert.deepEqual(b.counts, { all: 2, running: 0, waiting: 0, success: 1, failed: 1 });
+  assert.deepEqual(b.counts, { all: 2, running: 0, waiting: 1, success: 1, failed: 1 }, '#821: the failed run needs you');
   // by day: both runs, whether midnight falls between them or not
   assert.equal(b.done.reduce((n, g) => n + g.totals.runs, 0), 2);
   const d = await a.runsBoardDetail('20261204-ok');
@@ -39,4 +39,14 @@ test('runs board area: the board and the detail of recorded runs', async () => {
   assert.equal(d.minutes, 30);
   assert.equal(await a.runsBoardDetail('nope'), null);
   assert.equal(await a.runsBoardDetail('../etc'), null);
+});
+
+test('#821 runs board area: a live run waiting for credits is in Needs you since the oldest wait', async () => {
+  const { ws, write } = scratch();
+  const now = Date.now();
+  write('20261204-live', { status: 'running', started_at: new Date(now - 40 * 60000).toISOString() });
+  const live = { status: 'running', sessions: new Map(), trail: { steps: [] }, snapshot: (s) => s, creditWaits: new Set([{ since: now - 10 * 60000 }, { since: now - 2 * 60000 }]) };
+  const b = await area(ctxOf(ws, new Map([['20261204-live', live]]))).runsBoard({});
+  assert.deepEqual(b.attention.items.map((a) => [a.reason, a.sinceMinutes]), [['credits', 10]]);
+  assert.deepEqual([b.summary.waiting.count, b.counts.waiting, b.summary.running], [1, 1, 0]);
 });

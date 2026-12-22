@@ -13,7 +13,7 @@ Turn timeouts, per-run agent overrides, fallback chains, limits per model, retri
   `isolationArgs` (the flags per capability set, called by `capabilities.providerArgs` with its
   helpers), the stream parser `parse(event, emit, acc)` (`parse.flush` when it buffers deltas), the
   usage-limit `quotaPattern` and `usageLimitMessage` (`isQuotaError`, the simulation's
-  `usage_limits`), feature flags (`requestLimit`: max_requests enforced per turn; `enforcesDenyRules`;
+  `usage_limits`), the sign-in error's `signInPattern` (`isSignInError`, #900), feature flags (`requestLimit`: max_requests enforced per turn; `enforcesDenyRules`;
   `costReported`), where its conversations are (`sessionsDir`, `modelsCache`), how a folder is
   trusted (`trust`) and its interactive arguments for the Sessions screen. `runTurn` runs a CLI with
   its adapter's parser, or the simulation. The adapters are dual-load modules: the renderer gets
@@ -90,6 +90,27 @@ Turn timeouts, per-run agent overrides, fallback chains, limits per model, retri
   The app never switches provider by itself (owner, 2026-10-08). A resumed run continues a session
   only on the account that opened it. Simulation: a `usage_limits` entry `'<provider>@<account name>'`
   limits only that account.
+- **Accounts v2 (#908, #909, #911, #913, #914)**: with the flag `accountsV2` on, a run's turns and the calls outside a run (the Oracle,
+  the Product Owner, the refactor ranking, the Supervisor, Join both, the mockup designer) do not follow the item above: the owner's distribution picks the account
+  and each call is checked and recorded ([accounts-v2.md](accounts-v2.md)). At a limit a run switches account, then takes
+  the chain above, then waits (#912), also when out of credits or at an API account's own limits.
+- **Accounts outside a run (#896)**: with Accounts v2 off, a turn whose caller gives `runTurn` no `accountEnv` (the Product Owner,
+  the Oracle, the supervisor's chat, watch and reports, the mockup designer, Join both) follows the same
+  accounts (`packages/engine/engine/turn-account.js`), read from the open workspace's Settings at each turn.
+  A usage limit marks the account out in the same `accounts-out.json` as the runs and repeats the turn once
+  on each enabled account left. All disabled: the turn is refused before the CLI starts, naming Settings (a
+  run uses the CLI's default folder). All out: it fails at once with the time the first one is back (a run
+  waits). No account registered, or Grok: the CLI's own folder. A caller that resumes a session records its
+  account (`turnAccountName`) and gives `sessionAccount` and `freshPrompt`: another account, or a session
+  saved with none, starts a fresh one (`startReason: 'account-change'`). A new assistant needs nothing else.
+- **Sign-in errors (#900)**: `isSignInError(type, message)` (`packages/engine/engine/provider-limits.js`)
+  tells an expired or missing sign-in apart from a usage limit (`isQuotaError`) and from credits that
+  ran out (`isCreditsOut`), by the adapter's `signInPattern`. It reads the CLI's own message, not the
+  stderr tail after it (`STDERR_TAIL`), where an MCP server's 401 may show up. It only classifies: no turn, retry or
+  account switch reads it yet. The patterns come from sample messages; no expired session was
+  provoked on a real CLI, and Grok's wording is assumed.
+- **What each CLI tells about an account (#900)**: see the table in
+  [What each CLI tells about an account](#what-each-cli-tells-about-an-account-900).
 - **Limits per model (#262)**: a top-level `models: { <model id>: { timeout_factor?, max_total_cost_usd? } }`
   (and Settings' `models`, the WorkflowRun option; the workflow's entry wins per model). `turnTimeout`
   multiplies by the agent's model's `timeout_factor`; the run's cost limit (`maxTotalCost`) is the
@@ -109,3 +130,48 @@ Turn timeouts, per-run agent overrides, fallback chains, limits per model, retri
 - Claude local transcripts repeat each message while streaming: dedupe by message id + request id.
 - The app still runs one workflow at a time; the CLI (`npm run run`) can run the same project
   concurrently thanks to worktrees.
+
+## What each CLI tells about an account (#900)
+
+Checked on 2026-12-15, on Linux (WSL2). **Paid calls made for this check: 0** (asked on
+2026-12-15, the owner chose not to make them now; the rest goes to a follow-up issue). CLI versions: **not recorded** for Claude Code, Codex and Grok (the
+unattended run may not start the CLIs, not even `--version`).
+
+- **Proved**: seen in a real CLI's output, named in the cell.
+- **In code**: the app already reads it from that place, but this check did not confirm it on a real account.
+- **Not verified**: no proof. Screens show "unknown", never zero or unlimited.
+
+| Fact | Claude Code | Codex CLI | Grok Build |
+|---|---|---|---|
+| API sign-in | Claude Code 2.1.346 on Linux: the CLI offers `claude auth login --console`. An existing Console profile returned a billing error (insufficient credit) on one owner-approved Haiku call at zero reported cost. On Linux, a new isolated profile accepts a masked API key verified with GET /v1/models. The owner confirmed a real key connected. This stores primaryApiKey in the local Claude Code profile (.claude.json, plaintext, mode 0600). Removing an account retains the profile. Browser login on other platforms still needs manual confirmation. In code: `ANTHROPIC_API_KEY` counts as signed in (`claude-auth.js`) | Not verified | Not verified |
+| Balance | Not verified; the event below carries none | In code: `rate_limits.credits.balance` of the rollout files (`codexPlan`, `local-usage.js`) | Not verified |
+| Percentage | **Proved**: `rate_limit_event`, `rate_limit_info.unifiedWindows.five_hour` and `.seven_day`, `utilization` (0 to 1) | In code: `rate_limits.primary` / `.secondary`, `used_percent` (0 to 100) | Not verified |
+| Renewal time | **Proved**: the same windows' `resetsAt` (epoch seconds). In code: the limit message (`quotaReset`) | In code: `resets_at` (epoch seconds) of the same windows, and the limit message (`quotaReset`) | Not verified; the known limit messages name no time (`quotaReset` gives null) |
+| Account type | Not verified: the event names no plan or credential type | In code: `rate_limits.plan_type` | Not verified |
+| Expired session | Sample messages only (`signInPattern`) | Sample messages only | Assumed messages only |
+
+**Claude's proof**: the `stream-json` output of the ordinary Claude turns of the run that made this
+change (no extra call). The parser hands the event on as a `raw` stream item.
+`packages/engine/domains/accounts/readings.js` (`recordClaudeEvent`, #904) interprets it; no run hands it the event yet.
+It was seen with one account, whose type was not checked: an API account may not send it.
+
+**Evidence of the account type** (spec D12): none is accepted yet. `plan_type` is the candidate for a
+Codex subscription. A credentials file, an environment key or the presence of usage windows does not
+prove a type. Until a row is proved, the owner confirms the type.
+
+Subscription usage comes from Claude Code get_usage or Codex account/rateLimits/read. Only reported windows are displayed. A normal API key does not provide a credit balance here. Prepaid progress starts at the amount the owner enters and subtracts locally recorded charges. After outside spending or a top-up, enter the current balance again. An explicit insufficient-credit response sets the operational balance to zero. The optional accounts/balance-references.json preserves only the progress reference, never credentials.
+
+**macOS**: the test with two Claude accounts is **missing** (no Mac in this check). The sign-in lives in
+the Keychain, not in the account's folder, so the limit of **one Claude account on macOS** stays.
+
+**Connection types that must not be offered** until their row is proved:
+
+- Codex API account
+- Grok API account
+- a second Claude account on macOS
+- a second Grok account, on any system (the CLI has no known variable for its folder)
+
+**To finish the check by hand**: get the owner's consent first; note each CLI's `--version`; per CLI,
+make one minimal call with the subscription and one with an API key, and read the facts above from its
+output; then read the error of a signed-out folder. Update the table, the count of paid calls and the
+date. Never paste a credential, an account name or an e-mail here.

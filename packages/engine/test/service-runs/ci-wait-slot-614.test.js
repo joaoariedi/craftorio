@@ -78,3 +78,15 @@ test('#614 restart: a run that died waiting for the CI continues without a slot;
   const refused = (id) => /runs in progress/.test(String(outcome[id]));
   assert.deepEqual([refused('run-ci'), refused('run-here')], [false, true], JSON.stringify(outcome));
 });
+
+test('#614 the roadmaps look for the next item when a run starts waiting for its checks, once, and not while it works', () => {
+  const { givesSlotBack } = require('../../service/run-queue');
+  const probe = (action) => ({ type: 'step.probe', step_id: 'ci', probe: 'pr_checks', action });
+  const run = { inputs: { tests_where: 'ci' }, ciWait: null };
+  assert.equal(givesSlotBack(run, probe('poll')), true, 'the first read that keeps waiting');
+  assert.equal(givesSlotBack({ ...run, ciWait: 'ci' }, probe('poll')), false, 'already waiting');
+  assert.equal(givesSlotBack(run, probe('agent')), false, 'news for the agent: it works');
+  assert.equal(givesSlotBack({ inputs: { tests_where: 'local' } }, probe('poll')), false, 'tests on this computer keep the slot');
+  assert.equal(givesSlotBack(run, { type: 'step.started', step_type: 'pr_monitor' }), true);
+  assert.equal(givesSlotBack(run, { type: 'approval.requested' }), true);
+});

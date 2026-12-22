@@ -24,7 +24,7 @@ const DRAFT_SCHEMA = {
   breaking: { type: 'boolean' }, // #288
 };
 
-const RULE = `The issue's intent: set \`draft.type\` to one of ${ISSUE_TYPES.map((t) => `\`${t}\``).join(', ')} (one per issue, filed as the label \`type:<t>\`) and \`draft.type_reason\` to one line saying why; a \`type:<t>\` label already on the issue wins, and \`bug\` reads as fix, \`enhancement\` as feat. Set \`draft.breaking\` to true only when the change breaks what users rely on (they must change something to upgrade): it is a modifier of the type, filed as the label \`${IssueTypes.BREAKING_LABEL}\`.`;
+const RULE = `The issue's intent: set \`draft.type\` to one of ${ISSUE_TYPES.map((t) => `\`${t}\``).join(', ')} (one per issue, filed as the label \`type:<t>\` when the repository already uses \`type:\` labels) and \`draft.type_reason\` to one line saying why; a \`type:<t>\` label already on the issue wins, and \`bug\` reads as fix, \`enhancement\` as feat. Set \`draft.breaking\` to true only when the change breaks what users rely on (they must change something to upgrade): it is a modifier of the type, filed as the label \`${IssueTypes.BREAKING_LABEL}\`.`;
 
 /** The normalized draft's type: { type, typeReason, breaking? } or {} (none, or an unknown one). `labels`: the
  * draft's. #288: `breaking: true` for a draft marked breaking or labelled `breaking`, whatever its type. */

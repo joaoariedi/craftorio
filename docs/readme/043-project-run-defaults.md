@@ -29,6 +29,33 @@ project's kind) and the facts read from the files; a value saved on the project
 (`project.runDefaults`) wins over a derived one. No Node toolchain is assumed: a Rust project gets
 `cargo test`, and no `npm …` command is offered without a `package.json`.
 
+### What the import reads
+
+- **Tests and tools.** Test source files determine whether the import reports a suite. Node's built-in
+  runner discovers files such as `test/price.js`, while Vitest looks for `.test` and `.spec` files.
+  A project without test files reports no tests even when it has a test command. The import calls out commands
+  such as `vitest run --passWithNoTests` or `exit 0` that can succeed without running tests. It checks
+  the executables of the proposed test and check commands, including the package scripts they call.
+  Install the named tools or change the commands before activating the project.
+- **Commands.** The repository's lockfile selects npm, pnpm, Yarn, or Bun for its scripts. Without a
+  lockfile, the import uses the `packageManager` declaration when present. `check` takes precedence
+  over `lint` and `typecheck`. If the files offer no check script, the import can use a lint command
+  from `AGENTS.md` or `CLAUDE.md`. On **All right?**, choose **Include in checks** to add `build` too.
+- **People and changes.** Git author e-mails, with aliases from `.mailmap`, identify contributors.
+  Bot and AI identities are excluded. AI authors or AI co-author trailers indicate that the project
+  uses AI. Merge commits, squash subjects and direct commits show how changes land. A solo project
+  can use pull requests, and a team's commits can land directly. Preview jobs in pull request CI can
+  supply the preview recommendation. A folder's import-created commit does not count as prior history.
+- **Languages and README.** The import reads language markers and source files along with dependencies.
+  TypeScript is shown alongside JavaScript when it sees TypeScript files, configuration or a dependency.
+  Next.js and React are named, and a static HTML/CSS site is recognized. A README-only repository has
+  no language yet and skips paid analyses. README names are case-insensitive and include `LEIA-ME.md`.
+- **Sensitive paths and settings.** The import shows configuration, payment, login and database paths,
+  including `pagamento/` and SQL files, in the question about where the AI should ask first. If you
+  mark them, each project run waits for your authorization before starting its first workflow step.
+  The approval lists the paths and applies to that run. Invalid `.craftorio/project.yaml` settings
+  are shown with the accepted values for review in the import.
+
 **The project's kind** (backend / frontend / full-stack / documentation) is detected from the files
 (web frameworks, UI folders, a server, an E2E suite; #84: a repository with only documents, images,
 upper-case files such as LICENSE and dotfiles is documentation, with the backend's defaults) and
@@ -66,7 +93,7 @@ Where each input of feature, fix and release gets its project value:
 | `check_commands` | no workflow input: what the rule check runs without a `check_command` (#50), the `check` script or the linter and type checker found; shown in Project settings and Start |
 | `e2e_tests` (release: `e2e_suite`) | `off` for a backend, a unit-only profile or no E2E suite found |
 | `e2e_command` | the profile's E2E command or the suite found (Playwright / Cypress config); empty otherwise |
-| `ui_folders` | the UI folders found (folders with pages or components; `./` for pages at the root, which covers the pages and stylesheets anywhere); empty for a backend or an empty project, never this app's `src/renderer/` |
+| `ui_folders` | the UI folders found (folders with pages or components; `./` for pages at the root, which covers the pages, stylesheets and scripts anywhere; PHP, JSP, EJS, ERB, Twig, Blade, Razor and Handlebars files count when they output markup, and give their views folder, e.g. `app/views/`); empty for a backend or an empty project, never this app's `src/renderer/` |
 | `screenshots` | `off` for a backend or documentation, else the workflow's default (an empty, undecided project keeps them on, #57) |
 | `steps_folders` | the step folders found; empty for a backend or when the project has none |
 | CI wait, budgets, review rigour, validation | none: the workflow's defaults |

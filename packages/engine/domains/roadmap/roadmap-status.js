@@ -1,14 +1,15 @@
 // @ts-check
 // A roadmap item's status from its run (#112), pure but for mergedPullRequest (it reads the run's
-// events). Split from roadmap.js (#797), which re-exports what the service asks for.
+// events, each part of the log once: #975, engine/run-log.js). Split from roadmap.js (#797), which re-exports
+// what the service asks for.
 // A run that succeeded with a PR a person merges on the platform (#797): `run.pr` is that PR, and the
 // item waits for its merge (`waiting_merge`, derived, never stored) until the service's read says it
 // merged (`run.merged`, the item is done with `run.mergedCommit`) or closed (`run.prClosed`, it failed).
 // #807: so does a run still waiting at its PR's review gate (pr_review), `waiting` kept for Move on (#395);
 // #809: and a run in its PR monitor (pr_monitor), its PR with the monitor's card.
 
-const fs = require('fs');
 const path = require('path');
+const { logReader } = require('../../engine/run-log');
 const { isFinished } = require('@craftorio/shared/roadmap-model');
 
 const runFailure = (runId, run) => (run.prClosed ? `PR #${run.pr.number} was closed without merging`
@@ -30,12 +31,14 @@ const partialOf = (run) => ({ status: 'partial', error: run.error || null, missi
 // #395: a parked item stays parked while its run waits (or was interrupted, or paused, or #797: its PR
 // is open); once its gate is answered it takes the run's outcome: done when it merged, else failed,
 // still marked `parked` so it never holds its stage or pauses the roadmap (packages/shared/roadmap-model.js isFinished).
+const runningOf = (run) => ({ status: 'running', error: null, ...(run.waiting ? { waiting: true } : {}), ...(run.changedFiles ? { changedFiles: run.changedFiles, changedKeys: run.changedKeys } : {}) });
+
 function itemStatus(item, runOf) {
   if (item.status === 'parked') {
     const parked = item.parked || { at: null, gate: null };
     const run = item.runId ? runOf(item.runId) : null;
     if (!run) return { status: 'failed', error: `Run ${item.runId} no longer exists.`, parked };
-    if (['interrupted', 'paused', 'pending', 'running'].includes(run.status)) return { status: 'parked', error: null, parked };
+    if (['interrupted', 'paused', 'pending', 'resumed', 'running'].includes(run.status)) return { status: 'parked', error: null, parked };
     if (run.status === 'success' && run.merged) return { status: 'done', error: null, parked, ...mergedOf(run) };
     if (waitsForMerge(run)) return { status: 'parked', error: null, parked, pr: run.pr };
     if (run.status === 'partial') return { ...partialOf(run), parked };
@@ -47,8 +50,10 @@ function itemStatus(item, runOf) {
   if (!run) return { status: 'failed', error: `Run ${item.runId} no longer exists.` };
   // #807: a run waiting at its PR's review gate (`atMergeGate`, the service's roadmapRun) waits for that merge too
   if (['pending', 'running'].includes(run.status) && run.atMergeGate && run.pr) return { status: 'waiting_merge', error: null, pr: run.pr, waiting: true };
-  if (['pending', 'running'].includes(run.status)) return { status: 'running', error: null, ...(run.waiting ? { waiting: true } : {}) };
-  if (run.status === 'paused') return { status: 'paused', error: null };
+  // #640: what the run really changed (the service's roadmapRun), for the schedule's shared files; #618: and its catalogs' keys
+  if (['pending', 'running'].includes(run.status)) return runningOf(run);
+  // #789: a paused run already continued (resumed) the item follows through its resumedBy; read alone it stays paused
+  if (run.status === 'paused' || run.status === 'resumed') return { status: 'paused', error: null };
   if (run.status === 'success' && run.merged) return { status: 'done', error: null, ...mergedOf(run) };
   if (waitsForMerge(run)) return { status: 'waiting_merge', error: null, pr: run.pr };
   if (run.status === 'partial') return partialOf(run);
@@ -67,30 +72,35 @@ const derivedFields = (x) => {
 function withStatus(roadmap, runOf) {
   return {
     ...roadmap,
-    stages: (roadmap.stages || []).map((s) => ({ ...s, items: (s.items || []).map(({ waiting: _w, pr: _p, ...x }) => ({ ...derivedFields(x), ...itemStatus(x, runOf) })) })),
+    stages: (roadmap.stages || []).map((s) => ({ ...s, items: (s.items || []).map(({ waiting: _w, pr: _p, changedFiles: _c, changedKeys: _k, ...x }) => ({ ...derivedFields(x), ...itemStatus(x, runOf) })) })),
   };
 }
+
+// #975: what a log says of its PR's merge, kept with how far it was read (the Roadmap asks it of each item at every
+// draw): { merged: by its action or from the app, monitored: seen by its PR monitor }
+const mergeLog = logReader({
+  start: () => ({ merged: false, monitored: false }),
+  add: (state, line) => {
+    if (!line.includes('"pr.merge"') && !line.includes('"pr.monitor"') && !line.includes('"action.executed"')) return;
+    let ev;
+    try { ev = JSON.parse(line); } catch { return; }
+    if (ev.type === 'pr.merge') state.merged ||= ev.merged === true;
+    else if (ev.type === 'pr.monitor') state.monitored ||= ev.state === 'merged';
+    else if (ev.exit_code === 0 && !ev.skipped && /\b(gh\s+pr|glab\s+mr)\s+merge\b/.test(ev.command || '')) state.merged = true;
+  },
+});
 
 /** Whether a run's events show a PR/MR merged by its action (`gh pr merge` / `glab mr merge`, exit 0), or by a
  * merge from the app that landed (#810: `pr.merge` merged; one that did not land never counts). With `monitored`
  * (#285), a merge done on the platform that the run's PR monitor saw (`pr.monitor` state merged) counts too. */
 function mergedPullRequest(runDir, { monitored = false } = {}) {
-  let text;
-  try { text = fs.readFileSync(path.join(runDir, 'events.jsonl'), 'utf8'); } catch { return false; }
-  return text.split('\n').some((l) => {
-    const fromApp = l.includes('"pr.merge"');
-    const seen = monitored && l.includes('"pr.monitor"');
-    if (!fromApp && !seen && !l.includes('"action.executed"')) return false;
-    try {
-      const ev = JSON.parse(l);
-      if (ev.type === 'pr.merge') return ev.merged === true;
-      if (ev.type === 'pr.monitor') return monitored && ev.state === 'merged';
-      return ev.exit_code === 0 && !ev.skipped && /\b(gh\s+pr|glab\s+mr)\s+merge\b/.test(ev.command || '');
-    } catch { return false; }
-  });
+  let seen;
+  try { seen = mergeLog.read(path.join(runDir, 'events.jsonl')); } catch { return false; }
+  return seen.merged || (monitored && seen.monitored);
 }
 
 module.exports = {
   mergedPullRequest,
+  mergeLog,
   withStatus,
 };

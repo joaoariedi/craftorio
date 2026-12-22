@@ -2,8 +2,11 @@
 // events, answering a gate and resuming a run from a step. Several runs can be in progress (Settings ›
 // Execution › Concurrent runs): the channels that act on one take its runId.
 
+const fs = require('fs');
+const path = require('path');
 const backlog = require('../../domains/backlog/backlog');
 const runs = require('../../domains/run/runs');
+const { READ_NOW } = require('../../engine/run-log');
 const { logTail } = require('../../domains/session/session-tail');
 const { runProjectId, withProjectDefaults } = require('../seed-runs');
 const {
@@ -27,6 +30,7 @@ const {
   OBJECT,
   orNone,
   PROJECT_ID,
+  RESUMED_OR_ASKED,
   RUN_ID,
   shape,
   STARTED,
@@ -50,6 +54,13 @@ function liveRunOf(ctx, opts, what, optional = false) {
   if (optional) return null;
   throw clientError(`Run ${runId} is not in progress: there is nothing to ${what}.`);
 }
+
+// #975: a log of some size is read in slices, the channel answering with a Promise
+const eventsOf = (runDir, opts) => {
+  let size = 0;
+  try { ({ size } = fs.statSync(path.join(runDir, 'events.jsonl'))); } catch { /* read as none */ }
+  return size > READ_NOW ? runs.runEventsAsync(runDir, opts) : runs.runEvents(runDir, opts);
+};
 
 // A gate of run `runId` answered before (#603): { already_answered, answered_at } from its
 // approval.resolved event (the run going on or ended), else false
@@ -161,12 +172,13 @@ module.exports = (ctx) => [
     schema: { params: args({ projectId: orNone(PROJECT_ID) }), result: shape({ used: NUMBER, max: NUMBER, waiting: NUMBER, onCi: NUMBER }, ['used', 'max', 'waiting']) },
     fn: (opts) => ctx.runSlots(opts?.projectId || null),
   },
-  // #424: the run queue (who waits for a free slot, in order) and the runs that only wait, of one project or all
+  // #424: the run queue (who waits for a free slot, in order) and the runs that only wait, of one project or all;
+  // #741 documents: the document runs on hold, waiting for the person
   {
     channel: 'runs:queue',
     method: 'runQueue',
     params: ['projectId'],
-    schema: { params: args({ projectId: orNone(PROJECT_ID) }), result: shape({ queued: listOf(OBJECT), waiting: listOf(OBJECT) }, ['queued', 'waiting']) },
+    schema: { params: args({ projectId: orNone(PROJECT_ID) }), result: shape({ queued: listOf(OBJECT), waiting: listOf(OBJECT), documents: listOf(OBJECT) }, ['queued', 'waiting']) },
     fn: (opts) => ctx.runQueue(opts?.projectId || null),
   },
   // #596: every project's runs in one summary (waiting with the question, live, the last ended, each run's PR) and its
@@ -179,13 +191,17 @@ module.exports = (ctx) => [
   },
   // #596: the runs' summary, pushed as it changes (RunsOverview)
   { event: 'runs:changed', method: 'onRunsChanged' },
+  // #657: every project's queue (runs:queue without a project), pushed as it changes: nobody asks for it in a loop
+  { event: 'runs:queue-changed', method: 'onRunQueueChanged' },
   // opts (#200): { offset, limit, filter, showSim, q, upTo } for one page, or { ids } for just those rows
   {
     channel: 'runs:list',
     method: 'listRuns',
     params: ['...opts'],
     schema: {
-      params: args({ offset: NUMBER, limit: NUMBER, filter: ANY, showSim: FLAG, q: nullable(text(1000)), upTo: ANY, ids: listOf(RUN_ID) }),
+      params: args({ offset: NUMBER, limit: NUMBER, filter: ANY, showSim: FLAG, q: nullable(text(1000)), upTo: ANY, ids: listOf(RUN_ID),
+        homeDay: shape({ projectId: orNone(PROJECT_ID), today: text(10), zone: text(128) }, ['today', 'zone']),
+      }),
       result: OBJECT,
     },
     fn: (opts) => ctx.listAllRuns(opts || {}),
@@ -196,7 +212,7 @@ module.exports = (ctx) => [
     method: 'runEvents',
     params: ['runId', '...opts'],
     schema: { params: args({ runId: RUN_ID, activity: FLAG }, ['runId']), result: listOf(OBJECT) },
-    fn: ({ runId, activity }) => runs.runEvents(ctx.runFolder(requireId(runId, 'run id')), { activity: !!activity }),
+    fn: ({ runId, activity }) => eventsOf(ctx.runFolder(requireId(runId, 'run id')), { activity: !!activity }),
   },
   // #795: the end of a deterministic step's log (`path` relative to the run, only under its logs/), for
   // the run chat's orchestrator message: { text, size }; a log not written yet gives ''
@@ -244,6 +260,7 @@ module.exports = (ctx) => [
         ? typeof answer === 'string' && gate.choices.some((c) => c.id === answer)
         : typeof answer === 'boolean';
       if (!offered) throw clientError(`Invalid answer for gate ${id}: ${gate.choices ? 'one of its choices' : 'true or false'}.`);
+      ctx.verifyDocumentApproval?.(run, gate, answer);
       return run.resolveApproval(id, answer, 'user', feedback, intent || null, Array.isArray(images) ? images : []);
     },
   },
@@ -277,15 +294,17 @@ module.exports = (ctx) => [
   // confirmGate: the decided gate the owner approves again in the dialog (#112)
   // images: pictures pasted into the instruction (#130), given to the first resumed agent step
   // inputs: the inputs that change for the new run, over the ones the run recorded (#799)
+  // #691 confirmed: a run another run resumed already, or whose change already landed, answers the question
+  // { confirm, title, landed, runId } and starts nothing until the owner confirms it
   {
     channel: 'runs:resume',
     method: 'resumeRun',
-    params: ['runId', 'step', 'instruction', 'mock', 'confirmGate', 'images', 'inputs'],
+    params: ['runId', 'step', 'instruction', 'mock', 'confirmGate', 'images', 'inputs', 'confirmed'],
     schema: {
-      params: args({ runId: RUN_ID, step: nullable(STEP_ID), instruction: nullable(STRING), mock: FLAG, confirmGate: ANY, images: nullable(IMAGES), inputs: nullable(OBJECT) }, ['runId']),
-      result: STARTED,
+      params: args({ runId: RUN_ID, step: nullable(STEP_ID), instruction: nullable(STRING), mock: FLAG, confirmGate: ANY, images: nullable(IMAGES), inputs: nullable(OBJECT), confirmed: FLAG }, ['runId']),
+      result: RESUMED_OR_ASKED,
     },
-    fn: (opts) => ctx.resumeRun(opts),
+    fn: (opts) => ctx.resumeRun({ ...opts, confirmed: opts.confirmed === true, ask: true }),
   },
   {
     channel: 'runs:resumeOptions',

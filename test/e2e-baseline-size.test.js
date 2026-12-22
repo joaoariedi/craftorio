@@ -30,7 +30,6 @@ test('enclosing counts the whole pixels around a box at a fractional position', 
 test('every element baseline step fits the element before its toHaveScreenshot', () => {
   const steps = [
     'fronts/build/features/steps/backlog.steps.js',
-    'features/steps/onboarding.steps.js',
     'fronts/ai/features/steps/agents.steps.js',
     'fronts/analyser/features/steps/analytics-occupancy.steps.js',
     'fronts/build/features/steps/project-workflows.steps.js',

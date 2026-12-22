@@ -9,10 +9,15 @@ A small issue without screens skips the warm-up, the screenshots, the build and 
   `complexity` from the issue's `complexity:n` label (`po-size.js` `complexityOf`) when the workflow
   declares the input and the item saved no value; a group takes the largest; an issue without the
   label leaves it unknown (the full path).
-- **The rule** (`packages/engine/engine/light-path.js` `lightPath(inputs, vars, files)`, pure): `full`
+- **The rule** (`packages/engine/engine/light-path.js` `lightPath(inputs, vars, files, dir)`): `full`
   and `light` force the path; `auto` takes the light path for complexity 1 or 2 when neither the
-  issue's `## Expected files` nor `files` are under `ui_folders` (`uiFiles`) and `vars.light_path` is
+  issue's `## Expected files` nor `files` are UI files and `vars.light_path` is
   not `full`. Unknown complexity (0) keeps the full path.
+- **In doubt, the full path** (#576): `auto` with no UI folder known takes the full path, a back end
+  included (its screenshots stay off). A UI file is one under `ui_folders`, or a script or stylesheet
+  that a known page loads, wherever it is (`packages/engine/engine/project-pages.js` `changedUiFiles`,
+  read in `dir`: the worktree after a step, the project's folder at the start). In this repository a
+  change to a `packages/shared` file that the app's page loads takes the full path.
 - **The routes**: the `light_path` template filter (`inputs | light_path(vars)`) in the `when:` of the
   transitions. `red_check` goes to `develop` instead of `warm_up`; every route to
   `developer_screenshots` carries `and not (inputs | light_path(vars))` (except the mockup

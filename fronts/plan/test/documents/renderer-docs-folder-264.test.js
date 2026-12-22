@@ -5,7 +5,7 @@
 // signed-off spec <path>") named that same spec path until #376 removed its card. Acceptance tests written before the code: the real
 // page in the renderer harness (packages/ui-kit/test/renderer-app-harness.js) with a fake window.api and
 // a fake window.BacklogPO whose ask() records the request. The folder is read from the item head
-// (.docs-itemhead-name), its text and its title attribute (the text may be cut by CSS).
+// (doc-folder), its text and its title attribute (the text may be cut by CSS).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadApp, text } = require('@craftorio/ui-kit/test/renderer-app-harness');
@@ -45,15 +45,12 @@ async function openSpec(app) {
   await app.run(`DocsActions.openDoc(${JSON.stringify(ITEM)}, 'spec')`);
   await app.settle(10);
 }
-// the item head under the title: its markup (name and folder), up to the stepper
+// The folder can move within the title bar. Check its own text and tooltip.
 function itemHead(app) {
-  const html = String(app.el('#docs-editor-head').innerHTML || '');
-  const at = html.indexOf('docs-itemhead-name');
-  if (at < 0) return { text: '', titles: '' };
-  const end = html.indexOf('docs-stepper', at);
-  const chunk = html.slice(at, end < 0 ? html.length : end).replace(/<[^>]*$/, ''); // the stepper's opening tag cut off
-  const titles = [...chunk.matchAll(/title="([^"]*)"/g)].map((m) => m[1]).join(' | ');
-  return { text: text(`<x class="${chunk}`), titles };
+  const html = app.el('#docs-editor-head').innerHTML;
+  const folder = /<[^>]+data-testid="doc-folder"[^>]*>([^<]*)</.exec(html);
+  assert.ok(folder, 'missing document folder');
+  return { text: text(folder[1]), titles: /title="([^"]*)"/.exec(folder[0])?.[1] || '' };
 }
 
 test('#264 the editor head shows intents/<item>/ when the documents live in intents/', async () => {

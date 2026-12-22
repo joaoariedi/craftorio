@@ -10,7 +10,7 @@
 //   disabled without them);
 // - packages/ui-kit/setup.js draws one stepper item per step (data-step="<id>") in its dialog markup;
 // - reaching the Setup's last step (Next from Version control, or Finish on it) opens the wizard
-//   (window.ProjectWizard.open(): #project-wizard shown on its 'start' step), never the old New
+//   (window.ProjectImport.open(): #project-wizard shown on its 'start' step), never the old New
 //   project dialog (#project-modal);
 // - Finish and Skip save setupDone: true and never write settings.hiddenWorkflows: whatever the
 //   workspace hides from Start stays, nothing is added;
@@ -64,8 +64,9 @@ async function toVersioning(app) {
 
 /** True when the onboarding wizard (#641) is shown on a step. */
 function wizardShown(app) {
-  const el = app.created.find((e) => e.id === 'project-wizard');
-  return !!el && el.hidden !== true && /data-step="start"[^>]*aria-current="step"|aria-current="step"[^>]*data-step="start"/.test(String(el.innerHTML || ''));
+  const el = app.created.find((e) => e.id === 'project-import');
+  // #607: the full-screen import took the old dialog's place; its first screen is "choose"
+  return !!el && el.hidden !== true && el.getAttribute('data-screen') === 'choose';
 }
 
 /** The settings patches the page saved, as plain objects. */
@@ -102,11 +103,11 @@ test('#643 Next from AIs, then from Version control, lands on the last step, Fir
 });
 
 // Guards the harness (passes today): the wizard opened by its own entry point is seen as shown.
-test('#643 harness: window.ProjectWizard.open() is seen as the wizard shown on its start step', async () => {
+test('#643 harness: window.ProjectImport.open() is seen as the wizard shown on its start step', async () => {
   const app = page({ settings: { setupDone: true } });
   await app.boot();
   assert.equal(wizardShown(app), false, 'no wizard before');
-  app.run('window.ProjectWizard.open()');
+  app.run('window.ProjectImport.open()');
   await app.settle(10);
   assert.equal(wizardShown(app), true);
 });
@@ -178,8 +179,8 @@ test('#643 when the wizard opened by the Setup closes, First project reads the p
   assert.equal(wizardShown(app), true, 'the wizard opened');
   const reads = app.callsTo('listProjects').length;
   projects.push({ id: 'p9', name: 'Fresh Café', folder: 'C:/p/fresh' }); // what the wizard created
-  app.run(`window.ProjectWizard.close();
-    window.__observers.filter((o) => o.on && o.target && o.target.id === 'project-wizard')
+  app.run(`window.ProjectImport.close();
+    window.__observers.filter((o) => o.on && o.target && o.target.id === 'project-import')
       .forEach((o) => o.fn([{ type: 'attributes', attributeName: 'hidden', target: o.target }], o));`);
   await app.settle(20);
   assert.equal(app.callsTo('listProjects').length > reads, true, 'the projects were read again');

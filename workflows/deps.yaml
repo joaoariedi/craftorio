@@ -12,6 +12,8 @@
 #   - install, build (the builder, build-audit-<language>): the install from the new lockfile, then the project's
 #     build on this machine. Remote / Fork + PR mode: the pull request's CI builds every platform it runs on (ci).
 #   - suite (fragments/dev-pipeline.yaml, scope full): the whole suite, never only the affected tests.
+#   - e2e (#619, no agent): after a green suite, the project's E2E suite, whole by default (e2e_selection), when E2E
+#     is on, the tests run here and the change is code; a red only outside the change takes no round (#396).
 #   - #284 breaking upgrade: a major update whose build or suite fails goes to upgrade_major (the developer, with the
 #     upstream changelog) at most inputs.max_major_rounds times, then to you at major_gate.
 #   - dependency_check (no agent, #166): malicious or suspicious packages, install scripts, a new direct dependency
@@ -170,10 +172,10 @@ inputs:
     help_key: workflow_texts.feature_language_desc
     group: Project
     type: string
-    enum: [js, python, go, java, csharp, rust]
-    default: js
+    enum: [js, python, go, java, csharp, rust, php, ruby, other]
+    default: other
     multiple: true
-    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust }
+    options: { js: JavaScript, python: Python, go: Go, java: Java, csharp: "C#", rust: Rust, php: PHP, ruby: Ruby, other: "Other (general skills)" }
     description: The project's languages, main one first, for its tests and build checks. A repository that mixes several (e.g. JavaScript and Rust) takes them all; a run loads the skills of the languages whose files it changed.
   install_command:
     label: "Install command"
@@ -211,6 +213,76 @@ inputs:
     options_key: workflow_texts.feature_secret_scan_opt
     options: { "on": "On", "off": "Off" }
     description: "Before the code review, gitleaks looks for secrets in the commits of the run (no agent). On: a finding goes back to the developer, at most twice, then to you; nothing is merged or pushed while it is open. Without gitleaks installed, a run that sends the change (a push, a pull request) asks you first; one that keeps it on your computer goes on and says at the end that secrets were not checked. Off: for a project that has its own scan."
+  # #619 (owner 2026-12-11): a dependency update runs the project's E2E suite before the merge, whole by default, with
+  # feature.yaml's settings (the same project values); nobody writes scenarios here, so Write runs none
+  e2e_tests:
+    type: string
+    enum: ["off", write, write_and_run]
+    default: write_and_run
+    label: E2E tests
+    label_key: workflow_texts.feature_e2e_tests_label
+    help_key: workflow_texts.code_e2e_tests_desc
+    options_key: workflow_texts.feature_e2e_tests_opt
+    group: Tests
+    project: true
+    options: { "off": "Off", write: Write, write_and_run: Write and run }
+    description: "Write and run: after a green unit suite the orchestrator runs the project's E2E suite (no agent while it passes); a change of documents only runs none. Write or Off: no E2E suite here."
+  e2e_command:
+    type: string
+    default: ""
+    label: E2E command
+    label_key: workflow_texts.feature_e2e_command_label
+    help_key: workflow_texts.code_e2e_command_desc
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    description: "The project's E2E command. Empty: the project's own (its run defaults), else npm run test:e2e."
+  e2e_selection:
+    type: string
+    enum: [full, changed, smoke]
+    default: full
+    label: E2E selection
+    label_key: workflow_texts.feature_e2e_selection_label
+    help_key: workflow_texts.code_e2e_selection_desc
+    options_key: workflow_texts.feature_e2e_selection_opt
+    group: Tests
+    project: true
+    show_if: "e2e_tests == 'write_and_run'"
+    options: { full: Whole suite, changed: Changed screens, smoke: Smoke only }
+    description: "Whole suite (the default): every scenario. Changed screens: @smoke and the suites of the screens the branch changed. Smoke only: no E2E suite here (it adds only an issue's own scenarios, which this workflow does not write)."
+  # #619, #614: a project that leaves its tests to the pull request runs no E2E suite here (the unit suite
+  # still runs on this computer in this workflow); the same project value as feature.yaml's
+  tests_where:
+    label: "Where the tests run"
+    label_key: workflow_texts.feature_tests_where_label
+    help_key: workflow_texts.code_tests_where_desc
+    options_key: workflow_texts.feature_tests_where_opt
+    group: Tests
+    project: true
+    type: string
+    enum: [local, ci]
+    default: local
+    options: { local: "On this computer", ci: "Leave the tests to the pull request" }
+    show_if: "mode != 'local'"
+    refuse:
+      - when: "tests_where == 'ci' and mode == 'local'"
+        reason: "The tests can be left to the pull request only in the Remote or Fork + PR mode: Local mode opens no pull request."
+      - when: "tests_where == 'ci' and ci != 'pr+release'"
+        reason: "The tests can be left to the pull request only when the project's CI runs on pull requests (CI on pull requests: Runs on pull requests)."
+    description: "On this computer (the default): the E2E suite runs here after the unit suite. Leave the tests to the pull request (Remote and Fork + PR, a CI that runs on pull requests): the E2E suite runs on the pull request's checks, not here; the unit suite still runs on this computer in this workflow."
+  # #396, #619: set before the run, never changed by an agent while it runs
+  suite_red_outside_change:
+    type: string
+    enum: [ask, continue]
+    default: ask
+    label: Suite red outside the change
+    label_key: workflow_texts.feature_suite_red_outside_change_label
+    help_key: workflow_texts.code_suite_red_outside_change_desc
+    options_key: workflow_texts.feature_suite_red_outside_change_opt
+    group: Tests
+    project: true
+    options: { ask: Ask, continue: Continue }
+    description: "When the E2E suite fails only outside the change (every failing scenario fails or hangs on the base too): no round of fixes. Ask: the gate waits for you. Continue: the run goes on, reported as not tested green. A scenario that passes on the base and fails on the branch is the change's own."
 
 providers:
   claude:
@@ -222,7 +294,7 @@ providers:
     skill_args: ["--add-dir", "{{ skill_dir }}"]
 
 x-tools:
-  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:go, bash:mvn, bash:gradle, bash:dotnet, bash:cargo]
+  toolchains: &toolchains [bash:git, bash:npm, bash:npx, bash:node, bash:pnpm, bash:yarn, bash:python, bash:python3, bash:py, bash:pip, bash:pytest, bash:uv, bash:poetry, bash:go, bash:mvn, bash:./mvnw, bash:mvnw.cmd, bash:gradle, bash:./gradlew, bash:gradlew.bat, bash:dotnet, bash:cargo, bash:php, bash:composer, bash:bundle, bash:make]
   vcs: &vcs [bash:git, bash:gh, bash:glab]
 
 defaults:
@@ -268,11 +340,14 @@ agents:
     system_prompt: |
       You are the developer of a dependency update. You update dependencies and build tools on the run's
       branch, regenerate their lockfile with the project's own package manager, and adapt the code only
-      as far as an upgrade needs it, following the project's conventions. Never write under docs/work/.
+      as far as an upgrade needs it, following the project's conventions.{% if worktree_dir | project_has('docs/work') %} Never write under docs/work/.{% endif %}
       Never push. You run unattended: when something is ambiguous, record your assumption and go on.
-      Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
+      {% if (worktree_dir | commit_style) == 'free' %}Commit messages follow the style of the project's recent
+      commits, with the issue's number (#<n>).
+      {% else %}Commit messages are Conventional Commits (commit-message skill), unless the project keeps its own
       convention: this run's start with `{{ commit_prefix('chore') }}`, e.g.
       `{{ commit_prefix('chore') }}: update <package> to <version> (#<n>)`.
+      {% endif %}
   builder:
     color: "#E6C229"
     provider: claude
@@ -320,7 +395,8 @@ steps:
       {% elif previous_step in ['build', 'build_failed'] %}The build failed after your update:
       {{ steps.build.output.report }}
       Fix it (the lockfile, a version constraint, the code the update broke) and commit.
-      {% elif previous_step in ['suite', 'suite_failed'] %}The test suite failed after your update: {{ steps.suite.output | suite_failures }}
+      {% elif previous_step in ['suite', 'suite_failed'] %}The test suite failed after your update:
+      {{ steps.suite.output | suite_failures | untrusted('suite-output') }}
       Fix what the update broke and commit.
       {% elif previous_step in ['dependency_check', 'dependency_found'] %}{{ steps.dependency_check.output | dependency_findings }}
       {% elif previous_step == 'dependency_gate' %}The owner refused the new dependencies (#166): remove them from the manifest and the lockfile, keep the update without them, and commit.
@@ -332,10 +408,12 @@ steps:
       the manifest and the lockfile together. Run the focused tests the update touches, not the whole suite (the
       orchestrator runs the install, the build and the whole suite next).
       Read the upstream changelog (release notes) between the old and the new version of each package you updated.
-      Note: in a repository with a `.changeset` folder (#224), an update of an app dependency (a production
+      {% if worktree_dir | project_has('.changeset') %}Note (#224): an update of an app dependency (a production
       dependency of a package) adds `.changeset/<slug>-<issue>.md` naming each package it changed with `patch` and one
-      user-facing line (e.g. "Update electron to 40.0.0"); without `.changeset`, a project that keeps a CHANGELOG.md
-      gets that changelog line under its unreleased section. A development-only dependency or a build tool adds none.
+      user-facing line (e.g. "Update electron to 40.0.0"). A development-only dependency or a build tool adds none.
+      {% else %}Note: when the project keeps a CHANGELOG.md, an update of an app dependency (a production dependency of a
+      package) gets one user-facing line under its unreleased section. A development-only dependency or a build tool adds none.
+      {% endif %}
       Answer with the branch, a summary (each package `old -> new`), the files you changed, `major` (true when a
       package moved to a new major version) and `changelog` (the breaking changes and notable changes, one per line,
       with the changelog's link; empty when nothing upstream lists one). A new direct dependency goes in
@@ -375,17 +453,26 @@ steps:
       (e.g. `npm ls --all`, `pip check`, `go mod verify`, `cargo fetch --locked`).
       When the install fails, set failure_class: code = a commit on the branch can fix it (the lockfile, a
       version constraint); infra = no commit can (network, a locked file, permissions); unknown = you could not tell.
+      {# #1139 #}When the install fails, also give `failure_evidence` (the log's line that says why), `base_status` (passed |
+      failed | not_checked: the same command on `{{ inputs.base_branch }}`), `base_evidence` and `manifest_changed`
+      (true: the update edits a manifest or lockfile). The engine decides the kind from them: a manifest the update
+      broke is code; the same tool missing on the base too is the environment. `recovery`: one line, the next step.
     output_schema:
       type: object
       required: [install_status, report]
       properties:
         install_status: { type: string, enum: [success, failed] }
         failure_class:  { type: string, enum: [code, infra, unknown] }
+        failure_evidence: { type: string }
+        base_status: { type: string, enum: [not_checked, passed, failed] }
+        base_evidence: { type: string }
+        manifest_changed: { type: boolean }
+        recovery: { type: string }
         report:         { type: string }
     transitions:
       - when: "output.install_status == 'success'"
         goto: build
-      - when: "output.failure_class == 'infra'"
+      - when: "(output | failure_kind('install_status')) != 'code'"
         goto: build_failed
       - when: "true"
         goto: update
@@ -406,12 +493,21 @@ steps:
          version it changed); a vulnerability already on the base goes in `report`, never in `vulnerabilities`.
       When the build fails, set failure_class: code = a commit on the branch can fix it; infra = no commit can
       (a locked file, permissions, network, disk); unknown = you could not tell.
+      {# #1139 #}When the build fails, also give `failure_evidence` (the log's line that says why), `base_status` (passed |
+      failed | not_checked: the same command on `{{ inputs.base_branch }}`), `base_evidence` and `manifest_changed`
+      (true: the update edits a manifest or lockfile). The engine decides the kind from them: a manifest the update
+      broke is code; the same tool missing on the base too is the environment. `recovery`: one line, the next step.
     output_schema:
       type: object
       required: [build_status, vulnerabilities, report]
       properties:
         build_status:  { type: string, enum: [success, failed] }
         failure_class: { type: string, enum: [code, infra, unknown] }
+        failure_evidence: { type: string }
+        base_status: { type: string, enum: [not_checked, passed, failed] }
+        base_evidence: { type: string }
+        manifest_changed: { type: boolean }
+        recovery: { type: string }
         vulnerabilities:
           type: object
           required: [critical, high, moderate, low]
@@ -425,7 +521,7 @@ steps:
       - when: "output.build_status == 'success' and output.vulnerabilities.critical == 0 and output.vulnerabilities.high == 0"
         goto: suite
       # the environment, not the code: a developer round can't change it, a human can
-      - when: "output.build_status == 'failed' and output.failure_class == 'infra'"
+      - when: "output.build_status == 'failed' and (output | failure_kind('build_status')) != 'code'"
         goto: build_failed
       # #284: a major upgrade that breaks the build gets the same rounds as one that breaks the tests
       - when: "output.build_status == 'failed' and steps.update.output.major and (vars.major_rounds or 0) | int < inputs.max_major_rounds | int"
@@ -466,6 +562,10 @@ steps:
     scope: full
     command: "{{ inputs.test_command }}"
     transitions:
+      # #619: the project's E2E suite (E2E on, the tests run here, a change of code: e2e-wide.js e2eDue)
+      - when: "output.status == 'pass' and (inputs | e2e_due(worktree_dir))"
+        goto: e2e
+        set: { tested: "", major_rounds: "0" }
       - when: "output.status == 'pass'"
         goto: secret_scan
         set: { tested: "", major_rounds: "0" }
@@ -490,16 +590,58 @@ steps:
         max_visits: 2
         on_exhausted: suite_failed
 
+  # #619: the project's E2E suite, no agent (fragments/dev-pipeline.yaml). A red in the update goes to the developer
+  # (2 rounds, then suite_failed); a red only outside the change (#396: in_change 0) takes no round: the owner's policy
+  - id: e2e
+    fragment: dev-pipeline
+    display_key: workflow_texts.code_step_e2e
+    transitions:
+      # nothing ran, or it stopped with no failing scenario (#570), or the environment: nothing to repair
+      - when: "output.status == 'blocked' or (output.status == 'fail' and (output.no_failed_test or output.failure_kind == 'environment'))"
+        goto: suite_failed
+      - when: "output.status == 'fail' and output.in_change == 0 and inputs.suite_red_outside_change == 'continue'"
+        goto: secret_scan
+        set: { tested: "not green" }
+      - when: "output.status == 'fail' and output.in_change == 0"
+        goto: suite_failed
+        set: { e2e_outside: "1" }
+      - when: "output.status == 'fail'"
+        delegate:
+          agent: developer
+          prompt: |
+            The project's E2E suite fails after the update on branch `{{ steps.update.output.branch }}`:
+            {{ output | suite_failures | untrusted('suite-output') }}
+            The whole log: {{ run_dir }}/{{ output.log }} (read only the failing scenarios' part).
+            Fix what the update broke in the production code (never a scenario), run only the failing scenarios,
+            commit and report the commit hash.
+        goto: suite
+        max_visits: 2
+        on_exhausted: suite_failed
+      - when: "true"
+        goto: secret_scan
+
   - id: suite_failed
     type: human_approval
-    recommend: "reject: {% filter translated('engine.deps_suite_failed_recommend') %}the suite is red on the updated branch.{% endfilter %}"
+    lands_red: approve   # #729: the Oracle names it only when the red is on the base
+    recommend: "{% if vars.e2e_outside == '1' %}approve: {% filter translated('engine.verify_failed_recommend_e2e_outside') %}the E2E scenarios that fail are not this run's (red or hung on the base too); the change lands reported as not tested green.{% endfilter %}{% else %}reject: {% filter translated('engine.deps_suite_failed_recommend') %}the suite is red on the updated branch.{% endfilter %}{% endif %}"
     display: Suite failed
-    summary: "{% filter translated('engine.deps_suite_failed_what', { branch: steps.update.output.branch, status: steps.suite.output.status }) %}The whole suite does not pass on branch {{ steps.update.output.branch }} ({{ steps.suite.output.status }}); nothing was merged.{% endfilter %}"
+    summary: "{% if previous_step == 'e2e' or vars.e2e_outside == '1' %}{% filter translated('engine.deps_e2e_failed_what', { branch: steps.update.output.branch, status: steps.e2e.output.status }) %}The E2E suite does not pass on branch {{ steps.update.output.branch }} ({{ steps.e2e.output.status }}); nothing was merged.{% endfilter %}{% else %}{% filter translated('engine.deps_suite_failed_what', { branch: steps.update.output.branch, status: steps.suite.output.status }) %}The whole suite does not pass on branch {{ steps.update.output.branch }} ({{ steps.suite.output.status }}); nothing was merged.{% endfilter %}{% endif %}"
     message: |
-      The whole suite does not pass on branch `{{ steps.update.output.branch }}` ({{ steps.suite.output.status }}): {{ steps.suite.output.message }}
+      {% if vars.e2e_outside == '1' %}{% filter translated('engine.verify_failed_e2e_outside', { failed: steps.e2e.output.failed }) %}The E2E suite is red only outside the change: its {{ steps.e2e.output.failed }} failing scenario(s) fail or hang on the base too. They are not this run's red, so no round of fixes was spent on them.{% endfilter %}
+      {{ steps.e2e.output | suite_failures }}
+      Approve: the change lands reported as not tested green. Reject: stop the run as failed (its branch keeps the work).
+      {% elif previous_step == 'e2e' %}The E2E suite does not pass on branch `{{ steps.update.output.branch }}` ({{ steps.e2e.output.status }}): {{ steps.e2e.output.message }}
+      Nothing was merged or pushed. Fix what is in the way (the environment, a flaky scenario), then approve to run the
+      install, the build and the suites again; reject to stop the run as failed (its branch keeps the work).
+      {% else %}The whole suite does not pass on branch `{{ steps.update.output.branch }}` ({{ steps.suite.output.status }}): {{ steps.suite.output.message }}
       Nothing was merged or pushed. Fix what is in the way (the environment, a flaky test), then approve to run the
       install, the build and the suite again; reject to stop the run as failed (its branch keeps the work).
+      {% endif %}
     transitions:
+      # #619: a red only outside the change, Approve: the change goes on, not tested green
+      - when: "approved and vars.e2e_outside == '1'"
+        goto: secret_scan
+        set: { tested: "not green", e2e_outside: "" }
       - when: "approved"
         goto: install
       - when: "rejected"
@@ -516,7 +658,8 @@ steps:
       The upstream changelog (breaking changes):
       {{ steps.update.output.changelog or 'none listed: read the release notes between the two versions' }}
       {% if build_broke %}The build: {{ steps.build.output.report }}
-      {% else %}The suite: {{ steps.suite.output | suite_failures }}
+      {% else %}The suite:
+      {{ steps.suite.output | suite_failures | untrusted('suite-output') }}
       {% endif %}
       Adapt the code to the new major version following the changelog's migration notes (the API it removed or
       renamed, the new defaults), keep the version the update took, run the focused tests of what you changed and
@@ -707,7 +850,7 @@ groups:
   - name: Build
     steps: [install, build, build_failed]
   - name: Validate
-    steps: [suite, suite_failed, secret_scan, secret_found, secret_scan_error, dependency_check, dependency_found, dependency_gate, migration_notes, breaking_gate]
+    steps: [suite, e2e, suite_failed, secret_scan, secret_found, secret_scan_error, dependency_check, dependency_found, dependency_gate, migration_notes, breaking_gate]
   - name: Merge
     steps: [resolve_merge, merge_blocked, push_main, ci, ci_failed, pr_open, stack_follow, pr_monitor]
 

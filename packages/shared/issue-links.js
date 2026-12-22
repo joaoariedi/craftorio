@@ -6,11 +6,15 @@
 //   withIssueLinks(body, links)    the body with both sections replaced ("- #n" lines; an empty list drops the section)
 //   issueLinksLabel(links, words)  'depends on #328 · blocks #364' ('' without links); `words` translates both sides
 //   planIssueLinks(steps, numbers) the links of a plan's issues from its order of work: "after step 1", "after steps
-//       1 and 2", "after 1, 2", "depends on step 1" link to those steps; "in parallel with" does not
+//       1 and 2", "after 1, 2", "depends on step 1" link to those steps; "in parallel with" does not. #833 a plan
+//       written in Portuguese too: "depois do passo 1", "depois dos passos 1 e 2", "após o passo 1", "depende do
+//       passo 1" ("em paralelo com" no link)
 (function (root) {
   const HEADING = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
   const LINK_LINE = /^\s*(?:[-*+]\s+)?#(\d+)(?!\d)/;
-  const STEP_REFS = /\b(?:after|depends\s+on)\s+(?:steps?\s+)?(\d+(?:\s*(?:,|and|&)\s*(?:steps?\s+)?\d+)*)/gi;
+  const STEP_WORD = String.raw`(?:steps?|passos?|etapas?)\s+`;
+  const STEP_LEAD = String.raw`after|depends\s+on|depois\s+d[aeo]s?|depende\s+d[aeo]s?|ap[oó]s(?:\s+[ao]s?)?`;
+  const STEP_REFS = new RegExp(String.raw`(?<![\p{L}\d])(?:${STEP_LEAD})\s+(?:${STEP_WORD})?(\d+(?:\s*(?:,|and|&|e)\s*(?:${STEP_WORD})?\d+)*)`, 'giu');
 
   /** @typedef {{ dependsOn: number[], blocks: number[] }} IssueLinks */
 

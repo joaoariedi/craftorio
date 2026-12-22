@@ -31,13 +31,11 @@ function tempDir(t, prefix) {
   return dir;
 }
 
-test('#177 the workflow vocabulary lists every machine step type, the feature modules\' ones included', () => {
-  assert.deepEqual([...MACHINE_STEP_TYPES], [
-    'break_on_purpose', 'check', 'commit_check', 'dependency_check', 'docs_check', 'format_check', 'human_approval',
-    'human_edit', 'measure', 'pr_monitor', 'probe_report', 'project_map', 'push_base', 'push_docs', 'record_docs',
-    'record_release', 'refactor_proposals', 'release_notes', 'release_version', 'screenshots', 'secret_scan',
-    'security_rerun', 'suite', 'test_ids', 'throwaway_copy', 'visual_baselines', 'workflow',
-  ]);
+test('#177 the workflow vocabulary lists the machine step types the feature modules own, sorted', () => {
+  // #661: not the whole list (every new machine step moved it): what the feature modules own, and the order
+  for (const type of OWNED_TYPES) assert.equal(MACHINE_STEP_TYPES.has ? MACHINE_STEP_TYPES.has(type) : MACHINE_STEP_TYPES.includes(type), true, type);
+  const all = [...MACHINE_STEP_TYPES];
+  assert.deepEqual(all, [...all].sort());
 });
 
 test('#177 a WorkflowRun has a method for each step type security, releases and refactor own', () => {
@@ -46,12 +44,13 @@ test('#177 a WorkflowRun has a method for each step type security, releases and 
 });
 
 test('#177 the bundled workflows using those step types load with them', () => {
-  const owned = (name) => loadWorkflow(path.join(ROOT, 'workflows', `${name}.yaml`)).steps
-    .filter((s) => OWNED_TYPES.includes(s.type)).map((s) => `${s.id}:${s.type}`);
-  assert.deepEqual(owned('security'), ['confirm_finding:security_rerun', 'final_check:security_rerun', 'dependency_check:dependency_check']);
-  assert.deepEqual(owned('release'), ['version:release_version', 'notes:release_notes']);
-  assert.deepEqual(owned('sdlc-release'), ['release:record_release']);
-  assert.deepEqual(owned('analyze-project'), ['refactor_facts:refactor_proposals', 'propose:refactor_proposals', 'prioritize:refactor_proposals', 'file:refactor_proposals']);
+  // #661: each step of an owned type is a step the engine has a method for; which workflow has which step is not pinned
+  const bad = [];
+  for (const file of fs.readdirSync(path.join(ROOT, 'workflows')).filter((x) => /\.ya?ml$/.test(x))) {
+    const steps = loadWorkflow(path.join(ROOT, 'workflows', file)).steps.filter((st) => OWNED_TYPES.includes(st.type));
+    for (const st of steps) if (!(MACHINE_STEP_TYPES.has ? MACHINE_STEP_TYPES.has(st.type) : MACHINE_STEP_TYPES.includes(st.type))) bad.push(`${file}:${st.id}:${st.type}`);
+  }
+  assert.deepEqual(bad, []);
 });
 
 test('#177 a simulated release_version step runs through the run and writes nothing without a package.json', LIMIT, async (t) => {

@@ -18,12 +18,19 @@
 // #389: the scan is incremental (each transcript is read only from where the last scan stopped) and
 // the service runs it in a worker thread (readLocalUsageAsync, packages/engine/domains/local/local-usage-worker.js), so the main
 // process never blocks on the CLIs' gigabytes of transcripts.
+//
+// #901: `codexDirs` (the Codex accounts' config folders) also asks for each account's own plan windows:
+// `plans.codexAccounts`, one { dir, plan } per folder, in the order asked. `plan` is null when no plan
+// could be read there; a plan without a window is one the provider reported without it. Only the plan of
+// an account folder is returned: `records`, `sessions`, `found` and `plans.codex` stay the default
+// folders' (`scan` counts every file read). A folder that is the default one, or another account's
+// (links resolved), is read once.
 
 const fs = require('fs');
 const path = require('path');
 const { cliConfigDirs, cliSessionDirs } = require('../cli/cli-config-dirs');
 const { pathKey } = require('../machine/platform-paths');
-const { workerClient } = require('../workspace/worker-client');
+const { workerClient } = require('../machine/worker-client');
 
 // A pause longer than this between two messages is idle time (the person was away), not active time.
 const IDLE_GAP_MS = 5 * 60e3;
@@ -336,6 +343,13 @@ function codexPlan(raw) {
 
 const SOURCES = (home) => cliSessionDirs(cliConfigDirs(home));
 
+const laterPlan = (a, b) => (b && (!a || String(b.ts) > String(a.ts)) ? b : a);
+
+// One key per real folder, however it is spelled (a link, a trailing separator).
+function folderKey(dir) {
+  try { return pathKey(fs.realpathSync.native(dir)); } catch { return pathKey(dir); }
+}
+
 // ---- incremental scan (#389) -------------------------------------------------------------------
 // Each transcript keeps an entry between scans: { kind, key: "<mtimeMs>:<size>", offset, state, result }.
 // An unchanged key is not read; a JSONL transcript that grew is read from `offset` (the end of the last
@@ -398,8 +412,9 @@ function scanFile(file, kind, prev) {
  * One scan of the CLIs' transcripts over the kept entries (`states`: file → entry, updated in place).
  * Returns readLocalUsage's result plus `scan` ({ files, parsedFiles, bytesParsed }), and `changed`
  * (the files whose entry changed) and `gone` (the files no longer there) for the index.
+ * `codexDirs`: the Codex accounts' config folders, for `plans.codexAccounts` (#901, the header).
  */
-function scanLocalUsage({ home, states = new Map() } = {}) {
+function scanLocalUsage({ home, states = new Map(), codexDirs = null } = {}) {
   const src = SOURCES(home);
   const records = [];
   const sessions = new Map();
@@ -408,33 +423,53 @@ function scanLocalUsage({ home, states = new Map() } = {}) {
   const present = new Set();
   const changed = [];
   let latestPlan = null;
+  // the file's result, its entry brought up to date; null when it cannot be read
+  const read = (kind, f) => {
+    scan.files++;
+    present.add(f);
+    const prev = states.get(f);
+    const r = scanFile(f, kind, prev);
+    if (!r) return null;
+    if (r.entry !== prev) { states.set(f, r.entry); if (r.entry.key) changed.push(f); } // no key: unreadable, not saved
+    if (r.bytes) { scan.parsedFiles++; scan.bytesParsed += r.bytes; }
+    return r.entry.result;
+  };
   const each = (kind, files) => {
     for (const f of files) {
       found[kind] = true;
-      scan.files++;
-      present.add(f);
-      const prev = states.get(f);
-      const r = scanFile(f, kind, prev);
-      if (!r) continue;
-      if (r.entry !== prev) { states.set(f, r.entry); if (r.entry.key) changed.push(f); } // no key: unreadable, not saved
-      if (r.bytes) { scan.parsedFiles++; scan.bytesParsed += r.bytes; }
-      const res = r.entry.result;
+      const res = read(kind, f);
+      if (!res) continue;
       for (const x of res.records) records.push(x);
       for (const m of res.sessions || []) {
         const k = `${m.provider}:${m.sessionId}`;
         sessions.set(k, mergeMetrics(sessions.get(k), m));
       }
-      if (res.plan && (!latestPlan || String(res.plan.ts) > String(latestPlan.ts))) latestPlan = res.plan;
+      latestPlan = laterPlan(latestPlan, res.plan);
     }
   };
   each('claude', walk(src.claude, (n) => n.endsWith('.jsonl')));
-  each('codex', walk(src.codex, (n) => n.startsWith('rollout-') && n.endsWith('.jsonl')));
+  const rollouts = (dir) => walk(dir, (n) => n.startsWith('rollout-') && n.endsWith('.jsonl'));
+  each('codex', rollouts(src.codex));
   each('grok', walk(src.grok, (n) => n === 'usage.json'));
+  const plans = { codex: codexPlan(latestPlan) };
+  const folders = [src.claude, src.codex, src.grok];
+  if (codexDirs) {
+    const planOf = new Map([[folderKey(src.codex), plans.codex]]); // sessions folder → its plan
+    plans.codexAccounts = codexDirs.map((dir) => {
+      const sessionsDir = cliSessionDirs({ ...cliConfigDirs(home), codex: dir }).codex;
+      const key = folderKey(sessionsDir);
+      if (!planOf.has(key)) {
+        folders.push(sessionsDir);
+        planOf.set(key, codexPlan(rollouts(sessionsDir).reduce((plan, f) => laterPlan(plan, read('codex', f)?.plan), null)));
+      }
+      return { dir, plan: planOf.get(key) };
+    });
+  }
   // the entries of this scan's folders whose file is gone (other homes' entries stay)
   const under = (f, d) => d && pathKey(f).startsWith(pathKey(d) + path.sep);
-  const gone = [...states.keys()].filter((f) => !present.has(f) && [src.claude, src.codex, src.grok].some((d) => under(f, d)));
+  const gone = [...states.keys()].filter((f) => !present.has(f) && folders.some((d) => under(f, d)));
   for (const f of gone) states.delete(f);
-  return { records, sessions, plans: { codex: codexPlan(latestPlan) }, found, sources: src, scan, changed, gone };
+  return { records, sessions, plans, found, sources: src, scan, changed, gone };
 }
 
 // An entry as compact JSON for the index, and back (a parser's result is rebuilt from its state):
@@ -477,10 +512,10 @@ const syncStates = new Map(); // file → entry, for readLocalUsage in this thre
 /**
  * All usage records the CLIs wrote on this machine, plus Codex plan limits, plus the metrics of each
  * session (`sessions`, keyed "<provider>:<sessionId>"). Synchronous, in the calling thread: the
- * service uses readLocalUsageAsync.
+ * service uses readLocalUsageAsync. `codexDirs`: also each Codex account's plan (#901, the header).
  */
-function readLocalUsage({ home } = {}) {
-  const { changed, gone, ...out } = scanLocalUsage({ home, states: syncStates });
+function readLocalUsage({ home, codexDirs } = {}) {
+  const { changed, gone, ...out } = scanLocalUsage({ home, codexDirs, states: syncStates });
   return out;
 }
 
@@ -519,8 +554,8 @@ function releaseUsageIndex(timeoutMs = 10000) {
  * ({ files, parsedFiles, bytesParsed }: what this call read). `index`: the workspace's index.db,
  * where the per-file entries are kept between app starts.
  */
-function readLocalUsageAsync({ home, index } = {}) {
-  return inUsageWorker({ op: 'scan', home, index: index || null }, () => readLocalUsage({ home }));
+function readLocalUsageAsync({ home, index, codexDirs } = {}) {
+  return inUsageWorker({ op: 'scan', home, index: index || null, codexDirs }, () => readLocalUsage({ home, codexDirs }));
 }
 
 /**
@@ -534,7 +569,18 @@ function computeUsageAsync({ home, index, ...opts }) {
   }));
 }
 
+/**
+ * #983: packages/engine/domains/usage/usage.js budgetBaseline(opts) in the usage worker: it reads every recorded run.
+ * `outside`: with the CLIs' own use, from the worker's scan of `home`'s transcripts.
+ */
+function budgetBaselineAsync({ home, index, ...opts }) {
+  return inUsageWorker({ op: 'baseline', home, index: index || null, opts }, () => require('../usage/usage').budgetBaseline({
+    ...opts, local: opts.outside ? readLocalUsage({ home }) : null,
+  }));
+}
+
 module.exports = {
+  budgetBaselineAsync,
   codexPlan,
   computeUsageAsync,
   decodeEntry,

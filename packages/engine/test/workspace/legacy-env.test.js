@@ -28,7 +28,7 @@ test('T2b the new name wins: a CRAFTORIO_* already set is never overwritten, and
 
 test('T2b the bridge runs at the top of the entry points and of providers.js, before any read of the environment', () => {
   const root = path.join(__dirname, '..', '..', '..', '..');
-  for (const file of ['packages/engine/engine/providers.js', 'packages/engine/bin/craftorio-engine.js', 'apps/desktop/host/main.js', 'scripts/test.js', 'scripts/e2e.js', 'playwright.config.js']) {
+  for (const file of ['packages/engine/engine/providers.js', 'packages/engine/bin/engine-server.js', 'apps/desktop/host/main.js', 'scripts/test.js', 'scripts/e2e.js', 'playwright.config.js']) {
     const text = fs.readFileSync(path.join(root, file), 'utf8');
     const at = text.indexOf('legacy-env');
     assert.ok(at >= 0, `${file} requires legacy-env`);

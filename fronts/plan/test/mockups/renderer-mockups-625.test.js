@@ -1,8 +1,8 @@
-// #625 Project mockups: the Mockups screen (Plan & Design › Mockups, fronts/plan/views/mockups/mockups.js) and
+// #625 Project mockups: the Mockups screen (Plan › Mockups, fronts/plan/views/mockups/mockups.js) and
 // its element inspector (fronts/plan/views/mockups/mockup-inspector.js). The real page in the renderer harness
 // (packages/ui-kit/test/renderer-app-harness.js) with a fake window.api. The contract:
-// - the view registers as id 'mockups' with nav { label 'Mockups', group 'plan', order } and 115 < order < 120
-//   (between Discovery and Write & Review), following the header's project;
+// - the view registers as id 'mockups' with nav { label 'Mockups', area 'plan' }, after Discovery in Plan's items
+//   (packages/ui-kit/nav-groups.js AREAS, #622), following the header's project;
 // - testids: mockups-view, mockups-empty (no kit, no screens; its text has the kit estimate $1.50 and $4.00),
 //   mockups-build-kit ("Build the visual kit"), mockups-new ("New mockup"), mockups-gallery, mockups-card (one
 //   per screen, with its title), mockups-open;
@@ -18,6 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { AREAS } = require('@craftorio/ui-kit/nav-groups');
 const { loadApp, navEntries, text } = require('@craftorio/ui-kit/test/renderer-app-harness');
 
 const SCREENS = [
@@ -62,10 +63,13 @@ const textOf = (html, testid, tag) => {
 
 // ---- the view ----------------------------------------------------------------------------------
 
-test('#625 the menu has a Mockups entry in Plan & Design between Discovery (115) and Write & Review (120)', () => {
+// #622 Plan: Inbox, Discovery, Documents, Mockups (Write & Review is reached from Documents)
+test('#625 the menu has a Mockups entry in Plan, after Discovery (#622)', () => {
   const entry = navEntries(loadApp().defs).find((e) => e.id === 'mockups');
   assert.ok(entry, 'no mockups menu entry');
-  assert.deepEqual([text(entry.label), entry.group, entry.order > 115 && entry.order < 120], ['Mockups', 'plan', true]);
+  assert.deepEqual([text(entry.label), entry.area], ['Mockups', 'plan']);
+  const views = AREAS.find((a) => a.id === 'plan').items.map((i) => i.view);
+  assert.equal(views.includes('discovery') && views.indexOf('mockups') > views.indexOf('discovery'), true, views.join(', '));
 });
 
 test('#625 a project without kit and screens shows the empty state with the kit estimate $1.50 to $4.00', async () => {

@@ -1,9 +1,12 @@
 /* global api, $, esc, t, state, errMsg, showToast, runAppCommandHtml */
 // #741: the one place to edit a project, on its page's Settings tab (project.js, #project-settings-box).
-// #267: a page of five sections (data-testid="project-settings"), listed on the left (project-settings-menu, items
+// #267: a page of six sections (data-testid="project-settings"), listed on the left (project-settings-menu, items
 // project-settings-nav-<id> (e.g. project-settings-nav-advanced) with their summary project-settings-summary-<id>, the open one aria-current="page"; pills
 // on top at a narrow width, project-settings.css) beside the open section (project-settings-content,
 // project-settings-section-<id>), every section drawn, the others hidden:
+// - How it works (#608, the first and the one shown when none is asked for): the import's choices, a row each, changed
+//   with the import's cards (project-settings-how.js); it reads and writes this page's draft and fields, so a value
+//   changed there or in another section is the same one;
 // - Workflows (#291): the table per issue type first (project-settings-types.js: settings-type-table, its draft
 //   cur.types saved with the page's Save as the kinds' workflowKinds entries), the Feature / Fix rows below inside the feat / fix rows' mode
 //   cells, Release and CI under the table;
@@ -23,7 +26,8 @@
 //   typing in a text parameter redraws around its box, never the box itself (the focus stays);
 // - Documents (#259: data-testid="project-docs", this repository or another project's, its folder project-docs-folder;
 //   #290: for another project's repository, "Commit and push automatically" docs-push-switch and the public
-//   repository's warning docs-push-warning; #308: docs-location-source "from the repository's manifest" when
+//   repository's warning docs-push-warning, #799 on by default there with the line docs-push-default; #308:
+//   docs-location-source "from the repository's manifest" when
 //   docs:location says the location comes from .craftorio/project.yaml);
 // - General: name, description, repository, folder (… picks one, api.pickFolder), base branch (the run default
 //   base_branch, #735), what a roadmap does when its local base is behind origin (#805, base_behind);
@@ -36,18 +40,21 @@
 // Discard (project-settings-discard) puts every value back, Save (project-settings-save) sends api.updateProject once
 // (the name and the folder are required) with this project's workflow parameters of every kind; nothing saves while
 // clicking or typing. The page redraws on run events: drawn again only when the project's saved fields changed,
-// never while it has unsaved changes. window.ProjectSettings.show(project, box, { open }). Uses app.js globals.
+// never while it has unsaved changes. window.ProjectSettings.show(project, box, { open }); #985: section() is the open
+// section and onSection(cb) tells project.js when it changes (the sidebar's lit item). Uses app.js globals.
 
 (function () {
   // { id, dirty (a field of the form), detected (the suggestion "Use it" took), sig, section, kind, saved / draft
   // (workflowInputs), picks (a row's pick that fills nothing: the fix's tests, the release cadence), types (#291: the
   // type table's draft) }
   let cur = null;
+  let onSectionCb = null; // #985
   let loaded = null; // { id, workflows, hints }: read once per project, kept across redraws
-  const SECTIONS = ['workflows', 'params', 'documents', 'general', 'advanced'];
+  const SECTIONS = ['how', 'workflows', 'params', 'documents', 'general', 'advanced'];
   const KINDS = () => window.DefaultWorkflow.SETTINGS_KINDS;
   // the sections' icons (the kit's, packages/ui-kit/icons.js)
   const SECTION_ICON = {
+    how: 'flow',
     workflows: 'branch',
     params: 'sliders',
     documents: 'document',
@@ -113,12 +120,15 @@
 
   // #259 where the project's SDLC documents live: this repository (docs/work) or another project's repository
   // (a documents repository such as craftorio-docs) with its folder; the app commits there. #290: for another
-  // project's repository, "Commit and push automatically" (docs-push-switch, off by default) lets sdlc-record push
+  // project's repository, "Commit and push automatically" (docs-push-switch; #799 on by default for a separate
+  // repository with a remote, with the line docs-push-default; off saves push:false, on saves nothing) lets sdlc-record push
   // its base after the merge, with a one-line warning (docs-push-warning) when that repository is public
   // (repoVisibility, #158); both follow the picked repository at once, before Save (docsPushShown)
   // #308 when the project has no docs setting, the repository's manifest (.craftorio/project.yaml `docs`) may
   // name the location (docs:location's source 'manifest'): a note says so, with that repository and folder, and the
   // push switch shows (off) for a separate documents repository; the owner's choice here still wins once saved
+  // #652 the manifest's `docs.push: true` turns publishing on for everybody: the switch shows on, with a line saying
+  // so (docs-push-team); unchecked, it saves push:false, off on this computer only
   const manifestDocs = (p) => (!p.docs && loaded?.id === p.id && loaded.docs?.source === 'manifest' ? loaded.docs : null);
   function manifestNote(p) {
     const loc = manifestDocs(p);
@@ -137,8 +147,16 @@
     // #304 "Local only" ('~local', not a project id): documents in the workspace, never in a repository
     const local = [LOCAL_DOCS, t('project.settings_docs_local')];
     const options = declared ? [['', t('project.settings_docs_manifest')], ['.', t('project.settings_docs_here')], local, ...others] : [['', t('project.settings_docs_here')], local, ...others];
-    const value = p.docs?.mode === 'repo' ? p.docs.project : p.docs?.mode === 'local' ? LOCAL_DOCS : declared && p.docs?.mode === 'project' ? '.' : '';
-    return window.Select.markup('id="ps-docs" data-testid="project-docs"', options, value);
+    return window.Select.markup('id="ps-docs" data-testid="project-docs"', options, docsValue(p));
+  }
+  // the #ps-docs value of the saved setting
+  const docsValue = (p) => (p.docs?.mode === 'repo' ? p.docs.project : p.docs?.mode === 'local' ? LOCAL_DOCS : manifestDeclared(p) && p.docs?.mode === 'project' ? '.' : '');
+  // #290 the push switch for another project's repository; #652 also for the manifest's location (its own documents
+  // folder included), under the team's rule, or once this repository's folder publishes; never for "Local only"
+  function pushOffered(p, value) {
+    if (value === LOCAL_DOCS) return false;
+    if (value && value !== '.') return true;
+    return teamRule(p) || (!value && !!manifestDocs(p)) || p.docs?.push === true;
   }
   // the repository id picked in #ps-docs ('' for this repository or the manifest's)
   const pickedRepo = () => { const v = $('#ps-docs')?.value || ''; return v === '.' || v === LOCAL_DOCS ? '' : v; };
@@ -149,21 +167,56 @@
     return `${row('ps-docs', t('project.settings_docs'), docsSelect(p), { hint: t('project.settings_docs_hint') })}
       <div id="ps-docs-source">${manifestNote(p)}</div>
       <div id="ps-docs-folder-box"${p.docs?.mode === 'local' ? ' class="hidden"' : ''}>${row('ps-docs-folder', t('project.settings_docs_folder'), `<input type="text" id="ps-docs-folder" data-testid="project-docs-folder" value="${esc(p.docs?.folder || '')}" placeholder="${esc(t('project.settings_docs_folder_placeholder'))}" />`, { hint: t('project.settings_docs_folder_hint') })}</div>
-      <div id="ps-docs-push-box"${repo || manifestDocs(p)?.separate ? '' : ' class="hidden"'}>
-        ${check('ps-docs-push', 'docs-push-switch', t('project.settings_docs_push'), t('project.settings_docs_push_hint'), repo && p.docs?.push === true)}
-        <p id="ps-docs-push-warning" class="muted small${publicRepo(repo) ? '' : ' hidden'}" data-testid="docs-push-warning">${esc(t('project.settings_docs_push_public'))}</p>
-      </div>`;
+      <div id="ps-docs-push-box"${pushOffered(p, docsValue(p)) ? '' : ' class="hidden"'}>${pushControls(p, repo)}</div>`;
   }
+  // the push switch, the team rule's line and the public repository's warning; drawn again once docs:location is read
+  // (#652: the team rule comes with it, after the first draw). #799 `value`: the #ps-docs pick it is drawn for; the
+  // person's saved choice only for the saved place, else what the rule says (the team's, or the default: on for a
+  // separate repository), with the default's line
+  function pushControls(p, repo, value = docsValue(p)) {
+    const own = value === docsValue(p) && typeof p.docs?.push === 'boolean' ? p.docs.push : undefined;
+    const on = own ?? ruleOn(p, value);
+    const line = own !== undefined ? ''
+      : teamRule(p) ? `<p class="muted small" data-testid="docs-push-team">${esc(t('project.settings_docs_push_team'))}</p>`
+        : defaultOn(p, value) ? `<p class="muted small" data-testid="docs-push-default">${esc(t('project.settings_docs_push_default'))}</p>` : '';
+    return `
+        ${check('ps-docs-push', 'docs-push-switch', t('project.settings_docs_push'), t('project.settings_docs_push_hint'), on)}
+        ${line}
+        <p id="ps-docs-push-warning" class="muted small${publicRepo(repo) ? '' : ' hidden'}" data-testid="docs-push-warning">${esc(t('project.settings_docs_push_public'))}</p>
+      `;
+  }
+
+  // #799 the default without the person's choice: on for a separate documents repository with a remote. The saved
+  // place: docs:location's answer (its `pushSource` 'default'); a place picked and not saved yet: a workspace project
+  // other than this one with a repository URL (the engine decides at runtime by its origin)
+  function defaultOn(p, value) {
+    if (value === LOCAL_DOCS || value === '.') return false;
+    const manifest = manifestDocs(p);
+    const id = value || (manifest?.mode === 'repo' ? manifest.docsProjectId : null);
+    if (!id) return false;
+    const loc = loaded?.id === p.id ? loaded.docs : null;
+    if (loc?.mode === 'repo' && loc.docsProjectId === id && loc.pushSource === 'default') return loc.push === true;
+    const other = (state.projects || []).find((x) => x.id === id);
+    return !!other && other.folder !== p.folder && !!String(other.repo || '').trim();
+  }
+  // #799 what the rule says without the person's own choice: the manifest's team rule, else the default
+  const ruleOn = (p, value) => teamRule(p) || defaultOn(p, value);
 
   // #290: the documents project's repository may be public: its record says neither private nor internal (an
   // unknown visibility counts as public, #158)
   const publicRepo = (id) => !!id && !['private', 'internal'].includes((state.projects || []).find((x) => x.id === id)?.repoVisibility?.value);
 
-  // #290: the push switch and its warning follow the repository picked in #ps-docs
+  // #652 the repository's manifest turns publishing on for everybody (docs:location's `team`)
+  const teamRule = (p) => loaded?.id === p.id && loaded.docs?.team === true;
+
+  // #290: the push switch and its warning follow the repository picked in #ps-docs; #652 every place but "Local only"
   function docsPushShown() {
     const repo = pickedRepo();
-    const followsManifest = !($('#ps-docs')?.value) && !!(cur?.p && manifestDocs(cur.p)?.separate);
-    $('#ps-docs-push-box')?.classList.toggle('hidden', !repo && !followsManifest);
+    const value = $('#ps-docs')?.value || '';
+    // #799 another place picked: the switch drawn again for it (its rule, its default's line) until the person moves it
+    const box = $('#ps-docs-push-box');
+    if (box && cur?.p && !cur.pushTouched && cur.pushFor !== value) { box.innerHTML = pushControls(cur.p, repo, value); cur.pushFor = value; }
+    box?.classList.toggle('hidden', !(cur?.p && pushOffered(cur.p, value)));
     $('#ps-docs-push-warning')?.classList.toggle('hidden', !publicRepo(repo));
     $('#ps-docs-folder-box')?.classList.toggle('hidden', $('#ps-docs')?.value === LOCAL_DOCS);
   }
@@ -172,14 +225,25 @@
   function docsOf(val) {
     const project = val('#ps-docs');
     const folder = val('#ps-docs-folder');
+    // #652 the person's own choice only where it differs from the manifest's team rule: on (no rule) is push:true,
+    // off over the rule is push:false (off on this computer); following the rule saves nothing. #799 the rule is
+    // the team's or the default (on for a separate documents repository): leaving it on there saves nothing
+    const rule = !!(cur?.p && ruleOn(cur.p, project || ''));
+    const on = !!$('#ps-docs-push')?.checked;
+    const push = on && !rule ? { push: true } : !on && rule ? { push: false } : {};
     // #308 "this repository" picked over a manifest: kept as the owner's choice, docs/work included (cleanDocs)
-    if (project === '.') return { mode: 'project', folder: folder || 'docs/work', explicit: true };
+    if (project === '.') return { mode: 'project', folder: folder || 'docs/work', explicit: true, ...push };
     // #304 local only: the workspace's folder, docs/work in it, never pushed
     if (project === LOCAL_DOCS) return { mode: 'local' };
-    if (project) return { mode: 'repo', project, folder: folder || 'docs/work', ...($('#ps-docs-push')?.checked ? { push: true } : {}) };
-    // #308 push turned on for the manifest's documents repository: saved as the owner's own setting
+    if (project) return { mode: 'repo', project, folder: folder || 'docs/work', ...push };
+    // #308 push turned on (or #652 off over the team's rule) for the manifest's location: saved as the owner's own setting
     const fromManifest = cur?.p ? manifestDocs(cur.p) : null;
-    if (fromManifest?.docsProjectId && $('#ps-docs-push')?.checked) return { mode: 'repo', project: fromManifest.docsProjectId, folder: folder || fromManifest.folder, push: true };
+    if (fromManifest && push.push !== undefined) {
+      if (fromManifest.docsProjectId) return { mode: 'repo', project: fromManifest.docsProjectId, folder: folder || fromManifest.folder, ...push };
+      if (fromManifest.mode === 'project') return { mode: 'project', folder: folder || fromManifest.folder || 'docs/work', explicit: true, ...push };
+    }
+    // #652 this repository's own documents folder published (cleanDocs keeps push:true for docs/work too)
+    if (!fromManifest && push.push === true) return { mode: 'project', folder: folder || 'docs/work', ...push };
     return folder && folder !== 'docs/work' ? { mode: 'project', folder } : null;
   }
 
@@ -203,6 +267,15 @@
     box.innerHTML = `${esc(t('project.settings_checks_found'))} ${window.WorkflowInputs.checksHtml(window.WorkflowInputs.checksOf(given, defaults))}`;
   }
 
+  // the checks as the form opened with them
+  const shownChecks = (p) => (checksAreOff(p) ? 'off' : String(p.runDefaults?.check_command || '').trim() || null);
+  // #627: the run defaults in force now: a probe that ended, or its Undo, may have changed the commands since the form
+  // was drawn, and updateProject replaces them whole
+  async function defaultsNow(p) {
+    const list = await Promise.resolve().then(() => api.listProjects()).catch(() => null);
+    const now = (Array.isArray(list) && list.find((x) => x.id === p.id)) || (state.pv?.id === p.id && state.pv.project) || p;
+    return now.runDefaults || {};
+  }
   // the run default check_command the form asks for: off, the owner's commands, or null (what is found)
   function checkCommandOf(val) {
     return $('#ps-checks-on')?.checked === false ? 'off' : val('#ps-checks') || null;
@@ -221,7 +294,9 @@
     const file = window.DefaultWorkflow.installedFile(name, usable.map(fileOf));
     return (file && usable.find((w) => fileOf(w) === file)) || null;
   }
-  const projectInputs = (wf) => Object.entries(wf?.inputs || {}).filter(([, def]) => def?.project === true);
+  // #785: less the ones Skills › Self-improvement sets (RunInputs.SELF_IMPROVEMENT)
+  const projectInputs = (wf) => Object.entries(wf?.inputs || {})
+    .filter(([key, def]) => def?.project === true && !(window.RunInputs.SELF_IMPROVEMENT || []).includes(key));
   const labelOf = (key, def) => window.WorkflowInputs.label(key, def || {});
   const hasOwn = (kind, key) => Object.hasOwn(cur.draft[window.RunInputs.savedKind(kind, key)] || {}, key);
 
@@ -254,6 +329,35 @@
     delete own[key];
     cur.draft = { ...cur.draft, [kind]: own };
     if (!Object.keys(own).length) delete cur.draft[kind];
+  }
+
+  // #608: what How it works reads and changes of this page (project-settings-how.js, its `host`)
+  function howHost(p) {
+    const value = (kind, key) => {
+      const r = resolved(p, kind);
+      return { value: r.values[key] ?? cur.draft[savedKind(kind, key)]?.[key], origin: r.origins[key] || 'workflow' };
+    };
+    const inForce = (kind, key) => (key === 'mode' ? modeOf(p, kind) : value(kind, key));
+    return {
+      p,
+      autoMerge: () => ({ enabled: autoMergeOf(p).enabled === true }),
+      autoMergeOrigin: () => (p.autoMerge ? 'project' : p.manifest?.auto_merge ? 'repository' : 'workflow'),
+      changed: () => refresh(),
+      // a value the project has without choosing it is no choice (nor an unsaved change)
+      choose(kind, key, v) {
+        const k = savedKind(kind, key);
+        if (!Object.hasOwn(cur.saved[k] || {}, key)) resetDraft(kind, key);
+        if (v === undefined) resetDraft(kind, key);
+        else if (!same(inForce(kind, key).value, v)) setDraft(kind, key, v);
+      },
+      hints: () => loaded?.hints,
+      mode: (kind) => modeOf(p, kind),
+      ready: () => !!loaded?.workflows,
+      release: () => rowOf(p, 'release').value,
+      releaseChosen: () => !!(cur.picks.release || savedPick(p, 'release')),
+      setRelease: (v) => { cur.picks = { ...cur.picks, release: v }; },
+      value,
+    };
   }
 
   const hasDefault = (def) => def.default !== undefined && def.default !== '';
@@ -381,15 +485,18 @@
   };
   // #316: a pick's label as its row shows it, else the value itself
   const pickLabel = (p, kind, v) => t(rowOf(p, kind).choices.find((c) => c.value === v)?.label || '') || v;
+  // #291: an old workflowKinds entry's mode (a Fix kept as Remote PR) wins over the workflow's default, never over this project's parameter
+  function modeOf(p, kind) {
+    const r = resolved(p, kind);
+    const own = r.origins.mode === 'project' ? null : p.workflowKinds?.[kind]?.inputs?.mode;
+    return { value: own || r.values.mode || window.DefaultWorkflow.kindEntry(p, p.manifest, kind).inputs.mode || 'local', origin: own ? 'project' : r.origins.mode || 'workflow' };
+  }
   function rowOf(p, kind) {
     const C = M().CHOICES;
     const entries = (choices) => Object.entries(choices).map(([value, label]) => ({ value, label }));
     if (kind === 'release') return { choices: entries(C.release), value: cur.picks.release || savedPick(p, 'release') || 'milestone' };
     if (kind === 'ci') return { choices: entries(C.ci), value: valueOf(p, 'feature', 'ci') || valueOf(p, 'fix', 'ci') || null };
-    // #291: an old workflowKinds entry's mode (a Fix kept as Remote PR) wins over the workflow's default, never over this project's parameter
-    const r = resolved(p, kind);
-    const own = r.origins.mode === 'project' ? null : p.workflowKinds?.[kind]?.inputs?.mode;
-    const mode = own || r.values.mode || window.DefaultWorkflow.kindEntry(p, p.manifest, kind).inputs.mode || 'local';
+    const mode = modeOf(p, kind).value;
     const order = kind === 'feature' ? valueOf(p, 'feature', 'test_order') : null;
     const tests = order ? (order === 'code_first' ? 'code' : 'e2e') : String(cur.picks[kind] || savedPick(p, kind) || 'e2e').replace(/^.*-/, '');
     const choices = M().variantChoicesOf(M().variantSetOf(kind, { e2e: hasE2e(p), none: noTests(p) }), p.fork?.url ? 'fork' : mode);
@@ -467,12 +574,14 @@
     if (prod && String(prod.value || '').trim() !== String(p.productionBranch || '')) {
       out.push({ kind: null, text: `${t('project.settings_production_branch')}: ${p.productionBranch || '—'} → ${String(prod.value || '').trim() || '—'}` });
     }
+    out.push(...cur.how.changes()); // #608
     if (cur.dirty) out.push({ kind: null, text: t('project.settings_change_fields') });
     return out;
   }
   const changedKinds = () => (cur && loaded ? changes(cur.p).map((c) => c.kind).filter(Boolean) : []);
 
   function summaryOf(p, id) {
+    if (id === 'how') return cur.how.summary();
     if (id === 'workflows') {
       const f = loaded?.workflows ? rowOf(p, 'feature') : null;
       const feature = f ? pickLabel(p, 'feature', f.value) : '…';
@@ -489,7 +598,9 @@
       const folder = p.docs?.folder || 'docs/work';
       const other = p.docs?.mode === 'repo' ? (state.projects || []).find((x) => x.id === p.docs.project) : null;
       if (!other) return t('project.settings_summary_docs_here', { folder });
-      return `${other.name || other.id} · ${folder}${p.docs.push === true ? ` · ${t('project.settings_summary_docs_push')}` : ''}`;
+      // #799 the effective value: the person's own, else the rule's (the team's, or on by default)
+      const pushes = typeof p.docs.push === 'boolean' ? p.docs.push : ruleOn(p, p.docs.project);
+      return `${other.name || other.id} · ${folder}${pushes ? ` · ${t('project.settings_summary_docs_push')}` : ''}`;
     }
     if (id === 'general') {
       const where = String(p.repo || p.folder || '').replace(/^(https?:\/\/[^/]+\/|git@[^:]+:)/, '').replace(/\.git$/, '');
@@ -514,6 +625,7 @@
       <form id="ps-form" class="ps-layout" novalidate>
         <nav id="ps-menu" class="ps-menu" data-testid="project-settings-menu" aria-label="${esc(t('project.settings_sections'))}">${menu(p)}</nav>
         <div class="ps-content" data-testid="project-settings-content">
+          ${section('how', '<div id="ps-how" class="ps-how"></div>')}
           ${section('workflows', `<div id="ps-workflows">${workflowsBody(p)}</div>${workModel(p)}<div class="ps-block"><h4 class="ps-group-head">${esc(t('project.settings_workflow_files'))}</h4><div id="ps-project-workflows"></div></div>`)}
           ${section('params', `<div id="ps-params">${paramsSection(p)}</div>`)}
           ${section('documents', group('', documents(p)))}
@@ -559,6 +671,8 @@
   // text parameter being typed) keeps the parameters' boxes and redraws only around them
   function refresh({ typing = false } = {}) {
     const p = cur.p;
+    cur.how.refreshed();
+    cur.how.paint();
     const set = (sel, html) => { const el = $(sel); if (el) el.innerHTML = html; };
     set('#ps-menu', menu(p));
     set('#ps-workflows', workflowsBody(p));
@@ -573,8 +687,10 @@
 
   function openSection(id) {
     cur.section = id;
+    cur.how.close(); // #608: a question left open is left unanswered
     for (const s of SECTIONS) $(`#ps-sec-${s}`)?.classList.toggle('hidden', s !== id);
     refresh();
+    onSectionCb?.();
   }
 
   function onClick(e) {
@@ -582,6 +698,7 @@
     if (!el || !cur) return;
     const { psAct: act, kind, key, value } = el.dataset;
     if (act === 'section') openSection(el.dataset.section);
+    else if (act.startsWith('how-')) cur.how.click(act, el);
     else if (act === 'kind') { cur.kind = kind; refresh(); }
     else if (act === 'param') {
       const def = workflowOf(cur.p, kind)?.inputs?.[key] || {};
@@ -601,10 +718,11 @@
   }
 
   // a parameter typed in a text box (not an enum); every other field of the form is a fields change, but the
-  // project's workflows list (#ps-project-workflows: its selects save on their own, its search finds a workflow)
+  // project's workflows list (#ps-project-workflows: its selects save on their own, its search finds a workflow) and the
+  // open question of How it works (#608: asking the Oracle, filtering the branches)
   function onFieldChange(e) {
     const el = e.target;
-    if (!cur || el?.closest?.('#ps-project-workflows')) return;
+    if (!cur || el?.closest?.('#ps-project-workflows, #ps-how')) return;
     if (el?.dataset?.psInput) {
       const { kind, psInput: key } = el.dataset;
       const def = workflowOf(cur.p, kind)?.inputs?.[key] || {};
@@ -620,6 +738,7 @@
       $(`[data-testid="settings-type-workflow-${el.dataset.psType}"]`)?.focus?.(); // the redraw replaced the select
       return;
     }
+    if (el?.id === 'ps-docs-push') cur.pushTouched = true; // #799 the person's own choice: never drawn over
     if (el?.id === 'ps-docs') docsPushShown();
     if (el?.id === 'ps-auto-merge') $('#ps-auto-merge-box')?.classList.toggle('hidden', !el.checked); // #422
     cur.dirty = true;
@@ -670,6 +789,7 @@
     // the fields show install / command / URL; a monorepo app's folder and the env are kept
     const kept = cur.detected?.command === command ? cur.detected : p.localPreview || {};
     const base = val('#ps-base');
+    const checks = checkCommandOf(val);
     const patch = {
       name: val('#ps-name'), description: val('#ps-description'), repo: val('#ps-repo'), folder: val('#ps-folder'),
       localPreview: { cwd: kept.cwd, env: kept.env, install: val('#ps-lp-install'), command, url: val('#ps-lp-url') },
@@ -679,10 +799,11 @@
       productionBranch: val('#ps-production-branch') || null,
       ...autoMergePatch(p, val),
       docs: docsOf(val),
-      runDefaults: { ...(p.runDefaults || {}), base_branch: base || null, base_behind: val('#ps-base-behind') || null, check_command: checkCommandOf(val) },
+      runDefaults: { base_branch: base || null, base_behind: val('#ps-base-behind') || null, ...(checks === shownChecks(p) ? {} : { check_command: checks }), ...cur.how.runDefaults() },
       // #267: this project's workflow parameters of every kind (the engine keeps the workflow's project: true ones)
       workflowInputs: clone(cur.draft),
       ...picksPatch(p),
+      ...cur.how.patch(), // #608: the answers with no setting of their own, the sensitive paths
       // #291: the workflow of each issue type (and the Feature / Fix entries they carry)
       ...(loaded?.workflows ? window.ProjectSettingsTypes.patch(p, cur.types, loaded.workflows) : {}),
     };
@@ -693,6 +814,7 @@
     const btn = $('#ps-save');
     btn.disabled = true;
     try {
+      patch.runDefaults = { ...await defaultsNow(p), ...patch.runDefaults };
       const saved = await api.updateProject(p.id, patch);
       const record = saved && typeof saved === 'object' ? saved : { ...p, ...patch };
       state.projects = (state.projects || []).map((x) => (x.id === p.id ? { ...x, ...record } : x));
@@ -701,6 +823,7 @@
       window.WorkflowInputs.forgetHints(p.id); // #50: the Start panel reads the saved defaults
       cur.dirty = false;
       loaded = null; // the detected values and the kinds' workflows are read again
+      window.ProjectSettingsHow.forget();
       showToast(t('project.settings_saved', { name: record.name || patch.name }));
       show({ ...p, ...record }, box, { force: true });
     } catch (err) {
@@ -735,6 +858,10 @@
         const next = $('#ps-docs');
         if (picked && next && Array.from(next.options || []).some((o) => o.value === picked)) next.value = picked;
       }
+      // #652 the switch follows the manifest's team rule (#799 and the default), unless the person moved it
+      const push = $('#ps-docs-push-box');
+      const value = $('#ps-docs')?.value || '';
+      if (push && !cur.pushTouched) { push.innerHTML = pushControls(cur.p, pickedRepo(), value); cur.pushFor = value; }
       docsPushShown();
     }
   }
@@ -756,24 +883,31 @@
   }
 
   // the fields the page shows: the page redraws on run events, the form only when these change
-  const signature = (p) => JSON.stringify([p.name, p.description, p.repo, p.folder, p.localPreview, p.runDefaults?.base_branch, p.runDefaults?.base_behind, p.runDefaults?.check_command, p.productionBranch || null,
-    p.ignoreInstallScripts !== false, !!p.preferRepositoryWorkflows, !!p.deleteBranchAfterMerge, autoMergeOf(p), p.docs || null, p.workflowInputs || null, p.workflowKinds || null, p.workflows || null, p.workModel || null]);
+  const signature = (p) => JSON.stringify([p.name, p.description, p.repo, p.folder, p.localPreview, p.runDefaults?.base_branch, p.runDefaults?.base_behind, p.runDefaults?.check_command, p.runDefaults?.test_command, p.productionBranch || null,
+    p.ignoreInstallScripts !== false, !!p.preferRepositoryWorkflows, !!p.deleteBranchAfterMerge, autoMergeOf(p), p.sensitivePaths || null, p.onboarding || null, p.runDefaults?.mode, p.runDefaults?.tests_where, p.docs || null, p.workflowInputs || null, p.workflowKinds || null, p.workflows || null, p.workModel || null]);
 
   const hasChanges = () => !!cur && (cur.dirty || (loaded ? changes(cur.p).length > 0 : false));
 
-  function show(p, box, { open = false, force = false } = {}) {
+  // section (#622): the menu's item (How it works, General, Advanced) opens the form on that section
+  function show(p, box, { open = false, force = false, section = null } = {}) {
     if (!p || !box) return;
+    const asked = SECTIONS.includes(section) ? section : null;
     // unsaved changes of this project, or the same saved values, stay as they are (the focus too)
     const sig = signature(p);
     if (!force && cur?.id === p.id && (hasChanges() || cur.sig === sig) && box.querySelector?.('#ps-form')) {
+      if (asked && asked !== cur.section) openSection(asked);
       if (open) box.scrollIntoView?.({ block: 'start' });
       return;
     }
-    const keep = cur?.id === p.id ? { section: cur.section, kind: cur.kind } : { section: 'workflows', kind: 'feature' };
+    // another project keeps the open section (#622: the header's project changed on General stays on General)
+    const keep = cur?.id === p.id ? { section: cur.section, kind: cur.kind } : { section: cur?.section || 'how', kind: 'feature' };
+    if (asked) keep.section = asked;
     // saved fields changed (a kind's workflow picked in the list, a save): the workflows and hints are read again
-    if (cur?.id === p.id && cur.sig !== sig && loaded?.id === p.id) loaded = null;
-    cur = { id: p.id, p, dirty: false, detected: null, sig, ...keep, saved: clone(p.workflowInputs), draft: clone(p.workflowInputs), picks: {},
+    if (cur?.id === p.id && cur.sig !== sig && loaded?.id === p.id) { loaded = null; window.ProjectSettingsHow.forget(); }
+    cur?.how.destroy();
+    cur = { id: p.id, p, dirty: false, detected: null, sig, ...keep, saved: clone(p.workflowInputs), draft: clone(p.workflowInputs), picks: {}, pushTouched: false, pushFor: docsValue(p),
       types: { types: {}, restored: false, filter: cur?.id === p.id ? cur.types?.filter || 'all' : 'all' } };
+    cur.how = window.ProjectSettingsHow.create(howHost(p));
     moveWorkflowsList(box, false);
     box.innerHTML = markup(p);
     moveWorkflowsList(box, true);
@@ -804,7 +938,12 @@
     detect(p);
     if (loaded?.id === p.id) showChecks(p, loaded.hints);
     load(p);
+    window.ProjectSettingsHow.load(p, () => { if (cur?.id === p.id) refresh(); }); // #608: on its own, the other sections do not wait
   }
 
-  window.ProjectSettings = { show };
+  window.ProjectSettings = {
+    onSection: (cb) => { onSectionCb = cb; },
+    section: () => cur?.section || 'how',
+    show,
+  };
 })();

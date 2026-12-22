@@ -12,7 +12,7 @@
 const path = require('path');
 const providers = require('../../engine/providers');
 const { execShim } = require('./shell');
-const { workerClient } = require('../workspace/worker-client');
+const { workerClient } = require('./worker-client');
 const {
   LINUX_PACKAGE_MANAGERS,
   pythonCommandsOf,

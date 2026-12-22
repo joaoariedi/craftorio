@@ -23,6 +23,8 @@ const RUNNER = [
   'packages/engine/engine/agent-test-report.js', 'packages/engine/engine/machine-slot.js', 'packages/engine/engine/test-timeouts.js', 'packages/engine/engine/affected-tests.js',
   // affected-tests.js runs git with the engine's safe arguments
   'packages/engine/engine/engine-git.js',
+  'packages/shared/event-record.js', // #1013: blocking.js records subprocess failures
+  'packages/engine/engine/blocking.js', // #657: engine-git.js records how long it held the engine
   // #553: the name of the list file's variable (TEST_FILES_ENV)
   'packages/engine/engine/suite-command-line.js',
   // #695: affected-tests.js reads the tests' file reads and shares the comment remover
@@ -33,6 +35,10 @@ const RUNNER = [
   'packages/engine/engine/front-module-selection.js',
   // #444: affected-tests.js resolves a branch base in the order of the worktree's resolver
   'packages/engine/engine/base-ref.js',
+  // #684: affected-tests.js reads a failure's file from the folder a `cd <dir> &&` command runs in
+  'packages/engine/engine/filtered-command.js', 'packages/engine/engine/package-script.js', 'packages/engine/engine/output-lines.js',
+  // #719: filtered-command.js splits a command line with the suite's shared parser
+  'packages/engine/engine/suite-command-parts.js',
   // T2b: the runner bridges the old MULTIAGENT_* names first
   'packages/engine/domains/workspace/legacy-env.js',
   // #239: source-tree.js matches the fronts' globs with the shared helper

@@ -20,28 +20,37 @@
 
 'use strict';
 
+const { suiteDidNotRun } = require('@craftorio/shared/suite-result');
 const fs = require('fs');
 const path = require('path');
 const I18n = require('@craftorio/shared/i18n');
 const capabilities = require('../capabilities');
 const checkStep = require('../check-step');
 const { childEnv } = require('../child-env');
+const { buildCommitMessage } = require('../conventional-commits'); // #654: rule_check's [fix: …] commit
 const { pushTarget } = require('../docs-push'); // #303
 const evidence = require('../../domains/evidence/evidence');
 const expectedFiles = require('../expected-files');
 const { recordStep } = require('../record-docs-step');
 const scenarios = require('../scenarios');
-const { screenEntries } = require('../screenshot-step');
+const { screenEntries, slotWaitTeller } = require('../screenshot-step');
 const suiteStep = require('../suite-step');
 const { routedStatus } = require('../suite-no-command'); // #71
 const { blockedScriptsOf } = require('../suite-environment'); // #232
-const { changedFiles, selectionLines } = require('../affected-tests');
+const { selectionLines } = require('../affected-tests');
+const { changedFiles } = require('../import-graph'); // #657: off the engine's thread
+const { flakyListPath } = require('../base-health-store'); // #697
+const { recordRoundGreen } = require('../flaky-tests'); // #697
 const { runWorkflowStep } = require('../workflow-step');
 const testIds = require('../test-ids');
 const { sameTestFilesStep } = require('../suite-test-files'); // #495
 const { suiteSlotOption } = require('../suite-slot');
 const visualBaselines = require('../visual-baselines');
 const { render } = require('./templates');
+
+// #697: the project's flaky list of a real run with a project, else null (a simulation never writes it)
+/** @param {string} root @param {any} wr */
+const flakyList = (root, wr) => (wr.projectId && !wr.machine?.simulated ? flakyListPath(root, wr.projectId) : null);
 
 // push_base's output, its `push: no`, #370's rejected push, #467's issues left open, #588's bring_to: run/push-base-output.js
 const {
@@ -128,8 +137,8 @@ const methods = {
     let watch = /** @type {{ stop(): void } | null} */ (null);
     try {
       const base = step.base ? render(String(step.base), this.ctx).trim() : this.worktree?.ref || null;
-      // #237: no screen listed → the changed views (derive_views: true), logged (screenshot-step.js screenEntries)
-      const { entries, logs } = screenEntries(step, this.ctx.steps[step.from]?.output, this.ctx.inputs?.ui_folders);
+      // #237: no screen listed → the changed views (derive_views: true) or (#576) pages, logged (screenshot-step.js screenEntries)
+      const { entries, logs } = screenEntries(step, this.ctx.steps[step.from]?.output, this.ctx.inputs?.ui_folders, this.ctx);
       for (const message of logs) this.emitEvent('log', { level: 'info', message });
       return await this.machine.captureScreenshots({
         entries,
@@ -144,10 +153,7 @@ const methods = {
         timeoutMs: parseDuration(step.timeout, undefined),
         log: (level, message) => this.emitEvent('log', { level, message }),
         // another run (or agent) is capturing: one Electron screenshot at a time on the machine (#199)
-        onSlotWait: (holder) => {
-          this.emitEvent('screenshots.waiting', { step_id: step.id, holder_pid: holder?.pid ?? null, holder: holder?.holder || null });
-          this.emitEvent('log', { level: 'info', kind: 'screenshot_slot', message: `${step.id}: waiting for the screenshot slot (held by pid ${holder?.pid ?? '?'}${holder?.holder ? `, ${holder.holder}` : ''})` });
-        },
+        onSlotWait: slotWaitTeller(this, step.id),
         // #276: each capture's process tree is watched by the memory guard
         onSpawn: (pid) => { watch?.stop(); watch = this.watchMemory({ rootPid: pid, stepId: step.id }); },
         // #465: the captures' output in logs/screenshots-<visit>.log, followed by the step's live terminal
@@ -308,7 +314,8 @@ const methods = {
       return output;
     }
     // #364: what this round tests, taken before it runs (output.commit, output.clean)
-    const tested = testedTree(this.ctx.worktree_dir);
+    const tested = await testedTree(this.ctx.worktree_dir);
+    const changed = await this.filesChangedNow();
     const once = async (extra = {}) => {
       const onStop = (ev) => stopped.push(ev);
       // a simulated suite spawns nothing (no onSpawn): its watch starts here, without a process tree
@@ -356,11 +363,10 @@ const methods = {
           // first, listed) runs bare, and coverage-summary.md stays the last whole run's (about a quarter
           // of the suite's time on this repository: 270 s bare, 341 s with coverage)
           coverage: step.coverage === true && extra.files === undefined,
-          changedFiles: () => {
-            const base = this.worktree?.base;
-            return this.ctx.worktree_dir && base ? changedFiles(this.ctx.worktree_dir, base, { remote: this.worktree?.remote !== false }) : null;
-          },
+          changedFiles: changed,
           onSpawn,
+          // #697: the project's known flaky tests, recorded when one fails in the round and passes alone
+          flakyList: flakyList(root, this),
           // #390: what the suite leaves running in the run's own worktree is stopped (never in a folder it does not own)
           sweep: !!this.worktree?.dir,
           ...(sync?.base_commit ? { baseCommit: sync.base_commit } : {}),
@@ -390,8 +396,11 @@ const methods = {
       if (sync.note) output.message = `${output.message} ${sync.note}`;
     }
     output = routedStatus(output, step);
-    const ran = !['blocked', 'not_run'].includes(output.status);
+    const ran = !suiteDidNotRun(output.status);
     if (ran && output.scope !== 'files' && !output.whole_run) this.suiteRuns.engine++;
+    // #697: a whole round that passed is a green for each known flaky test this step recorded (20 in a row: it leaves the list)
+    const listed = flakyList(root, this);
+    if (listed) recordRoundGreen(listed, output, { stepId: step.id });
     // the files that failed come back in the next round's affected set
     for (const f of output.failures || []) if (f.file && !this.suiteFailedFiles.includes(f.file)) this.suiteFailedFiles.push(f.file);
     if (output.preexisting_failures?.length && this.projectId) {
@@ -420,15 +429,18 @@ const methods = {
   async affectedRound(step, st, once, tested, scope = 'affected') {
     const whole = this.wholeSuiteRun?.commit ? this.wholeSuiteRun : null;
     const red = this.suiteRedRound?.commit && (!whole || this.suiteRedRound.round > whole.round) ? this.suiteRedRound : null;
-    const selection = this.affectedRoundSelection(whole, red, scope);
+    const selection = await this.affectedRoundSelection(whole, red, scope);
+    if (this.abort.signal.aborted) throw new Error('Cancelled'); // #657: Stop pressed during the selection (whose errors select the whole suite)
     this.emitEvent('log', { level: 'info', kind: 'suite', step_id: step.id, message: `${step.id}: ${selectionLines(selection).slice(0, 6).join('\n')}` });
     const listed = selection.mode !== 'all';
+    // #787 `full_fallback: false` (fix.yaml's hotfix_tests): a whole-suite selection never widens (affected-round.js)
+    if (!listed && step.full_fallback === false) return this.noWideningRound(step, st, once, selection);
     const crates = listed ? null : await this.cratesFirstRound(step, st, once, selection); // #200
     if (crates && !crates.affected) return crates;
     // #521: the selected files are the gate; a whole-suite selection of an affected step runs its whole_command (T6)
     const wholeCmd = !listed && !crates && scope === 'affected' ? this.wholeCommand(step) : null;
     const wholeOpts = wholeCmd ? { selection: { ...selection, why: `${selection.why} (\`${wholeCmd.command}\`: the workspaces the change reaches, from the cache where nothing they read changed)` }, ...wholeCmd } : { selection };
-    const output = crates || await once(listed ? { files: selection.files, selection, wholeTests: whole?.tests || 0 } : wholeOpts);
+    const output = crates || await (listed ? this.selectedRound(st, once, selection, whole, red) : once(wholeOpts));
     if (output.scope === 'files') this.suiteRuns.affected = (this.suiteRuns.affected || 0) + 1;
     if (lastWholeRound([output]) && tested.commit) this.wholeSuiteRun = { round: st.visits, commit: tested.commit, tests: (output.passed || 0) + (output.failed || 0) };
     this.suiteRedRound = redRoundOf(output, st.visits, tested);
@@ -462,18 +474,20 @@ const methods = {
       ? await stabilityRuns(once, { files, selection, logName: `${step.id}-${st.visits}`, runs: Number(step.runs), seq: this.mockSequences?.suite?.[step.id], execution, mockResult, signal: this.abort.signal })
       : await once({ files, selection, logName: `${step.id}-${st.visits}`, mockResult: step.expect === 'red' && mockResult === 'broken' ? 'fail' : mockResult, ...(step.expect ? { base: null } : {}) });
     output.missing = missing;
-    if (step.expect === 'red') output = this.redCheckOutput(output, files, mockResult);
+    if (step.expect === 'red') output = await this.redCheckOutput(output, files, mockResult);
     if (step.expect === 'green') output = this.greenCheckOutput(output, cwd, given, files, missing);
     return output;
   },
 
-  // A green check whose listed files are not all on disk proves nothing (#355): never a pass (the disk is read even when simulated)
-  greenCheckOutput(output, cwd, given, files, missing) {
-    if (output.status !== 'pass') return output;
-    const absent = cwd && fs.existsSync(cwd) ? given.filter((f) => !fs.existsSync(path.join(cwd, f))) : missing;
-    if (!absent.length && files.length) return output;
-    const why = absent.length ? `the listed test file(s) are not in the worktree: ${absent.join(', ')}` : 'no test file to check';
-    return { ...output, status: 'fail', reason: why, message: `Green check: ${why}. Write and commit them, then list them in tests_added.` };
+  // What a suite round asks for the run's changed files: a function that gives them, null without a checkout or a base,
+  // or throws why git could not list them. Read before the round, off the engine's thread (#657).
+  async filesChangedNow() {
+    const base = this.worktree?.base;
+    if (!this.ctx.worktree_dir || !base) return () => null;
+    try {
+      const files = await changedFiles(this.ctx.worktree_dir, base, { remote: this.worktree?.remote !== false });
+      return () => files;
+    } catch (e) { return () => { throw e; }; }
   },
 
   // `scope: failed` (#324, release.yaml's e2e step): the first visit runs the whole suite; a later
@@ -486,12 +500,13 @@ const methods = {
   // round that changed nothing), the green focused run completes the round: that whole run's result
   // stands for the other files, no whole rerun (a whole pass, the focused run in `affected`, that run in
   // `whole_run`). A commit or change since then, or a whole round without a commit, keeps the rerun.
-  async failedFirstRound(step, st, once, tested = testedTree(this.ctx.worktree_dir)) {
+  async failedFirstRound(step, st, once, testedNow) {
     const prev = st.outputs?.at(-1);
     if (!prev) return once();
+    const tested = testedNow || await testedTree(this.ctx.worktree_dir);
     const failed = [...new Set((prev.failures || []).map((f) => f.file).filter(Boolean))];
     const base = this.worktree?.base;
-    const changed = this.ctx.worktree_dir && base ? changedFiles(this.ctx.worktree_dir, base, { remote: this.worktree?.remote !== false }).filter((f) => f.endsWith('.feature') && !failed.includes(f)) : [];
+    const changed = this.ctx.worktree_dir && base ? (await changedFiles(this.ctx.worktree_dir, base, { remote: this.worktree?.remote !== false })).filter((f) => f.endsWith('.feature') && !failed.includes(f)) : [];
     const files = [...failed, ...changed];
     if (prev.status !== 'fail' || !failed.length) {
       return once({ selection: { mode: 'all', files: [], reasons: {}, why: `no file failed in round ${prev.round} (${prev.status}): the whole suite` } });
@@ -651,7 +666,7 @@ const methods = {
   // the branch the diff starts from; `from`: the step whose `left_out` excuses a doc (default develop).
   // Output: { kind: 'docs_check', status: pass | missing | skipped, expected, touched, declared,
   // missing, message, round }; skipped without docs to expect or without a checkout.
-  runDocsCheckStep(step, st) {
+  async runDocsCheckStep(step, st) {
     const dir = this.ctx.worktree_dir;
     const base = (step.base ? render(String(step.base), this.ctx).trim() : '') || 'HEAD';
     const leftOut = this.ctx.steps?.[step.from || 'develop']?.output?.left_out || [];
@@ -660,7 +675,7 @@ const methods = {
     let why = '';
     if (!dir || !fs.existsSync(dir)) why = 'the run has no checkout';
     else {
-      try { changed = changedFiles(dir, base); } catch (e) { why = `the diff could not be read (${String(e.message).split('\n')[0]})`; }
+      try { changed = await changedFiles(dir, base); } catch (e) { why = `the diff could not be read (${String(e.message).split('\n')[0]})`; }
     }
     let output = { kind: 'docs_check', round: st.visits, ...expectedFiles.checkExpectedDocs({ text, changed, leftOut }) };
     if (why && output.status !== 'skipped') output = { ...output, status: 'skipped', missing: [], message: `${output.message.split('\n')[0]} Docs check skipped: ${why}.` };
@@ -711,7 +726,7 @@ const methods = {
   // command and a `check` script, the linter and type checker found in the project, one log each, their findings
   // against the run's base checkout (suiteBase, prepared only when one fails); the output's `notes` go to the log.
   // #235: `guards` (rendered, relative to dir) names a guard list whose test files run too, the run's test workers
-  // at a time: a failing one is a rule finding. A simulated run runs none (#705: its checks stay trivial).
+  // at a time: a failing one is a rule finding. A simulated run runs none (#705: its checks stay trivial), nor a [fix: …] (#654).
   async runCheckStep(step, st) {
     const [command, listed] = [step.command, step.guards].map((v) => (v ? render(String(v), this.ctx).trim() : ''));
     const guards = this.machine?.simulated ? '' : listed;
@@ -720,7 +735,7 @@ const methods = {
     const logFile = path.join(this.runDir, 'logs', (this.wf?.steps || []).filter((s) => s.type === 'check').length > 1 ? `check-${step.id}-${st.visits}.log` : `check-${st.visits}.log`);
     const onLog = ({ command: cmd, logFile: log }) => this.emitEvent('step.log', { step_id: step.id, path: `logs/${path.basename(log)}`, command: cmd });
     const baseCheckout = step.dir ? null : () => this.suiteBase();
-    const output = { ...(await checkStep.runCheck({ baseCheckout, dir, command, guards, logFile, env: { ...childEnv(process.env, { passthrough: this.envPassthrough() }), ...capabilities.AGENT_ENV, ...(this.buildEnv || {}) }, testWorkers: this.workers?.testWorkers, timeoutMs, signal: this.abort.signal, sweep: !step.dir && !!this.worktree?.dir, onLog })), round: st.visits };
+    const output = { ...(await checkStep.runCheck({ baseCheckout, dir, command, guards, logFile, env: { ...childEnv(process.env, { passthrough: this.envPassthrough() }), ...capabilities.AGENT_ENV, ...(this.buildEnv || {}) }, testWorkers: this.workers?.testWorkers, timeoutMs, signal: this.abort.signal, sweep: !step.dir && !!this.worktree?.dir, onLog, fixCommit: this.machine?.simulated || step.dir ? '' : buildCommitMessage({ type: 'chore', subject: 'regenerate generated files', issues: this.issueNumbers() }) })), round: st.visits };
     if (listed && !guards) output.message = `${output.message}\nGuards of ${listed} not run: a simulated run.`;
     const cause = 'cause' in output && output.cause;
     const log = (message) => this.emitEvent('log', { level: output.status === 'fail' ? 'warn' : 'info', kind: 'check', step_id: step.id, status: output.status, message: `${step.id}: ${message}` });
@@ -733,12 +748,12 @@ const methods = {
   // A suite output turned into the red check of tests written before the code (#220): red_check,
   // affected_tests (+ affected_reasons), status broken | pass (| blocked), and a message for the
   // next prompt that names the already-green files.
-  redCheckOutput(output, files, mockResult) {
-    if (['blocked', 'not_run'].includes(output.status)) return output;
+  async redCheckOutput(output, files, mockResult) {
+    if (suiteDidNotRun(output.status)) return output;
     const check = this.machine.redCheck(output, files, { mockResult });
     let related = { files: [], reasons: {}, why: '' };
     if (files.length) {
-      try { related = this.machine.relatedTests({ root: this.ctx.worktree_dir, tests: files }); } catch (e) { related.why = `the related tests could not be listed (${e.message.split('\n')[0]})`; }
+      try { related = await this.machine.relatedTests({ root: this.ctx.worktree_dir, tests: files }); } catch (e) { related.why = `the related tests could not be listed (${e.message.split('\n')[0]})`; }
     }
     const lines = [`Red check of ${files.length} test file(s) written before the code (\`${output.command}\`):`];
     if (check.red.length) lines.push(`- red, as expected: ${check.red.join(', ')}`);

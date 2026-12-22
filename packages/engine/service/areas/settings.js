@@ -6,8 +6,17 @@
 // #111: an installed CLI that caches its model list (Codex) lists the account's models (`models`, slugs).
 // #134: git's entry carries the global commit identity (`identity`) and, when it is missing or a machine
 // address, the two commands that set it (`identityCommands`, packages/engine/domains/machine/git-identity.js).
+// #902: importAccounts finds the registered accounts and the CLIs signed in on their default folder, for the
+// first activation of Accounts v2 (packages/engine/domains/accounts/import.js), and emits accounts:changed after it.
+// #907: signedInOnDefault checks one CLI's default folder, also for Resume (areas/accounts.js).
+// `ctx` is read at call time only.
+
+const fs = require('fs');
 
 const { resolveCommandAsync } = require('../../engine/providers');
+const { turnAccountOptions } = require('../../engine/run-settings');
+const accountsImport = require('../../domains/accounts/import');
+const { readConfig } = require('../../domains/accounts/store');
 const {
   IDENTITY_COMMANDS,
   commitIdentity,
@@ -28,6 +37,8 @@ const {
   simulatedInstallCommand,
   simulatedState,
 } = require('../../domains/machine/simulated-clis');
+const { cliConfigDirs } = require('../../domains/platform');
+const { readSettings } = require('../../domains/workspace');
 const { runTool } = require('../common');
 
 const lastLines = (text, n = 4) => String(text || '').split(/\r?\n/).filter((l) => l.trim()).slice(-n).join('\n') || null;
@@ -43,6 +54,13 @@ const TOOLS = [
   // #49: optional, the secret scan of a run's commits
   { id: 'gitleaks', name: 'Gitleaks', args: ['version'] },
 ];
+
+// #902: taken out of the import's probes: a key in the app's environment is not a signed-in default folder
+const NO_API_KEYS = {
+  CODEX_API_KEY: undefined,
+  OPENAI_API_KEY: undefined,
+  XAI_API_KEY: undefined,
+};
 
 // the account a sign-in probe names ("Logged in to github.com account eduardo", "Logged in to gitlab.com as eduardo")
 const accountOf = (out) => (String(out || '').match(/account (\S+)/) || String(out || '').match(/as (\S+)/) || [])[1] || null;
@@ -62,7 +80,7 @@ async function toolSignIn(id, env) {
   return a?.ok ? { installed: true, signedIn: true, account: accountOf(a.out) } : { installed: true, signedIn: false };
 }
 
-module.exports = () => {
+module.exports = (ctx) => {
   async function envDetails() {
     // #398: the brew commands only with Homebrew (looked up on macOS only)
     const opts = { brew: process.platform === 'darwin' && !!(await resolveCommandAsync('brew')) };
@@ -121,9 +139,52 @@ module.exports = () => {
     return { ...status, loginCommand: providerAccounts.accountLoginCommand(provider, dir) };
   }
 
+  // #902: whether each CLI is signed in on its own default folder (dirs: cliConfigDirs)
+  const defaultChecks = {
+    // the folder's credentials and, on macOS, the Keychain (accountStatus never asks it)
+    claude: async (dirs) => claudeSignedIn({ env: { CLAUDE_CONFIG_DIR: dirs.claude } }),
+    codex: async (dirs) => (await providerAccounts.accountStatus({
+      provider: 'codex', dir: dirs.codex, probe: (id, env) => probeAccount(id, { ...env, ...NO_API_KEYS }),
+    })).signedIn,
+    grok: async (dirs) => fs.existsSync(dirs.grok) && (await toolSignIn('grok', NO_API_KEYS)).signedIn,
+  };
+
+  // #907: one CLI's default folder, checked now; false for a provider that is not a CLI of the app
+  async function signedInOnDefault(provider) {
+    if (!Object.hasOwn(defaultChecks, provider)) return false;
+    return defaultChecks[provider](cliConfigDirs(ctx.host.cliHome));
+  }
+
+  // #902: the CLIs signed in on their own default folder; a probe that fails leaves only its CLI out
+  async function signedInDefaults(dirs) {
+    const found = await Promise.all(Object.entries(defaultChecks).map(async ([id, signedIn]) => {
+      try { return (await signedIn(dirs)) ? id : null; } catch (e) { console.error(`accounts import, ${id}:`, e); return null; }
+    }));
+    return found.filter(Boolean);
+  }
+
+  // #902: the first activation of Accounts v2, in the background: never rejects, an error is logged. Does nothing
+  // with the flag off or an import already recorded, so both ways to turn the flag on call it freely
+  async function importAccounts() {
+    const ws = ctx.ws;
+    const wanted = () => readSettings(ws).accountsV2 === true && !readConfig(ws).importedAt;
+    try {
+      if (!wanted()) return;
+      // the caller answers first: the Keychain's reader is synchronous
+      await new Promise((resolve) => { setImmediate(resolve); });
+      const defaultDirs = cliConfigDirs(ctx.host.cliHome);
+      const signedIn = await signedInDefaults(defaultDirs);
+      if (!wanted()) return; // turned off, or imported, during the probes
+      await accountsImport.importAccounts(ws, { registered: turnAccountOptions(ws).accounts, defaultDirs, signedIn });
+      ctx.events?.emit('accounts:changed', {}); // #907: the windows list again
+    } catch (e) { console.error('accounts import:', e); }
+  }
+
   return {
     accountStatus,
     envDetails,
+    importAccounts,
+    signedInOnDefault,
   };
 };
 

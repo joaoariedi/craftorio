@@ -24,15 +24,15 @@ test('feature.yaml (remote): CI code failures stop at the ci_failed gate after 5
   const { events, finished, transitions } = await run({
     // #447: after a fix the PR watcher calls the CI Pusher only when CI fails again: every check read fails
     mockSequences: { ci_status: ['failed'], failure_class: ['code'], probes: { ci: ['failed'] } },
-    answers: { ci_failed: false },
+    answers: { ci_failed: 'stop' },
   });
   assert.equal(events.filter((e) => e.type === 'log' && e.message === 'ci delegated to developer').length, 5, 'no fix is asked once the limit is reached');
   assert.ok(transitions.includes('ci>ci_failed'));
-  // reject: the run failed (it did not deliver), not a success
+  // stop: the run failed (it did not deliver), not a success
   assert.equal(finished.status, 'failed');
   assert.match(finished.error, /ended as failed at step "ci_failed"/);
 });
-test('feature.yaml (remote): a CI infra failure goes to the ci_failed gate; approving checks CI again', { timeout: 120000 }, async () => {
+test('feature.yaml (remote): a CI infra failure goes to the ci_failed gate; "Check again" checks CI again', { timeout: 120000 }, async () => {
   const { events, finished, transitions } = await run({ mockSequences: { ci_status: ['failed', 'success'], failure_class: ['infra'] } });
   assert.equal(finished.status, 'success', finished.error);
   const gate = events.find((e) => e.type === 'approval.requested' && e.step_id === 'ci_failed');

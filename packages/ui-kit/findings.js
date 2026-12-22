@@ -47,7 +47,9 @@
     const s = g();
     if (s.view === 'run') return s.tab || null;
     if (s.view === 'workflows') return s.workflowsTab || null;
-    if (s.view === 'settings') return document.querySelector('.settings-tab.active')?.dataset.stab || null;
+    if (s.view === 'settings') return document.querySelector('.settings-page:not(.hidden)')?.dataset.spage || null;
+    // #985: a project's page has no tabs: its open screen (the Code screen's view), never a tab inside its settings
+    if (s.view === 'project') return (s.pv?.tab === 'code' ? s.pv.codeView : s.pv?.tab) || null;
     const tab = document.querySelector('.view:not(.hidden) [role="tab"][aria-selected="true"]');
     return tab ? cut(tab.textContent.trim(), 40) || null : null;
   }
@@ -85,11 +87,16 @@
     button.innerHTML = `${window.Icons.icon('crosshair')}<span>${t('findings.findings')}</span>${window.ViewRegistry?.LAB_BADGE || ''}`;
     // not a screen of the sidebar: app.js's navigation never sees this click
     button.addEventListener('click', (e) => { e.stopPropagation(); open(); });
-    // #411 at the menu's end: entries registered later go before the highest order (view-registry.js)
-    button.dataset.order = '9999';
-    const menu = document.querySelector('nav.sidebar .sidebar-menu');
-    if (menu) menu.append(button);
-    else document.body.appendChild(button);
+  }
+
+  // #622 in Automation's Developer-mode group (nav-groups.js), at its end, and nowhere else in the menu (#657: at the
+  // menu's root it showed in every area). The first refresh may run before view-registry.js draws the areas: the
+  // button waits for the page to be parsed. A page without the menu holds it in its body
+  function placeButton() {
+    const menu = document.querySelector('nav.sidebar .area-list[data-area="automation"] .nav-group[data-group="developer"] .nav-group-items')
+      || (document.querySelector('nav.sidebar') ? null : document.body);
+    if (menu && button.parentNode !== menu) menu.appendChild(button);
+    if (!menu && document.readyState === 'loading') document.addEventListener('DOMContentLoaded', placeButton, { once: true });
   }
 
   async function refresh() {
@@ -106,6 +113,7 @@
     // awaits: the window's query string is final by then)
     if (window.MockupEditor?.isWindowPage?.()) { visible = false; return false; }
     mountButton();
+    placeButton();
     button.classList.toggle('hidden', !visible);
     return visible;
   }

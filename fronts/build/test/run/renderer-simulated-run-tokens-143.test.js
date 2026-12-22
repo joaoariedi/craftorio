@@ -1,6 +1,6 @@
 // #143: a simulated run costs nothing, in either unit: with Settings › "Show costs in" = Tokens (the
 // default) the Run screen's stations row (#run-stats, fronts/build/views/run/run-header.js) and the run
-// chat's header (#rc-cost, fronts/build/views/runchat/runchat.js) read "0 tokens", never the tokens or
+// activity summary ([data-testid="runchat-cost"], fronts/build/views/runchat/runchat.js) read "0 tokens", never the tokens or
 // the US$ its simulated sessions recorded; with Dollars they keep reading $0.00 (#31).
 // Harnesses: the real page (renderer-app-harness, as renderer-run-header-redesign.test.js) and the
 // run chat page (agent-chat-page-harness, as renderer-run-chat-simulated-cost-31.test.js).
@@ -35,8 +35,8 @@ async function chatCost(settings) {
   if (settings) page.run('state.settings = { ...state.settings, ...__settings }');
   page.sandbox.openRunChat({ runId: RUN, workflow: 'software-development', running: false });
   await settle(20);
-  const el = page.$('#rc-cost');
-  assert.ok(el, 'the run chat header\'s cost (#rc-cost) is in the page');
+  const el = page.$('[data-testid="runchat-cost"]');
+  assert.ok(el, 'the run activity summary\'s cost ([data-testid="runchat-cost"]) is in the page');
   return textOf(el);
 }
 
@@ -59,12 +59,12 @@ async function headerStats(settings) {
   return String(el.textContent || '');
 }
 
-test('#143 Tokens (default): a simulated run\'s chat header reads "0 tokens"', async () => {
+test('#143 Tokens (default): a simulated run\'s activity summary reads "0 tokens"', async () => {
   const text = await chatCost();
   assert.match(text, /^0 tokens$/, text);
 });
 
-test('#143 Dollars: a simulated run\'s chat header still reads $0.00 (#31)', async () => {
+test('#143 Dollars: a simulated run\'s activity summary still reads $0.00 (#31)', async () => {
   const text = await chatCost({ costUnit: 'dollars' });
   assert.equal(text, '$0.00');
 });

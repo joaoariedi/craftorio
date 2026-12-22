@@ -23,6 +23,7 @@ Feature: The run screens of a run on Codex
     Then the cost of the run's "developer" session shows "unknown"
     And the cost of the run's "developer" session does not show "$0.00"
     When I view the run "cdx00117" from the list
+    And I open the run's "Sessions" dialog
     Then the cost of the run's "developer" session shows "unknown"
     And the cost of the run's "developer" session does not show "$0.00"
     And the run's total cost in "the Run screen" says it is partial
@@ -40,7 +41,7 @@ Feature: The run screens of a run on Codex
     When I open "Runs" in the sidebar
     And I search the runs for "skp00117"
     And I view the run "skp00117" from the list
-    And I open the run's Chat tab
+    And I open the run's "Activity" tab
     Then the orchestrator's message for "Rule checks" shows that it was skipped, not passed
     And the run chat tags the "developer" agent's turn "Codex · gpt-6-luna", not "ChatGPT"
 

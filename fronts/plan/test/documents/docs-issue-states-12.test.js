@@ -19,7 +19,7 @@ function loadDocsList() {
   i18n.setLanguage?.('en');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const DocModel = require('@craftorio/shared/doc-model');
-  const sandbox = { esc, t: (...a) => i18n.t(...a), DocModel, DocsPanels: { openLabel: (doc) => `Open ${doc}` }, Platforms: require('@craftorio/shared/platforms'), console };
+  const sandbox = { Icons: require('@craftorio/ui-kit/icons'), esc, t: (...a) => i18n.t(...a), DocModel, DocsPanels: { openLabel: (doc) => `Open ${doc}` }, Platforms: require('@craftorio/shared/platforms'), console };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(DOCS_LIST, 'utf8'), sandbox, { filename: DOCS_LIST });

@@ -3,8 +3,9 @@
 // fronts/analyser/views/project/project-settings.js). features/472-install-scripts.feature and
 // fronts/build/features/workflows-repository.feature turn the per-project flags on there.
 // Opening Edit reuses projects.steps.js ("I choose Edit on the project {string} in the Projects screen").
-// #267: the settings are no longer one collapsible form but a page of five sections (Workflows, Workflow
-// parameters, Documents, General, Advanced) with one save bar (fronts/build/features/projects/projects.feature).
+// #267: the settings are no longer one collapsible form but a page of sections (#608: How it works, the first and
+// the default; Workflows, Workflow parameters, Documents, General, Advanced) with one save bar
+// (fronts/build/features/projects/projects.feature).
 //
 // What the settings expose (the renderer's contract for these steps):
 // - data-testid="project-settings": the settings panel, inside data-testid="project-page";
@@ -16,7 +17,7 @@
 // - data-testid="project-settings-menu": the sections' list, on the left of data-testid="project-settings-content"
 //   (the open section); at a narrow width (the app's minimum window, 1100 wide) the same items are pills above it;
 // - data-testid="project-settings-nav-<id>" (only these carry the prefix): a section's item, <id> one of
-//   workflows, params, documents, general, advanced (the same contract as the unit tests,
+//   how (#608), workflows, params, documents, general, advanced (the same contract as the unit tests,
 //   fronts/build/test/projects/project-settings-sections-267.test.js); it holds the label and a summary of what the
 //   section has chosen; the open one has aria-current="page" (or aria-selected="true");
 // - Workflows (#291: the Feature and Fix rows gave way to the "Workflow per issue type" table, see the #291
@@ -46,7 +47,7 @@ const settings = (page) => projectSettings(page);
 const setting = (page, label) => settings(page).getByRole('checkbox', { name: label, exact: true });
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const slug = (label) => String(label).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-const SECTION_IDS = { 'workflow-parameters': 'params' };
+const SECTION_IDS = { 'how-it-works': 'how', 'workflow-parameters': 'params' };
 const sectionId = (label) => SECTION_IDS[slug(label)] || slug(label);
 const sectionItem = (page, label) => settings(page).getByTestId(`project-settings-nav-${sectionId(label)}`);
 const sectionItems = (page) => settings(page).getByTestId(/^project-settings-nav-/);
@@ -95,9 +96,9 @@ When('I save the project settings', async ({ e2e }) => {
 
 // in this order, each item holding its label and a summary (more text than the label); the list on the left
 // of the open section, its items one under the other
-Then('the project settings list the sections {string}, {string}, {string}, {string} and {string} on the left, each with a summary', async ({ e2e }, a, b, c, d, e) => {
+Then('the project settings list the sections {string}, {string}, {string}, {string}, {string} and {string} on the left, each with a summary', async ({ e2e }, a, b, c, d, e, f) => {
   const page = e2e.window;
-  const labels = [a, b, c, d, e];
+  const labels = [a, b, c, d, e, f];
   await expect(sectionItems(page)).toHaveCount(labels.length, { timeout: LOAD_TIMEOUT });
   const ids = await sectionItems(page).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
   expect(ids, 'the sections, in this order').toEqual(labels.map((l) => `project-settings-nav-${sectionId(l)}`));
@@ -273,13 +274,57 @@ When("I reset the project's workflow parameter {string} to its default", async (
   await reset.click();
 });
 
+// ---- #608: the "How it works" section, the choices the import asked --------------------------------------------
+// - data-testid="project-settings-section-how": the section; a row per choice, data-testid="project-how-row", a button
+//   with data-question="<the question's id in packages/shared/import-rules-data.js>", holding project-how-label,
+//   project-how-value (the answer in force, by its option's label) and project-how-reason;
+// - a row's click opens data-testid="project-how-card" in the section: the import's question card
+//   (packages/ui-kit/question.js: question-option role="radio" named by its label, question-main); project-how-back
+//   goes back to the rows, question-main keeps the marked answer in the draft;
+// - data-testid="project-how-changed": what the unsaved answers move, one project-how-changed-item
+//   (data-question="<id>") per question, shown before Save.
+const howSection = (page) => settings(page).getByTestId('project-settings-section-how');
+const howRow = (page, question) => howSection(page).locator(`[data-testid="project-how-row"][data-question="${question}"]`);
+const howChanged = (page) => visible(howSection(page).getByTestId('project-how-changed-item'));
+
+When('I answer {string} with {string} in How it works of the project settings', async ({ e2e }, question, label) => {
+  const page = e2e.window;
+  await expect(howRow(page, question), `the choice "${question}"`).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await howRow(page, question).click();
+  const card = visible(howSection(page).getByTestId('project-how-card'));
+  const option = card.getByRole('radio', { name: label, exact: true });
+  await expect(option, `the answer "${label}" of "${question}"`).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await option.click();
+  await expect(option).toHaveAttribute('aria-checked', 'true');
+  await card.getByTestId('question-main').click();
+  // the rows again, whether answering went back to them by itself or left the card open
+  const back = visible(howSection(page).getByTestId('project-how-back'));
+  await expect(async () => {
+    if (await back.count()) await back.click({ timeout: 1000 });
+    await expect(howRow(page, question)).toBeVisible({ timeout: 1000 });
+  }, 'the choices are listed again once answered').toPass({ timeout: LOAD_TIMEOUT });
+});
+
+// the answer in force on its row, and the question it moves too, or "nothing": no consequence listed
+Then('How it works of the project settings shows {string} answered {string}, also changing {string}', async ({ e2e }, question, label, moved) => {
+  const page = e2e.window;
+  await expect(howRow(page, question).getByTestId('project-how-value'), `the answer to "${question}"`).toContainText(label, { timeout: LOAD_TIMEOUT });
+  if (moved === 'nothing') {
+    await expect(howChanged(page), 'no consequence listed').toHaveCount(0, { timeout: LOAD_TIMEOUT });
+    return;
+  }
+  const item = howChanged(page).and(page.locator(`[data-question="${moved}"]`));
+  await expect(item, `"${moved}" is listed as changing too`).toHaveCount(1, { timeout: LOAD_TIMEOUT });
+  await expect(item).toHaveText(/\S/);
+});
+
 // ---- #290: the Documents section's "Commit and push automatically" -----------------------------------------
 // - data-testid="project-docs": where the documents live (#259, a native select: "This repository" or another
 //   project, named by its name);
 // - data-testid="docs-push-switch" (NEW): "Commit and push automatically", a role="checkbox" named by its label
-//   (as the other flags: "the project settings show … turned …", "I turn on … in the project settings"), off by
-//   default, shown only while the documents live in another project's repository (as soon as it is picked,
-//   before Save); saved as the project's docs.push;
+//   (as the other flags: "the project settings show … turned …", "I turn on … in the project settings"), #799 on
+//   by default for a repository with a remote, shown only while the documents live in another project's repository
+//   (as soon as it is picked, before Save); turned off, saved as the project's docs.push false;
 // - data-testid="docs-push-warning" (NEW): one line next to it, shown only when that repository is public.
 
 When("I keep the project's documents in the repository of {string}", async ({ e2e }, name) => {

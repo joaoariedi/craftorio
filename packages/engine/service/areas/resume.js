@@ -15,7 +15,12 @@ const { projectBaseBranchNow, readProject } = require('../../domains/project');
 const { startStep } = require('@craftorio/shared/run-progress-model');
 const sessionCache = require('@craftorio/shared/session-cache');
 const { issueKeyOf } = require('@craftorio/shared/roadmap-model');
+const { sameWork } = require('../../engine/work-item');
 const supervisor = require('../../domains/supervisor/supervisor');
+const {
+  normalizeAdvice,
+  simulatedBannerAdvice,
+} = require('../../domains/oracle/oracle-advice');
 const { gitOut } = require('../common');
 
 // #799: the inputs a resume may change, when the workflow declares them. No other: an input like
@@ -24,6 +29,8 @@ const RESUME_INPUTS = [
   'developer_effort',
   'developer_model',
 ];
+// #368 a run that ended paused; #789 `resumed`: a paused run a later run continued
+const PAUSED_ENDS = new Set(['paused', 'resumed']);
 const offeredInputs = (wf) => Object.keys(wf.inputs || {}).filter((k) => RESUME_INPUTS.includes(k));
 
 // #799: whether a workflow's agent setting (its model, its effort) reads one of these inputs
@@ -124,6 +131,83 @@ module.exports = (ctx) => {
     return { commits, base: name, behind, changed, conflicts: changed.filter((f) => onBase.has(f)) };
   }
 
+  // #691: the runs of one piece of work, oldest first: the runs it resumed (workflow.started resumed_from), itself,
+  // then the runs that resumed it (runs.findRun's resumedBy, #384), at most 30
+  // a run's events, none for a run folder that is gone (a run removed since)
+  const eventsOf = (id) => {
+    try { return supervisor.readEvents(ctx.runFolder(id)); } catch { return []; }
+  };
+  function resumeChain(runId) {
+    const back = [];
+    let id = String(runId);
+    while (id && back.length < 30 && !back.includes(id)) {
+      back.unshift(id);
+      id = eventsOf(id).find((e) => e.type === 'workflow.started')?.resumed_from?.run_id || null;
+    }
+    const chain = [...back];
+    let next = runs.findRun(ctx.ws.runs, runId)?.resumedBy?.runId;
+    while (next && chain.length < 30 && !chain.includes(next)) {
+      chain.push(next);
+      next = runs.findRun(ctx.ws.runs, next)?.resumedBy?.runId;
+    }
+    return chain;
+  }
+
+  // #691: the last local merge of the work (worktree.merged) a run of its chain recorded: { runId, commit, base } or null
+  function landedMerge(chain) {
+    for (const id of [...chain].reverse()) {
+      const merged = eventsOf(id).findLast((e) => e.type === 'worktree.merged' && e.commit);
+      if (merged) return { runId: id, commit: merged.commit, base: merged.base || null };
+    }
+    return null;
+  }
+
+  // #691: what resuming this run would redo: another run resumed it already (`by`, the newest of the runs that did), or
+  // its change already landed on the base (a merge by another run of its chain, or by itself in a run that ended
+  // well; a run that merged and failed after, its push, resumes to finish). { runId, by, status, commit, base } or null
+  function landedWork(runId) {
+    const r = runs.findRun(ctx.ws.runs, runId);
+    if (!r) return null;
+    const chain = resumeChain(runId);
+    const later = chain.slice(chain.indexOf(String(runId)) + 1);
+    const merge = landedMerge(chain);
+    const mergedElsewhere = merge && (merge.runId !== r.runId || r.status === 'success');
+    if (!later.length && !mergedElsewhere) return null;
+    const by = later.at(-1) || null;
+    return { runId: r.runId, by, status: by ? runs.findRun(ctx.ws.runs, by)?.status || null : r.status, ...(mergedElsewhere ? { commit: merge.commit, base: merge.base, mergedBy: merge.runId } : {}) };
+  }
+
+  // #691: the question a resume of such a run answers, like run:start's kept-work question: { title, text } in the
+  // interface language, and `error` the same text in English (an automated resume cannot ask: it is refused with it)
+  function landedQuestion(w) {
+    const words = (lang) => {
+      const say = (key) => I18n.t(`kept_work_dialog.${key}`,{ run: w.runId, by: w.by, status: w.status, commit: String(w.commit || '').slice(0, 7), base: w.base || '', merged_by: w.mergedBy }, lang);
+      const what = w.by ? say(w.commit ? 'landed_resumed_merged' : 'landed_resumed') : say('landed_merged');
+      return { title: say(w.by ? 'landed_title_resumed' : 'landed_title_merged'), text: `${what} ${say('landed_again')}` };
+    };
+    const shown = words(I18n.getLanguage());
+    return { ...shown, error: words('en').text };
+  }
+
+  // A run still active here, or in another process (#7), is never resumed
+  function refuseRunning(id) {
+    if (ctx.runIsLive(id)) throw new Error('The run is still active: wait for it to end (or stop it) before resuming it.');
+    if (ctx.runAlive(id)) throw new Error(`Run ${id} is still running in another process (an app window or a terminal, #7): resume it once it has stopped, or stop it first.`);
+  }
+
+  // #691: a resume of `runId` → { answer } when it is not confirmed and landedWork names something (the owner's
+  // channel, `ask`, gets the question { confirm, title, landed, runId }; automation is refused with it), else
+  // { seed }: the resume's `landed`, the merge its chain recorded (run/resume.js landedAlready), or nothing
+  function landedGate(runId, confirmed, ask) {
+    const landed = ctx.ws ? landedWork(runId) : null;
+    if (landed && !confirmed) {
+      const q = landedQuestion(landed);
+      if (!ask) throw Object.assign(new Error(q.error), { runId: landed.by || landed.runId });
+      return { answer: { confirm: q.text, title: q.title, landed, runId: landed.by || landed.runId } };
+    }
+    return { seed: landed?.commit ? { landed: { runId: landed.mergedBy, commit: landed.commit } } : {} };
+  }
+
   // The commits a run made itself in its kept worktree (0: none, or no worktree left).
   function runWorktreeCommits(runId) {
     return runWorktreeWork(runId)?.commits || 0;
@@ -150,9 +234,11 @@ module.exports = (ctx) => {
     const done = new Set();
     const events = supervisor.readEvents(ctx.runFolder(runId));
     const ts = events.map((e) => Date.parse(e.ts)).filter(Number.isFinite);
+    let next = null; // #691: the step a finished one routed to, not started yet (a limit stops the run in between)
     for (const ev of events) {
-      if (ev.type === 'step.started') { stoppedAt = ev.step_id; gate = null; }
-      else if (ev.type === 'step.finished' && !ev.error) { done.add(ev.step_id); limit = null; failure = null; }
+      if (ev.type === 'step.started') { stoppedAt = ev.step_id; gate = null; next = null; }
+      else if (ev.type === 'step.transition' && done.has(ev.from) && !failure) next = ['end', 'fail'].includes(ev.to) || ev.to === ev.from ? null : ev.to;
+      else if (ev.type === 'step.finished' && !ev.error) { done.add(ev.step_id); limit = null; failure = null; next = null; }
       else if (ev.type === 'step.finished') failure = ev.output?.error || null;
       else if (ev.type === 'approval.requested') gate = { id: ev.approval_id, step: ev.step_id || stoppedAt };
       else if (ev.type === 'approval.resolved') { gate = null; limit = null; }
@@ -161,7 +247,7 @@ module.exports = (ctx) => {
     }
     const provider = !limit && end?.status !== 'success' ? quotaLine(end?.error) || quotaLine(failure) : null;
     // an interrupted run has no summary: its time is its events' span, not the time since it started
-    return { stoppedAt: gate?.step || stoppedAt, gate, limit: limit || provider, providerLimit: !!provider, done, spanMs: ts.length ? Math.max(...ts) - Math.min(...ts) : 0 };
+    return { stoppedAt: gate?.step || next || stoppedAt, gate, limit: limit || provider, providerLimit: !!provider, done, spanMs: ts.length ? Math.max(...ts) - Math.min(...ts) : 0 };
   }
 
   const money = (n) => `US$${(Number(n) || 0).toFixed(2)}`;
@@ -260,13 +346,14 @@ module.exports = (ctx) => {
   // its kept-work question (keptWorkQuestion), or null (#112: starting the same issues again would
   // redo that work; resuming that run keeps it).
   function keptWorkForIssues(issues) {
-    // #207: by issue key: a run of the local L-17 kept no work for the platform's #17
-    const keys = new Set((issues || []).filter((i) => i != null && i !== '').map((i) => issueKeyOf(i)).filter(Boolean));
-    if (!keys.size || !ctx.ws) return null;
+    // #207: by issue key: a run of the local L-17 kept no work for the platform's #17; #699: and by
+    // repository (sameWork): a run of another repository's #17 kept no work for this one
+    const wanted = (issues || []).filter((i) => i != null && i !== '' && issueKeyOf(i));
+    if (!wanted.length || !ctx.ws) return null;
     // a run recorded before #207 names its local issue { number, url: '' }: marked first (run-lists.js withLocalIssues)
     const refsOf = (r) => (ctx.withLocalRunIssues ? ctx.withLocalRunIssues(r, r.projectId) : r).issues || [];
     const ended = runs.listRuns(ctx.ws.runs)
-      .filter((r) => r.status !== 'running' && !ctx.runAlive(r.runId) && refsOf(r).some((i) => keys.has(issueKeyOf(i))))
+      .filter((r) => r.status !== 'running' && !ctx.runAlive(r.runId) && refsOf(r).some((i) => wanted.some((w) => sameWork(w, i))))
       .sort((a, b) => String(b.runId).localeCompare(String(a.runId)));
     for (const r of ended) {
       const work = runWorktreeWork(r.runId);
@@ -319,7 +406,7 @@ module.exports = (ctx) => {
   // A paused run (#368) without a step continues where it paused: the step after its last finished
   // turn (the gate it waited at asks again), every step it finished seeded as the run had it (its
   // summary, the steps a resumed run carried included), the gates the owner answered before the pause
-  // kept: it is the same work going on, not a run sent back to a step.
+  // and its vars (#1078) kept: it is the same work going on, not a run sent back to a step.
   // Any other run without a step (#799) resumes at the step it stopped at (resumeSpec's stoppedAt, a
   // decided gate before it refuses as for a chosen step); only a run that ended well, with nowhere it
   // stopped, starts at the first step. Starting over stays the owner's choice of the first step.
@@ -328,10 +415,15 @@ module.exports = (ctx) => {
   // inputs (#799): the inputs that change, over the ones the run recorded, only RESUME_INPUTS the
   // workflow declares. They apply to the new run and its workflow.started records them; the run
   // resumed from is only read.
-  function resumeRun({ runId, step, instruction, mock, confirmGate = null, images = [], inputs = null }, child = null) {
+  // #691 confirmed: the owner confirmed resuming a run already resumed by another, or whose change already landed
+  // (landedWork); without it the owner's channel (ask: true) answers { confirm, title, landed, runId } and starts
+  // nothing, and any other caller (automation) is refused with the same words. The resumed run gets `landed` (the
+  // merge its chain recorded), and ends well at its start when that commit is on the base (run/resume.js landedAlready).
+  function resumeRun({ runId, step, instruction, mock, confirmGate = null, images = [], inputs = null, confirmed, ask }, child = null) {
     const runDir = ctx.runFolder(runId);
-    if (ctx.runIsLive(path.basename(runDir))) throw new Error('The run is still active: wait for it to end (or stop it) before resuming it.');
-    if (ctx.runAlive(path.basename(runDir))) throw new Error(`Run ${path.basename(runDir)} is still running in another process (an app window or a terminal, #7): resume it once it has stopped, or stop it first.`);
+    refuseRunning(path.basename(runDir));
+    const landed = landedGate(path.basename(runDir), confirmed, ask);
+    if (landed.answer) return landed.answer;
     const spec = supervisor.resumeSpec(runDir, step);
     if (!spec.file) throw new Error('The run does not record its workflow file.');
     const wf = loadWorkflow(ctx.projectWorkflowFile(spec.projectId, spec.file));
@@ -351,13 +443,28 @@ module.exports = (ctx) => {
     const steps = pausedAt ? pausedAt.steps : supervisor.withoutGateDecisions(wf, spec.steps);
     if (confirmedGate) steps[gate] = spec.steps[gate];
     const { agentOverrides, sessions, notices } = withChangedInputs(spec, wf, inputs);
-    return ctx.startWorkflowRun({
+    return Promise.resolve(ctx.startWorkflowRun({
       file: spec.file, inputs: { ...spec.inputs, ...(inputs || {}) }, attachments: spec.attachments, mock: spec.mock || mock === true, projectId: spec.projectId, issues: spec.issues, agentOverrides,
+      issueTasks: spec.issueTasks,
       // orchestrator (#97): the resumed run stays on the orchestrator AI the run recorded
-      resume: { runId: spec.runId, orchestrator: spec.orchestrator, fromStep, steps, sessions, sessionAccounts: spec.sessionAccounts, cliTotals: spec.cliTotals, handoffs: spec.handoffs, instruction: instruction || null, images: Array.isArray(images) ? images : [], worktree: spec.worktree, confirmedGate, childRuns: spec.childRuns, lightPath: spec.lightPath, issueContract: spec.issueContract, ...(pausedAt ? { paused: true } : {}) },
+      resume: { runId: spec.runId, orchestrator: spec.orchestrator, fromStep, steps, sessions, sessionAccounts: spec.sessionAccounts, sessionAccountIds: spec.sessionAccountIds, cliTotals: spec.cliTotals, handoffs: spec.handoffs, instruction: instruction || null, images: Array.isArray(images) ? images : [], worktree: spec.worktree, confirmedGate, childRuns: spec.childRuns, lightPath: spec.lightPath, issueContract: spec.issueContract, ...(pausedAt ? { paused: true, vars: spec.vars } : {}), ...landed.seed },
       ...(notices.length ? { notices } : {}),
       ...(child ? { parent: child.parent, onFinished: child.onFinished, notices: child.notices, signal: child.signal, onSlotWait: child.onSlotWait } : {}),
+    })).then((started) => {
+      markContinued(path.basename(runDir), started?.runId);
+      return started;
     });
+  }
+
+  // #789: a paused run just resumed says so (runs.markResumed: its event, its summary `resumed`; any
+  // other run is only read), and the windows hear it as one of its events: the queue no longer lists it.
+  // A failure to write it never stops the run that started.
+  function markContinued(runId, byRunId) {
+    if (!byRunId) return;
+    try {
+      const ev = runs.markResumed(ctx.ws.runs, runId, byRunId);
+      if (ev) ctx.events.emit('run:event', ev);
+    } catch (e) { console.error(`resume: run ${runId} not marked as resumed by ${byRunId}:`, e.message); }
   }
 
   const readSummary = (runDir) => {
@@ -373,9 +480,11 @@ module.exports = (ctx) => {
   // not end paused. The summary, not the step.finished events resumeSpec reads: it carries the
   // engine's visit counters after endOfError uncounted the visit the pause left unfinished, and each
   // step's last output, an on_error one included, exactly as the paused run would have routed it.
+  // #789: a paused run another run already resumed (`resumed`) keeps its resume point: the owner may
+  // confirm resuming it again (#691).
   function pausedStep(runDir) {
     const summary = readSummary(runDir);
-    if (summary?.status !== 'paused' || !summary.paused?.step) return null;
+    if (!PAUSED_ENDS.has(summary?.status) || !summary.paused?.step) return null;
     const steps = Object.fromEntries(Object.entries(summary.steps || {}).filter(([, v]) => v?.visits > 0).map(([id, v]) => [id, { output: v.output ?? null, visits: v.visits }]));
     return { ...summary.paused, steps, turns: nextTurns(summary) };
   }
@@ -384,6 +493,27 @@ module.exports = (ctx) => {
   // (the Oracle, the supervisor and the Night watch are refused).
   function refusePausedResume(runId) {
     if (pausedStep(ctx.runFolder(runId))) throw new Error(`Run ${path.basename(String(runId))} is paused: only the owner resumes a paused run.`);
+  }
+
+  // The run's events as the selector reads them: visits per step, the last step started and the last that
+  // failed, and (#729) the Oracle's latest advice about where to resume (the failure banner's).
+  function resumeEvents(runDir) {
+    const out = { visits: {}, stoppedAt: null, failedStep: null, bannerAdvice: null, failure: '' };
+    for (const ev of supervisor.readEvents(runDir)) {
+      if (ev.type === 'step.started') { out.visits[ev.step_id] = (out.visits[ev.step_id] || 0) + 1; out.stoppedAt = ev.step_id; }
+      if (ev.type === 'step.finished' && ev.error) { out.failedStep = ev.step_id; out.failure = String(ev.error); }
+      if (ev.type === 'oracle.advice' && ev.key === 'banner' && ev.oracleAdvice) out.bannerAdvice = ev.oracleAdvice;
+    }
+    return out;
+  }
+
+  // #729: the banner's advice, re-checked against the steps the selector allows now (a step a gate blocks
+  // is no option); a simulated run with no advice yet gets the simulated Oracle's (no model call)
+  function bannerOracleAdvice({ status, mock, bannerAdvice, failedStep, stoppedAt, suggested, failure, options }) {
+    if (status === 'running') return null;
+    if (bannerAdvice) return normalizeAdvice(bannerAdvice, { options, level: bannerAdvice.level });
+    if (!mock || status !== 'failed' || !(failedStep || stoppedAt)) return null;
+    return simulatedBannerAdvice({ failedStep, stoppedAt, suggested, error: failure, options });
   }
 
   // What the Resume from step… dialog shows: the workflow's steps in order (reached, where the run
@@ -399,13 +529,7 @@ module.exports = (ctx) => {
     if (!spec.file) throw new Error('The run does not record its workflow file.');
     let wf;
     try { wf = loadWorkflow(ctx.projectWorkflowFile(spec.projectId, spec.file)); } catch (e) { throw new Error(`The run's workflow (${spec.file}) cannot be loaded: ${e.message}`); }
-    const visits = {};
-    let stoppedAt = null;
-    let failedStep = null;
-    for (const ev of supervisor.readEvents(runDir)) {
-      if (ev.type === 'step.started') { visits[ev.step_id] = (visits[ev.step_id] || 0) + 1; stoppedAt = ev.step_id; }
-      if (ev.type === 'step.finished' && ev.error) failedStep = ev.step_id;
-    }
+    const { visits, stoppedAt, failedStep, bannerAdvice, failure } = resumeEvents(runDir);
     const status = ctx.runIsLive(id) ? 'running' : runs.readRun(ctx.ws.runs, id)?.status || 'interrupted';
     // a limit that stopped it (#288): the dialog says the resumed run counts it from zero, or (#799,
     // a provider's) that it has to have reset
@@ -427,13 +551,18 @@ module.exports = (ctx) => {
     // where the run stopped, else the nearest allowed step before it; never the first step by default
     const stoppedIdx = steps.findIndex((s) => s.id === stoppedAt);
     const before = stoppedIdx > 0 ? steps.slice(0, stoppedIdx).reverse().find((s) => allowed(s.id))?.id : null;
-    const paused = status === 'paused' ? pausedStep(runDir) : null;
+    const paused = PAUSED_ENDS.has(status) ? pausedStep(runDir) : null;
     const suggested = [paused?.step, spec.stoppedAt, stoppedAt, failedStep, before].find(allowed) || steps.find((s) => !s.blockedBy)?.id || null;
     const wt = spec.worktree;
     const offered = offeredInputs(wf);
+    // #729: the steps the selector lets the owner resume from, the failure banner's options for the Oracle too
+    const allowedSteps = steps.filter((s) => allowed(s.id));
+    const oracleAdvice = bannerOracleAdvice({
+      status, mock: spec.mock, bannerAdvice, failedStep, stoppedAt, suggested, failure, options: allowedSteps,
+    });
     return {
       runId: id, workflow: wf.metadata?.name || spec.file, file: spec.file, status, active: status === 'running', mock: spec.mock,
-      steps, stoppedAt, failedStep, suggested, limit: status === 'running' ? null : limit, providerLimit: status !== 'running' && providerLimit,
+      steps, allowedSteps: allowedSteps.map((s) => s.id), stoppedAt, failedStep, suggested, oracleAdvice, limit: status === 'running' ? null : limit, providerLimit: status !== 'running' && providerLimit,
       worktree: wt ? { dir: wt.dir, branch: wt.branch, exists: fs.existsSync(wt.dir) } : null,
       sessions: Object.keys(spec.sessions), handoffs: Object.keys(spec.handoffs),
       inputs: Object.fromEntries(offered.map((k) => [k, inputInEffect(spec, wf, k)])),

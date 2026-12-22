@@ -30,14 +30,15 @@ const path = require('path');
 const agents = require('../../domains/agents/agents');
 const backlog = require('../../domains/backlog/backlog');
 const DefaultWorkflow = require('@craftorio/shared/default-workflow');
+const IssueModel = require('@craftorio/shared/issue-model');
 const Language = require('@craftorio/shared/language');
 const notifier = require('../../domains/workspace/notifications');
 const productOwner = require('../../domains/po/product-owner');
 const projects = require('../../domains/project/projects');
 const roadmaps = require('../../domains/roadmap/roadmap');
 const runs = require('../../domains/run/runs');
+const { readOnce } = require('../../engine/read-once');
 const simulation = require('../../engine/simulation');
-const usage = require('../../domains/usage/usage');
 const workspace = require('../../domains/workspace/workspace');
 const { resolveCommand } = require('../../engine/providers');
 const { withRepositoryLanguage } = require('../../domains/project/project-manifest');
@@ -112,22 +113,26 @@ module.exports = (ctx) => {
   const repoSettings = (p) => withRepositoryLanguage(workspace.readSettings(ctx.ws), p?.folder);
   // What any Product Owner turn runs with: its agent, the project's folder, the skills and its budget (no backlog needed).
   const agentOptions = (id, simulated, settings = workspace.readSettings(ctx.ws)) => {
-    const folder = projects.readProject(ctx.ws.projects, id)?.folder;
+    const p = projects.readProject(ctx.ws.projects, id);
+    const folder = p?.folder;
+    const agent = agents.readAgent(ctx.ws.agents, agents.PRODUCT_OWNER_ID);
     return {
       backlogDir: ctx.ws.backlog,
       projectId: id,
       folder,
-      agent: agents.readAgent(ctx.ws.agents, agents.PRODUCT_OWNER_ID),
+      agent: { ...agent, issueModel: IssueModel.chosen(p, agent) }, // #885: the project's issue writing model first
       skillsDirs: [ctx.ws.skills, ctx.BUNDLED_SKILLS_DIR],
       resolveCommand,
       // its own past calls and the Oracle's are in no run: extraRuns adds them to what the runs used this month
-      budget: simulated ? null : usage.budgetBaseline({ runsDir: ctx.ws.runs, settings, extraRuns: ctx.agentUsageRuns() }),
+      budget: simulated ? null : () => ctx.monthBudget({ settings }),
       // #327, #328: the turn's [Language] line, the simulated draft's headings; #420: the repository's language
       language: withRepositoryLanguage(settings, folder)?.language,
     };
   };
   // What every question to the Product Owner reads: the synced backlog, the runs, the workflows, its agent and budget.
-  const askOptions = (id, simulated, chosen = null) => {
+  // #975: the runs, the workflows and the project's run defaults read once for all of it (engine/read-once.js)
+  const askOptions = (id, simulated, chosen = null) => readOnce(() => optionsOf(id, simulated, chosen));
+  const optionsOf = (id, simulated, chosen) => {
     const p = projects.readProject(ctx.ws.projects, id);
     const data = ctx.withIssueRuns(backlog.projectBacklog(ctx.ws.backlog, p)); // #35: or the local backlog
     if (!data) throw new Error('Sync the backlog first: the Product Owner reads the synced issues.');
@@ -288,9 +293,18 @@ module.exports = (ctx) => {
         const id = project(projectId);
         const p = projects.readProject(ctx.ws.projects, id);
         const simulated = !!mock || simulation.simulationOnly();
-        const base = askOptions(id, simulated, workflow);
-        // #180: its progress is pushed on chat:progress; chat:cancel ('po', id) stops it
+        // #180: its progress is pushed on chat:progress; chat:cancel ('po', id) stops it, from the call on
         const turn = ctx.chatTurns.start('po', id);
+        let base;
+        try {
+          // #975: the first question of a process parses every workflow: on its own, before the backlog and the runs
+          productOwnerWorkflows(ctx, p, workflow);
+          await new Promise((resolve) => setImmediate(resolve));
+          base = askOptions(id, simulated, workflow);
+        } catch (e) {
+          turn.end('failed');
+          throw e;
+        }
         let out;
         try {
           out = await productOwner.ask({

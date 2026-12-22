@@ -3,17 +3,18 @@
 // runStep, gate, review, mockups), its plan's issues and Roadmap place (issues, roadmap), its build run (build), its PR
 // (pr) and its release (release, nextRelease). Read by the Documents cards (fronts/plan/views/docs/docs-list.js).
 // - itemState(item) → { state, stages, waitsForOwner, filter, actions }:
-//   state: intent-writing | spec-writing | plan-writing | draft-ready | in-review | draft-reviewed (#366: the edit gate
+//   state: interview | intent-writing | spec-writing | plan-writing | draft-ready | in-review | draft-reviewed (#366: the edit gate
 //   after the review, gate.signoff; draft-ready / sent-back there are a run started before #366) | awaiting-accept | sent-back |
 //   spec-signoff | intent-accepted | spec-signed-off | plan-ready | plan-accepted | plan-on-roadmap | building | run-gate | pr-waiting |
-//   failed | on-main | shipped | stopped | built (in test) | done; null when the data cannot tell (never guessed: a build or a run
+//   failed | on-main | shipped | stopped | paused (#859) | built (in test) | done; null when the data cannot tell (never guessed: a build or a run
 //   whose status is not given, an item on the Roadmap with no build yet);
 //   stages: { intent, spec, plan, build, shipped }, each { status: done | running | waiting | failed | skipped |
 //   pending, key?: the sub-line's word (docs.sub_<key>), sub?: its data (an issue count, `2/4` steps, `#12`, a version) };
-//   waitsForOwner: the next step is the owner's (filter `you`); filter: you | running | done | stopped | null;
+//   waitsForOwner: the next step is the owner's (filter `you`); filter: you | running | done | stopped | paused | null;
 //   actions: the state's action ids, the primary first (the renderer names them, docs.action_<id>); #369 a card whose
 //   next step is a document's (a draft at its edit gate, a signed-off spec, an accepted plan) only opens it.
-// - filterCounts(items) → { all, you, running, done, stopped } (an item of unknown state counts in `all` only).
+// - gateStop(stepId) → interview | review | sign | issues | gate: where a write-doc run stopped, by its gate (#741).
+// - filterCounts(items) → { all, you, running, done, stopped, paused } (an item of unknown state counts in `all` only).
 // - isAcceptedStatus(doc, status), epicClosed(item), isDone(item): the one rule of "past its gate" and "done" (#12,
 //   #263), read by the cards' Done badge and order and the editor's primary action (docs-list.js, docs-primary.js).
 // Merged into DocModel (doc-model.js), which hands itself in with withModel(DocModel); ACCEPTED and issueRef are read
@@ -23,7 +24,7 @@
 
   const STAGES = ['intent', 'spec', 'plan', 'build', 'shipped'];
   const DOCS = ['intent', 'spec', 'plan'];
-  const FILTERS = ['you', 'running', 'done', 'stopped'];
+  const FILTERS = ['you', 'running', 'done', 'stopped', 'paused'];
   let bound = null; // DocModel, handed in by withModel
   const model = () => bound || root.DocModel;
 
@@ -85,17 +86,20 @@
     if (!it.runId || at < 0 || !it.runStatus) return undefined;
     const doc = it.runDoc;
     if (it.runStatus === 'stopped') return result('stopped', track(it, at, stage('waiting', 'stopped')), 'stopped', ['resume', 'archive']);
+    // #859 paused by the owner (#368): its own state and filter, Resume first (the run screen continues it)
+    if (it.runStatus === 'paused') return result('paused', track(it, at, stage('waiting', 'paused')), 'paused', ['resume']);
     if (it.runStatus === 'running') {
-      if (it.runStep === 'review') return result('in-review', track(it, at, stage('running', 'in_review')), 'running', ['view-draft']);
+      if (['review', 'automatic_review', 'automatic_apply'].includes(it.runStep)) return result('in-review', track(it, at, stage('running', 'in_review')), 'running', ['view-progress']);
       return result(`${doc}-writing`, track(it, at, stage('running', 'writing')), 'running', ['view-progress']);
     }
     if (it.runStatus !== 'waiting') return undefined;
     const gate = it.gate?.step || it.runStep;
+    if (gate === 'interview_answers') return result('interview', track(it, at, stage('waiting', 'interview')), 'you', ['open-intent']);
     if (gate === 'edit') {
-      // #366 the edit gate opens after the review: the person edits with the notes, then signs off inside the
+      // #366 the edit gate opens after the review: the person reads and edits, then signs off inside the
       // document; #369 the card only opens it
       if (it.gate?.signoff) return result('draft-reviewed', track(it, at, stage('waiting', 'draft_reviewed')), 'you', ['edit', ...(doc === 'spec' && it.mockups > 0 ? ['view-mockup'] : [])]);
-      if (it.review) return result('sent-back', track(it, at, stage('waiting', 'sent_back')), 'you', ['open-notes']);
+      if (it.review) return result('sent-back', track(it, at, stage('waiting', 'sent_back')), 'you', ['edit']);
       // #369 the card opens the draft; Send for review runs inside the document
       return result('draft-ready', track(it, at, stage('waiting', 'draft_ready')), 'you', ['edit']);
     }
@@ -103,6 +107,11 @@
     if (doc === 'spec') return result('spec-signoff', track(it, at, stage('waiting', 'awaiting_signoff')), 'you', ['signoff', 'back', ...(it.mockups > 0 ? ['view-mockup'] : [])]);
     return result('awaiting-accept', track(it, at, stage('waiting', 'awaiting_accept')), 'you', ['accept', 'back-to-edit']);
   }
+
+  // #741 where a write-doc run stopped, by the gate it waits at (the gates fromRun reads, plus the plan's issues):
+  // interview | review | sign | issues, else 'gate'. Read by the sidebar's run queue (engine/service/run-queue.js).
+  const GATE_STOPS = Object.freeze({ interview_answers: 'interview', edit: 'review', approval: 'sign', issues_blocked: 'issues' });
+  const gateStop = (stepId) => (Object.prototype.hasOwnProperty.call(GATE_STOPS, stepId) ? GATE_STOPS[stepId] : 'gate');
 
   // documents only (no run, or a run whose status is not given): what the front matter says
   function fromDocs(it) {
@@ -115,8 +124,8 @@
       const planned = stage('done', 'issues', issues.length);
       if (issues.length && it.roadmap === false) return result('plan-accepted', track(it, 3, stage('waiting', 'off_roadmap'), { plan: planned }), 'you', ['roadmap', 'view-issues']);
       // #331 its issues on the Roadmap, no build known: said as it is (the Roadmap runs them), no filter guessed
-      if (issues.length && it.roadmap === true) return result('plan-on-roadmap', track(it, 3, stage('waiting', 'on_roadmap'), { plan: planned }), null, ['open-roadmap', 'view-issues']);
-      if (issues.length || refOf(it)) return null; // the Roadmap place not said, no build: not guessed
+      if (onRoadmap(it)) return result('plan-on-roadmap', track(it, 3, stage('waiting', 'on_roadmap'), { plan: planned }), null, ['open-roadmap', 'view-issues']);
+      if (issues.length) return null; // the Roadmap place not said, no build: not guessed
       // #369 the card opens the plan; its sign-off (#331) creates the issues inside the document
       return result('plan-ready', track(it, 3, stage('waiting', 'no_issues')), 'you', ['open-plan']);
     }
@@ -133,6 +142,11 @@
     return null;
   }
 
+  // Placement survives later build, PR and release states. The source issue is not a Plan deliverable.
+  function onRoadmap(it) {
+    return Array.isArray(it?.issues) && it.issues.length > 0 && it.roadmap === true;
+  }
+
   function itemState(item) {
     const it = item || {};
     const found = [fromDelivery, fromRun, fromDocs].reduce((s, fn) => (s === undefined ? fn(it) : s), undefined);
@@ -141,7 +155,7 @@
 
   function filterCounts(items) {
     const list = Array.isArray(items) ? items : [];
-    const counts = { all: list.length, you: 0, running: 0, done: 0, stopped: 0 };
+    const counts = { all: list.length, you: 0, running: 0, done: 0, stopped: 0, paused: 0 };
     for (const it of list) {
       const f = itemState(it).filter;
       if (FILTERS.includes(f)) counts[f] += 1;
@@ -155,9 +169,11 @@
     return {
       epicClosed,
       filterCounts,
+      gateStop,
       isAcceptedStatus,
       isDone,
       itemState,
+      onRoadmap,
     };
   }
 

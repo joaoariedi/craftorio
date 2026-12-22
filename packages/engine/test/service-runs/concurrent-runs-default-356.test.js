@@ -31,10 +31,11 @@ function freshCtx(t, hw = machine(8, 16)) {
   const ws = setupWorkspace(dir, { persist: false });
   const ctx = { ws, events: new EventEmitter() };
   Object.assign(ctx, require('../../service/areas/runs')(ctx));
-  // the spec of "Resumo do mês" being written: a real write-doc run holding a slot
+  // the mockup of "Resumo do mês" being generated: a real code run holding a slot (#741: a write-doc run no
+  // longer holds one, document runs have their own limit; document-runs-slots.test.js)
   ctx.active.set(SPEC_RUN, {
     runId: SPEC_RUN, projectId: 'craftorio-demo', mock: false, status: 'running', approvals: new Map(), prMonitor: null,
-    wf: { metadata: { name: 'write-doc' } }, file: path.join(ws.workflows, 'write-doc.yaml'),
+    wf: { metadata: { name: 'mockup-generate' } }, file: path.join(ws.workflows, 'mockup-generate.yaml'),
     inputs: { kind: 'spec', title: 'Resumo do mês' }, title: 'Resumo do mês',
     pendingGates: () => [], displayNames: () => ({ steps: {} }), stop: () => {},
   });
@@ -55,7 +56,7 @@ test('#356 a workspace saved before keeps its setting: off when it saved none, o
   assert.equal(workspace.readSettings(ctx.ws).concurrentRuns.enabled, true);
 });
 
-test('#356 a fresh workspace starts a mockup designer run while a write-doc run is active', (t) => {
+test('#356 a fresh workspace starts a mockup designer run while another run is active', (t) => {
   const ctx = freshCtx(t);
   assert.equal(machineProfile.proposeLimits(machineProfile.readMachine()).concurrentRuns, 2);
   assert.equal(ctx.slotProblem({ mock: false, projectId: 'craftorio-demo' }), '');
@@ -65,11 +66,11 @@ test('#356 a fresh workspace starts a mockup designer run while a write-doc run 
 // the second run and names the run in the way and where to raise the limit
 test('#356 a fresh workspace on a machine sized to one run refuses the second, naming the run in the way', (t) => {
   const ctx = freshCtx(t, machine(4, 16));
-  assert.match(ctx.slotProblem({ mock: false, projectId: 'craftorio-demo' }), /^1 of 1 runs in progress \(write-doc "Resumo do mês"\).*Settings › Execution/);
+  assert.match(ctx.slotProblem({ mock: false, projectId: 'craftorio-demo' }), /^1 of 1 runs in progress \(mockup-generate "Resumo do mês"\).*Settings › Execution/);
 });
 
 test('#356 when the limit refuses a run, the refusal names the run in the way', (t) => {
   const ctx = freshCtx(t);
   workspace.writeSettings(ctx.ws, { concurrentRuns: { enabled: false, max: 2, perProject: null, countSimulations: false } });
-  assert.match(ctx.slotProblem({ mock: false, projectId: 'craftorio-demo' }), /write-doc|Resumo do mês/);
+  assert.match(ctx.slotProblem({ mock: false, projectId: 'craftorio-demo' }), /mockup-generate|Resumo do mês/);
 });

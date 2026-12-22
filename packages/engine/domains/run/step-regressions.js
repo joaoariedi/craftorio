@@ -92,7 +92,8 @@ function stepRegressions(runs, { issues = [], prices = {}, thresholds = {}, flag
   const groups = new Map();
   const real = (runs || [])
     .filter((r) => r && r.status === 'success' && r.finishedAt && !isMockRun(r))
-    .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+    .sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt) ||
+      String(b.runId).localeCompare(String(a.runId)));
   for (const run of real) {
     const workflow = fileOf(run.file);
     for (const s of samplesOf(run, byNumber, prices)) {

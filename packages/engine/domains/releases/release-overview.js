@@ -10,7 +10,7 @@
 //   flowOf(project)        the project's release flow, from its release workflow's variant (the wizard's
 //                          choice, onboarding-model.js CHOICES.release): milestone (default) | per_merge |
 //                          train | rc_stable
-//   issueFacts(issue)      an issue's kind, area, complexity and impact, from its labels
+//   issueFacts(issue)      an issue's kind, area, complexity and impact, from its labels (#686: and its type)
 //   bumpVersion(last, bump) the version after `last` for a patch | minor | major ('' when not a version)
 //   durationText(ms)       a compact duration: "45min", "4h 16min", "3d 2h" (null when not a number)
 //   codeStatsOf({ count, stat, dirs })  git's rev-list --count, diff --shortstat and diff --dirstat outputs as
@@ -29,6 +29,7 @@ const {
   isBreaking,
   suggestVersion,
 } = require('@craftorio/shared/release-version');
+const { issueTypeOf } = require('@craftorio/shared/issue-types');
 const { isRelease } = require('@craftorio/shared/roadmap-model');
 const { labelValue, names } = require('../../engine/issue-labels');
 
@@ -41,13 +42,15 @@ const flowOf = (project) => FLOW_OF[(project?.workflows || []).find((w) => w?.na
 const numberOrNull = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v) : null);
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
-/** An issue's kind (breaking | security | enhancement | bug | other), area, complexity and impact, from its labels. */
+/** An issue's kind (breaking | security | enhancement | bug | other), area, complexity and impact, from its labels;
+ * #686 its type (a `type:feat` / `type:fix` label, as a commit's type gives it to an unsynced backlog's issue) too. */
 function issueFacts(issue) {
   const list = names(issue);
+  const type = issueTypeOf(issue);
   const kind = list.some(isBreaking) ? 'breaking'
     : list.includes('security') ? 'security'
-      : list.includes('enhancement') ? 'enhancement'
-        : list.includes('bug') ? 'bug' : 'other';
+      : list.includes('enhancement') || type === 'feat' ? 'enhancement'
+        : list.includes('bug') || type === 'fix' ? 'bug' : 'other';
   return { kind, area: labelValue(list, 'area:'), complexity: numberOrNull(labelValue(list, 'complexity:')), impact: numberOrNull(labelValue(list, 'impact:')) };
 }
 
@@ -238,8 +241,13 @@ function sinceLastKpi(last, now) {
 
 function queueKpis(next) {
   const issues = next?.issues.length || 0;
+  // #613: a two-branch project counts what goes up (the work branch's commits production lacks, the issues they close)
+  const up = next?.goesUp;
+  const queued = up
+    ? { id: 'queued', value: up.issues.length, unit: 'issues', hint: 'queued_hint_goes_up', hintParams: { count: up.commits } }
+    : { id: 'queued', value: issues, unit: 'issues', hint: 'queued_hint', hintParams: { count: next?.commits || 0 } };
   return [
-    { id: 'queued', value: issues, unit: 'issues', hint: 'queued_hint', hintParams: { count: next?.commits || 0 } },
+    queued,
     { id: 'cost', value: next?.cost || 0, unit: 'usd', hint: 'cost_hint', hintParams: { perIssue: issues ? round2(next.cost / issues) : 0, count: next?.runs.length || 0 } },
   ];
 }
@@ -301,14 +309,33 @@ function flowsOf({ list, roadmap, next, shipped, now }) {
   };
 }
 
+// The next release's facts beyond its issues: nothing to release, its version, intent, base and what goes up (#613)
+/** @param {any} next @param {{ list: any, latest: any, ahead: number | null, intent: any, base: string | null, goesUp: any, mode?: any }} o */
+function decorateNext(next, { list, latest, ahead, intent, base, goesUp, mode = null }) {
+  // nothing since the last release (no commit since its tag, no issue, no release run): the screen says so and
+  // offers no release to start (owner, 2026-12-04)
+  if (latest && ahead === 0 && !next.issues.length && !list?.run) next.nothing = { version: latest.version, tag: latest.tag, date: latest.date };
+  // the last version as it was recorded (a leading "v" kept for the suggestion)
+  next.version = versionOf(next, String(latest?.name || ''), list.next?.version || list.line?.name || '', intent);
+  // #280: the same intent for the screen's Suggest version button (release-name.js suggest)
+  next.intent = { commits: intent?.commits || [], changesets: intent?.changesets || [] };
+  next.base = base;
+  // #687: the mode the release will run in (the project's runs' mode), said before Run checks
+  if (mode?.mode) next.mode = { mode: mode.mode, source: mode.source || null };
+  if (goesUp) next.goesUp = { commits: (goesUp.commits || []).length, issues: (goesUp.issues || []).map((/** @type {any} */ i) => Number(i.number ?? i)) };
+}
+
 /**
  * What the redesigned Releases screen draws (fronts/build/views/releases/releases.js).
  * ahead: the commits on the base since the newest shipped tag (readCommitsSinceTag), null when unknown.
  * intent (#280): { commits, changesets } since that tag (releases.js intentSince), read by the version suggestion.
  * base (#500): the branch the release starts from (the project's default branch), shown before Run checks.
- * @param {{ list?: any, project?: any, roadmap?: any, code?: Record<string, any>, now?: number, ahead?: number | null, intent?: { commits?: any[], changesets?: any[] } | null, base?: string | null }} [o]
+ * goesUp (#613): { commits: [{ sha, subject }], issues: [{ number, title }] }, what a two-branch project's next version
+ * takes to production (release-production.js whatGoesUp); the queue counts it, also before the first version.
+ * mode (#687): { mode: local | remote | fork, source }, the mode the release run takes (the project's runs'), next.mode.
+ * @param {{ list?: any, project?: any, roadmap?: any, code?: Record<string, any>, now?: number, ahead?: number | null, intent?: { commits?: any[], changesets?: any[] } | null, base?: string | null, goesUp?: { commits?: any[], issues?: any[] } | null, mode?: { mode: string, source?: string } | null }} [o]
  */
-function buildOverview({ list, project = null, roadmap = null, code = {}, now = Date.now(), ahead = null, intent = null, base = null } = {}) {
+function buildOverview({ list, project = null, roadmap = null, code = {}, now = Date.now(), ahead = null, intent = null, base = null, goesUp = null, mode = null } = {}) {
   // every release, newest first; the main product's ones (#46) make the latest, the indicators and the flows
   const all = (list?.releases || []).map((r) => releaseOf(r, code));
   // #274: a pre-release (v2.0.0-beta.1, v0.3.0-build.69) is never the latest while a stable release exists
@@ -317,14 +344,7 @@ function buildOverview({ list, project = null, roadmap = null, code = {}, now = 
   const shipped = stables.length ? stables : mains;
   if (shipped[0]) shipped[0].latest = true;
   const next = list ? nextOf(list) : null;
-  // the last version as it was recorded (a leading "v" kept for the suggestion)
-  // nothing since the last release (no commit since its tag, no issue, no release run): the screen says so and
-  // offers no release to start (owner, 2026-12-04)
-  if (next && shipped[0] && ahead === 0 && !next.issues.length && !list?.run) next.nothing = { version: shipped[0].version, tag: shipped[0].tag, date: shipped[0].date };
-  if (next) next.version = versionOf(next, String(shipped[0]?.name || ''), list.next?.version || list.line?.name || '', intent);
-  // #280: the same intent for the screen's Suggest version button (release-name.js suggest)
-  if (next) next.intent = { commits: intent?.commits || [], changesets: intent?.changesets || [] };
-  if (next) next.base = base;
+  if (next) decorateNext(next, { list, latest: shipped[0], ahead, intent, base, goesUp, mode });
   return {
     projectId: list?.projectId || null,
     flow: flowOf(project),

@@ -47,6 +47,8 @@ const DesignKitEntry = {
   showToast,
   /** An ISO date's local time, in the workspace's time zone (#273). */
   timeOf,
+  /** Calls `fn` once, when the dock tab's process exits or the tab is closed (#920). */
+  followTabEnd,
   /** The locale numbers, costs and dates are shown in: the interface language's, English stays en-US (#329). */
   uiLocale,
 };

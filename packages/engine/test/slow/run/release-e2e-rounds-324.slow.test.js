@@ -133,10 +133,11 @@ test('release (mock): an E2E command that cannot be filtered runs the whole suit
 });
 
 test('release (mock): an empty E2E command runs npm run test:e2e, focused on the failed files in round 2 (#735, #760)', { timeout: 120000 }, async (t) => {
-  const { started, outputs } = await runRelease(t, { inputs: { e2e_command: '' }, mockSequences: { suite: { unit: ['pass'], e2e: ['fail', 'pass'] } } });
+  // #580: e2e_lanes is `default` unless the Releases screen finds scripts/e2e.js; `all` gives it every lane
+  const { started, outputs } = await runRelease(t, { inputs: { e2e_command: '', e2e_lanes: 'all' }, mockSequences: { suite: { unit: ['pass'], e2e: ['fail', 'pass'] } } });
   const e2e = outputs('e2e');
   assert.equal(e2e.length, 2, `two E2E rounds (steps: ${started.join(', ')})`);
-  // #218: every lane at release (e2e_lanes all by default)
+  // #218: every lane at release (e2e_lanes all)
   assert.equal(e2e[0].command, 'npm run test:e2e -- --all-lanes', 'round 1 runs the default E2E command');
   assert.ok(e2e[1].affected, 'round 2 records its focused run');
   assert.match(String(e2e[1].affected.command || ''), /^npm run test:e2e -- /, 'the focused run passes the failed files to the default command');

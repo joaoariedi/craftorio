@@ -37,9 +37,6 @@ const FINAL_STATUS = /Ready|Not signed in|Not installed/;
 
 const section = (page) => page.getByTestId('settings-clis').filter({ visible: true });
 const cliRow = (page, name) => section(page).getByTestId(`setup-cli-${cliId(name)}`);
-const wizard = (page) => page.getByTestId('project-wizard');
-const cliWarning = (page) => wizard(page).getByTestId('wizard-cli-warning');
-
 Given('the app is open on a machine without the {string}', async ({ e2e }, name) => {
   await e2e.open({ env: { CRAFTORIO_E2E_CLI_MISSING: cliId(name) } });
 });
@@ -93,34 +90,6 @@ Then('Agents & CLIs shows no setup stepper and no Next or Skip', async ({ e2e })
   await expect(section(page).locator('[data-testid^="setup-step-"]')).toHaveCount(0);
   await expect(section(page).locator('[aria-current="step"]')).toHaveCount(0);
   await expect(section(page).getByRole('button', { name: /^\s*(Next|Skip)\s*$/ })).toHaveCount(0);
-});
-
-Then('the wizard warns that {string} is not installed', async ({ e2e }, cli) => {
-  const warning = cliWarning(e2e.window);
-  await expect(warning).toHaveAttribute('data-error', 'cli-missing', { timeout: CHECK_TIMEOUT });
-  await expect(warning).toContainText(cli);
-  await expect(warning.getByRole('button', { name: 'Open Setup', exact: true })).toBeVisible();
-});
-
-When("I open the Setup from the wizard's CLI warning", async ({ e2e }) => {
-  await cliWarning(e2e.window).getByRole('button', { name: 'Open Setup', exact: true }).click();
-});
-
-Then('Agents & CLIs is open with the {string} row highlighted', async ({ e2e }, name) => {
-  const page = e2e.window;
-  await expect(section(page)).toBeVisible({ timeout: LOAD_TIMEOUT });
-  const row = cliRow(page, name);
-  await expect(row).toBeVisible();
-  await expect(row).toHaveAttribute('data-highlight');
-  await expect(row).toBeInViewport();
-  // only that one
-  await expect(section(page).locator('[data-testid^="setup-cli-"][data-highlight]')).toHaveCount(1);
-});
-
-When('I close Agents & CLIs', async ({ e2e }) => {
-  const page = e2e.window;
-  await section(page).getByTestId('settings-clis-close').click();
-  await expect(page.getByTestId('settings-clis').filter({ visible: true })).toHaveCount(0);
 });
 
 // a confirm, if Install asks one, is accepted (a native one or the app's confirm dialog)

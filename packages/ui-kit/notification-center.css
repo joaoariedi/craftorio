@@ -1,10 +1,14 @@
-/* Notification center (notification-center.js): the panel opened by the header's bell (#254). */
+/* Notification center (notification-center.js): the history opened inside Oracle Updates. */
 .notification-center {
   /* under the bell, at the header's right (.notif-wrap), like the usage popover */
   position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; width: 380px; max-width: calc(100vw - 24px); max-height: min(70vh, 560px);
   display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border);
   border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
 }
+.oracle-news-notifications .notification-center {
+  position: static; width: 100%; max-height: min(48vh, 420px); margin-top: 8px; box-shadow: none;
+}
+.oracle-news-notifications { margin-block-end: 8px; }
 .nc-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .nc-head b { margin-right: auto; }
 .nc-list { overflow-y: auto; padding: 4px; }
@@ -22,3 +26,25 @@
 .nc-key { font-family: var(--mono); color: var(--text); }
 .nc-dest { color: var(--accent); }
 .nc-body { color: var(--muted); font-size: 12px; white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+
+/* Oracle updates below the existing run list. */
+.nav-oracle-hub { position: relative; flex: none; border-top: 1px solid var(--border); }
+.nav-oracle-hub button {
+  display: flex; align-items: center; gap: 8px; padding: 8px; border: 0;
+  background: none; color: var(--text); cursor: pointer; font: inherit;
+}
+.nav-oracle-hub button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.nav-oracle-hub .nav-oracle-trigger {
+  height: 52px; width: 100%; padding: 0 14px; gap: 10px; font-size: 14px; font-weight: 600;
+}
+.nav-oracle-hub button:hover, .nav-oracle-trigger[aria-expanded="true"] { background: var(--panel-2); }
+.nav-oracle-hub .ui-icon { width: 16px; height: 16px; color: var(--muted); flex: none; }
+.nav-oracle-avatar, .nav-oracle-avatar svg { display: block; width: 24px; height: 24px; }
+.nav-oracle-trigger > svg { margin-left: auto; }
+.nav-oracle-trigger[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.nav-oracle-total { margin-left: auto; min-width: 21px; padding: 0 6px; text-align: center; line-height: 18px; border-radius: 6px; color: var(--text); background: var(--border); font-size: 12px; }
+.nav-oracle-total + svg { margin-left: 0; }
+
+.shell:not(.menu-collapsed) .rail-oracle, .rail-oracle strong:empty, .nav-oracle-total:empty { display: none; }
+.rail-oracle strong { position: absolute; top: 2px; right: 6px; padding: 0 5px; font-size: 11px; border-radius: var(--radius); background: var(--border); color: var(--accent); }
+.nav-oracle-trigger[aria-expanded="true"] { color: var(--accent); }

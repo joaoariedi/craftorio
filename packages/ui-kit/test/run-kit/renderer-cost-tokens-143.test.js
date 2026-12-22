@@ -12,7 +12,6 @@
 //   figure input + output (cache left out); with dollars it reads as today (US$, "unknown" #117, partial).
 // - the run's open row has a per-model detail, data-testid="cost-by-model" (its text, or a title inside
 //   it): each model with its tokens and its US$ beside when known, and the cache tokens apart.
-// - Home's cost (data-testid="home-cost-24h", homeLast24Html) follows the setting too.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -82,6 +81,7 @@ test('#143 run list: by default a run\'s cost reads in tokens, input + output, c
   const cost = partText(html, 'run-list-cost');
   assert.match(cost, FIGURE);
   assert.doesNotMatch(cost, /\$/);
+  assert.match(partText(html, 'run-price'), /\$0\.93/, 'known US$ sits separately from the token figure');
   assert.doesNotMatch(cost, WITH_CACHE);
   assert.match(partText(html, 'run-total-cost'), FIGURE, 'the sessions\' total too');
 });
@@ -118,15 +118,12 @@ test('#143 the setting applies at once: the next draw of the same page reads in 
   assert.match(partText(rowHtml(page, row), 'run-list-cost'), /\$0\.93/);
 });
 
-test('#143 Home: the last 24 hours\' cost reads in tokens by default, in US$ with Dollars', async (t) => {
-  const row = listedRun(t);
-  const home = async (settings) => {
-    const page = await pageWith(settings);
-    page.sandbox.__d = { runs: [row] };
-    return partText(String(page.run('homeLast24Html(__d)')), 'home-cost-24h');
-  };
-  const tokens = await home({});
-  assert.match(tokens, FIGURE);
-  assert.doesNotMatch(tokens, /\$/);
-  assert.match(await home({ costUnit: 'dollars' }), /\$0\.93/);
+test('#820 run list: the row\'s and its sessions\' token columns show the Run screen\'s total, the cache left out', async (t) => {
+  const page = await pageWith({ costUnit: 'dollars' });
+  const html = rowHtml(page, listedRun(t));
+  const meta = [...html.matchAll(/<span class="pr-meta"><label>tokens<\/label>([^<]*)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual(meta.map((x) => /^1[.,]2M$/.test(x)), [true], `the row reads 1.2M: ${meta}`);
+  const total = findEl(html, (e) => e.name === 'tr' && /pr-total/.test(e.attrs.class || ''));
+  assert.match(visibleText(total.inner), /1[.,]2M/);
+  assert.doesNotMatch(visibleText(html), WITH_CACHE);
 });

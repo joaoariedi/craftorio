@@ -257,48 +257,15 @@ test('#216 the CLI prints the totals and writes the inventory as JSON', () => {
   assert.deepEqual(written.totals, { scenarios: 4, featureFiles: 2, stepDefinitions: 9, usedByOne: 3, unused: 1 });
 });
 
-// The repository's own map: the suites nobody split, plus the sub-suites of the five #221 split and
-// the three #223 split to stay at 25 scenarios (entries with `parent`, test/e2e-subsuites-221.test.js)
-const UNSPLIT_IDS = [
-  'ai/night-watch', 'analyser/reports-and-analyses',
-  'analyser/security', 'build/artifacts', 'build/product-owner',
-  'build/projects', 'build/releases', 'build/run-pull-requests',
-  'build/runs-list', 'plan/discovery', 'plan/documents', 'plan/inbox', 'plan/mockups',
-  'shell/exploratory', 'shell/language', 'shell/setup-and-clis', 'shell/shell-and-home',
-];
-const SPLIT_IDS = [
-  'ai/agents-and-oracle', 'analyser/city-and-quality', 'build/backlog', 'build/project-wizard',
-  'build/roadmap', 'build/run', 'build/workflows', 'shell/settings',
-];
-// the 23 sub-suites of #221 and the 6 of #223, fixed so that a sub-suite added, renamed or dropped is
-// a deliberate change
-const SUB_IDS = [
-  'ai/agents-and-oracle-agents', 'ai/agents-and-oracle-oracle',
-  'analyser/city-and-quality-city', 'analyser/city-and-quality-quality', 'analyser/city-and-quality-ways-of-working',
-  'build/backlog-board', 'build/backlog-local',
-  'build/project-wizard-analysis', 'build/project-wizard-new-project', 'build/project-wizard-next-steps',
-  'build/project-wizard-review', 'build/project-wizard-sources', 'build/project-wizard-workflows',
-  'build/roadmap-board', 'build/roadmap-findings', 'build/roadmap-items',
-  'build/roadmap-releases', 'build/roadmap-stage-actions', 'build/roadmap-states',
-  'build/run-3d', 'build/run-chat', 'build/run-gates', 'build/run-start',
-  'build/workflows-project', 'build/workflows-repository',
-  'shell/settings-agents', 'shell/settings-connection', 'shell/settings-execution', 'shell/settings-general',
-];
+// The repository's own map is e2e-suites.json: the list of suite ids is derived from it, never kept by hand (#661,
+// the `e2e-suite-rule` rule of npm run check keeps each suite's folder and tags)
 const readSuites = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'e2e-suites.json'), 'utf8')).suites;
-const SUITE_IDS = [...UNSPLIT_IDS, ...SUB_IDS].sort();
+const SUITE_IDS = readSuites().map((s) => `${s.front}/${s.suite}`).sort();
 
-test('#216 e2e-suites.json has the screen suites (the five large ones split in sub-suites, #221) and the exploratory suite (#222), each with its source globs', () => {
-  const suites = readSuites();
-  const subs = suites.filter((s) => s.parent).map((s) => `${s.front}/${s.suite}`).sort();
-  assert.deepEqual(subs, SUB_IDS, 'the sub-suites of the five large suites (#221)');
-  for (const s of suites.filter((x) => x.parent)) {
-    assert.equal(SPLIT_IDS.includes(`${s.front}/${s.parent}`), true, `${s.front}/${s.suite}: parent "${s.parent}" is one of the five split suites`);
-  }
-  assert.deepEqual(suites.map((s) => `${s.front}/${s.suite}`).sort(), SUITE_IDS);
-  for (const s of suites) {
+test('#216 every suite of e2e-suites.json has source globs', () => {
+  for (const s of readSuites()) {
     assert.ok(Array.isArray(s.sources) && s.sources.length > 0, `${s.front}/${s.suite} has source globs`);
   }
-  // #217: a suite's feature files are those of its folder (test/e2e-screen-suites-217.test.js)
 });
 
 test('#216 every feature file of the repository has a suite', () => {
@@ -307,7 +274,8 @@ test('#216 every feature file of the repository has a suite', () => {
   assert.deepEqual(inv.loadErrors.map((e) => `${e.file}: ${e.message}`), [], 'every step file loads');
   assert.deepEqual(inv.unmatchedSources.map((u) => `${u.suite}: ${u.glob}`), [], 'every source glob matches a source file');
   assert.ok(inv.totals.scenarios > 0 && inv.totals.stepDefinitions > 0);
-  assert.deepEqual([...new Set(inv.scenarios.map((s) => s.suite))].sort(), SUITE_IDS);
+  const known = new Set(SUITE_IDS);
+  assert.deepEqual([...new Set(inv.scenarios.map((s) => s.suite))].filter((id) => !known.has(id)), [], 'a scenario in a suite e2e-suites.json does not list');
 });
 
 test('#216 npm run e2e:inventory runs the script and the doc explains the suites', () => {

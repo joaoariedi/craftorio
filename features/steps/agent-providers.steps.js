@@ -155,7 +155,9 @@ Then('the run chat ends with the failure {string}', async ({ e2e }, message) => 
   const note = visibleTestId(e2e.window, 'run-chat-finished').first();
   await expect(note).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect(note).toContainText(/Failed/);
-  await expect(note).toContainText(message);
+  const alert = e2e.window.getByRole('alert').filter({ has: e2e.window.getByTestId('run-fail-where') });
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText(message);
 });
 
 // ---- the run's agents table (Workflows › Runs, the expanded row) --------------------------------------

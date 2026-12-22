@@ -29,6 +29,7 @@ const projects = require('@craftorio/engine/domains/project/projects');
 const { withProjectParams } = require('@craftorio/engine/service/seed-runs');
 const simulation = require('@craftorio/engine/engine/simulation');
 const TimeZone = require('@craftorio/engine/domains/analytics/time-zone');
+const { timedAs } = require('@craftorio/engine/engine/blocking');
 
 const FIX_WORKFLOW = 'fix.yaml';
 const POLL_MS = 5 * 60 * 1000;
@@ -67,7 +68,7 @@ module.exports = (ctx) => {
   let timer = null;
   function watchMonitor() {
     if (timer) return;
-    timer = setInterval(() => { pollAll().catch((e) => console.error('monitor poll:', e.message)); }, POLL_MS);
+    timer = setInterval(timedAs('monitor poll', () => { pollAll().catch((e) => console.error('monitor poll:', e.message)); }), POLL_MS);
     timer.unref?.();
   }
   function stopMonitorWatch() {

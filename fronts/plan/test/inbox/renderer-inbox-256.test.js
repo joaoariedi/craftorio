@@ -47,15 +47,14 @@ async function inbox(api = {}) {
 // all the markup the page's elements hold
 const allMarkup = (app) => [...app.elements.values(), ...app.created].map((e) => e.innerHTML || '').join('\n');
 
-test('the menu has Inbox as the first entry of Plan & Design', () => {
+test('the menu has Inbox as the first entry of Plan (#622)', () => {
   const app = loadApp();
   const entries = navEntries(app.defs);
   const entry = entries.find((e) => text(e.label) === 'Inbox');
   assert.ok(entry, 'no Inbox menu entry');
   assert.equal(entry.id, 'inbox');
-  assert.equal(entry.group, 'plan');
-  const plan = navGroups().navLayout(entries).find((b) => b.group === 'plan');
-  assert.equal(text(plan.items[0].label), 'Inbox');
+  assert.equal(entry.area, 'plan');
+  assert.equal(navGroups().AREAS.find((a) => a.id === 'plan').items[0].view, 'inbox');
 });
 
 test('opening the Inbox lists the header project\'s Inbox cards newest first with author, age and attachment count', async () => {

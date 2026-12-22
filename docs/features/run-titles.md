@@ -20,15 +20,15 @@ order: 600
   `gh pr view` / `glab mr view` (no model call): every minute and on run events for the runs in
   progress, when a list shows them for finished runs (cached 5 minutes; merged and closed PRs are
   final). Simulated runs' PRs are not real and are not read.
-- **Open run** (a run card, #409) opens any run in the Run screen on its Details tab, also one this window never saw: a finished run is
-  rebuilt from its `events.jsonl`, read-only (no Stop, no gates). After a reload (Ctrl+R) or
-  reopening the app, the runs in progress are rebuilt the same way, so their steps, sessions,
-  orchestrator log and pending gates are all there.
-- **The Run screen's tab row** (#410, #412) is its first row, the same on the run chat: the tabs
-  **Chat | Details | 3D**, the run's status and id, then on the right the run's actions (on Details:
-  "+ When it finishes…" for a live run without a chain, Ask the supervisor, Watch, Resume from
-  step…, Review changes, Save to issue…, Open in Analytics, the map buttons) and, for a live run
-  of this window, **Pause after current step** and **Stop**. On a narrow window the actions wrap
-  to a second line. The fail, pause, chain and gate banners come below it; a live run without a
-  chain shows no chain banner. In Details the right panel opens on **Artifacts**, before Session
-  and Events.
+- **Open run** (#409) starts on **Overview** for a standard run. Arena and Write & Review
+  open in dedicated readers with a link to the common Run screen. Finished runs are rebuilt
+  from `events.jsonl` for reading. Reloading an active run restores sessions, logs and gates.
+- **Overview** shows duration, cost, tokens, progress and a timeline including CI waits.
+  **Activity** shows the conversation and opens session details. **Deliveries and comparison**
+  groups files by folder alongside artifacts, with before and after images when available.
+  **Diagnostics** contains events and Oracle. **Terminals** opens read-only live and historical
+  panes on demand. **3D** opens the map.
+- The PR banner follows draft checks, review and merge across tabs. **Details** shows
+  outstanding decisions and the GitHub link. Open the PR in the app from its number or the
+  main review action. A failure banner offers **Resume from step…**. The actions menu retains
+  **Watch**. Use the run card to send a run to the Supervisor.

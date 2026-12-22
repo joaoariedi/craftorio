@@ -21,7 +21,7 @@
 //       "Use this text": sets the gate card's feedback <textarea> value; never answers the gate
 //       (no api.resolveApproval, no click on a choice).
 // The three gate surfaces (Run screen: views/run/run.js renderRunGates; run chat:
-// views/runchat/runchat.js gateHtml; Write & Review: views/duo/duo.js onApproval) render that
+// Activity through its shared gate; Write & Review: views/duo/duo.js onApproval) render that
 // button in the gate card, after the choices row's start. They are evaluated in a vm sandbox with
 // the real gate-panel.js and gate-oracle.js loaded, the way test/renderer-run-gates.test.js does.
 const test = require('node:test');
@@ -41,7 +41,7 @@ const gateSrc = read(renderer, 'gate-panel.js');
 const { pageFile } = require('../../../../scripts/source-tree');
 const screen = (rel) => fs.readFileSync(pageFile(path.join(__dirname, '..', '..', '..', '..'), rel), 'utf8');
 const runSrc = screen('views/run/run.js');
-const runchatSrc = screen('views/runchat/runchat.js');
+const activitySrc = screen('views/run/run-activity.js');
 const duoSrc = screen('views/duo/duo.js');
 
 const load = () => require(moduleFile);
@@ -201,8 +201,15 @@ function assertOracleNextToChoices(html, choiceRe) {
   assert.ok(html.indexOf('data-testid="gate-oracle"') > html.indexOf('gate-choices'), 'the button sits with the choices, after their row starts');
 }
 
+// renderRunGates and the top-level helpers it calls for a card's content and heading (#1128 split them out)
+function runGatesSrc() {
+  const fns = ['renderRunGates', 'runGateContent', 'runGateHeadHtml']
+    .map((name) => new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`).exec(runSrc)?.[0]);
+  return fns.every(Boolean) ? fns.join('\n') : null;
+}
+
 test('#183 Run screen (renderRunGates): the gate card has the Interact with Oracle button next to its choices', () => {
-  const fn = /function renderRunGates\(\) \{[\s\S]*?\n\}/.exec(runSrc)?.[0];
+  const fn = runGatesSrc();
   assert.ok(fn, 'renderRunGates not found in views/run/run.js: the source moved');
   const box = { classList: { toggle() {} }, dataset: {}, innerHTML: '', querySelectorAll: () => [] };
   const sandbox = gateSandbox({
@@ -211,27 +218,41 @@ test('#183 Run screen (renderRunGates): the gate card has the Interact with Orac
     runLabel: () => 'software-development-local-hero · #143',
   });
   vm.runInContext(`${fn}\nrenderRunGates();`, sandbox);
+  assert.doesNotMatch(box.innerHTML, /data-gate-oracle/, 'developer check has no extra Oracle launcher');
+  sandbox.selectedView = () => ({ approvals: new Map([['a1', { ...GATE, step_id: 'human_review' }]]), run: { ...RUN, id: RUN_ID } });
+  vm.runInContext('renderRunGates();', sandbox);
   assertOracleNextToChoices(box.innerHTML, /data-testid="run-gate-choice"/g);
 });
 
-test('#183 run chat (gateHtml): the gate card has the Interact with Oracle button next to its choices', () => {
-  const fn = /\n {2}function gateHtml\(it\) \{[\s\S]*?\n {2}\}/.exec(runchatSrc)?.[0];
-  assert.ok(fn, 'gateHtml not found in views/runchat/runchat.js: the source moved');
-  // its summary card (gateSummaryHtml, #30's environment line) is a function of its own
-  const summary = /\n {2}function gateSummaryHtml\(it, open, full\) \{[\s\S]*?\n {2}\}/.exec(runchatSrc)?.[0];
-  assert.ok(summary, 'gateSummaryHtml not found in views/runchat/runchat.js: the source moved');
-  const sandbox = gateSandbox({ chat: { live: true, runId: RUN_ID } });
-  vm.runInContext(
-    'const md = (t) => `<pre>${esc(t)}</pre>`; const clock = () => "10:00";'
-    + 'const stepTag = (s) => `<span class="rc-step">${esc(s)}</span>`; const speakerAvatar = () => "";'
-    + `${summary}\n${fn}\nthis.gateHtml = gateHtml;`,
-    sandbox,
-  );
-  const html = sandbox.gateHtml({
-    id: 'g1', kind: 'gate', approvalId: 'a1', stepId: 'developer_check', ts: Date.now(),
-    message: GATE.message, choices: CHOICES, feedback: GATE.feedback,
-  });
-  assertOracleNextToChoices(html, /data-choice="/g);
+test('#183 Activity opens the compact developer gate and Oracle remains accessible in Diagnostics', () => {
+  const fn = runGatesSrc();
+  const { createDom } = require('../mini-dom');
+  const { document } = createDom();
+  document.body.innerHTML = '<div id="run-activity"></div><div id="run-gates"></div>';
+  const $ = id => document.querySelector(id);
+  const view = { approvals: new Map([['a1', GATE]]), run: { ...RUN, id: RUN_ID } };
+  const sandbox = gateSandbox({ document, $, selectedView: () => view, runLabel: () => RUN_ID,
+    RunActivityModel: { build: () => [] }, Icons: { icon: () => '' } });
+  vm.runInContext(activitySrc, sandbox);
+  vm.runInContext(fn, sandbox);
+  sandbox.RunActivity.render(view, { gate: sandbox.renderRunGates });
+  $('[data-activity-gate]').click();
+  const html = $('#run-gates').innerHTML;
+  assert.ok((html.match(/data-testid="run-gate-choice"/g) || []).length >= 2);
+  assert.doesNotMatch(html, /data-testid="gate-oracle"/);
+  const input = document.createElement('input');
+  let focused = false;
+  input.focus = () => { focused = true; };
+  sandbox.state.view = 'run';
+  sandbox.state.runId = RUN_ID;
+  sandbox.switchTab = tab => { sandbox.state.tab = tab; };
+  sandbox.requestAnimationFrame = cb => cb();
+  sandbox.$ = selector => selector === '#run-diagnostics .run-oracle-chat .question-ask-input' ? input : null;
+  const open = /function openRunOracle\(\) \{[\s\S]*?\n\}/.exec(screen('views/run/run-header.js'))[0];
+  vm.runInContext(open + '\nopenRunOracle();', sandbox);
+  assert.equal(sandbox.state.tab, 'events');
+  assert.equal(focused, true);
+  assert.match(screen('views/run/run-session-dialog.js'), /gate: focusRunGate/);
 });
 
 test('#183 Write & Review (onApproval): the gate card has the Interact with Oracle button next to its choices', () => {

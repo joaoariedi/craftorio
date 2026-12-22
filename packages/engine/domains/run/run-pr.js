@@ -70,11 +70,21 @@ function ghPrDisplay(pr) {
   const state = github.pullState(pr);
   // #797: a merged PR's commit is what its roadmap item keeps
   if (state === 'merged') return { state, detail: s.detail, ...(pr.mergeCommit?.oid ? { mergedCommit: pr.mergeCommit.oid } : {}) };
-  if (state === 'draft') return { state, detail: 'draft PR' };
+  // #621: the run's PR stays a draft while its pipeline is tested, then is marked ready (engine/run/pr-draft.js)
+  if (state === 'draft') return { state, detail: `draft, testing (${s.detail})` };
   if (state === 'ready') return { state, detail: `ready to merge (${s.detail})` };
+  if (state === 'open' && ghComputing(pr)) return { state, detail: `open, GitHub is still computing whether it can merge (${s.detail})` };
   if (state === 'open') return { state, detail: `open, ${s.detail}${pr.mergeStateStatus ? ` (${String(pr.mergeStateStatus).toLowerCase()})` : ''}` };
   return { state, detail: s.detail };
 }
+
+// #692 GitHub computes a PR's mergeability lazily (after its base moved): `mergeable: UNKNOWN` (or that merge
+// state) says neither a conflict nor a protection yet. A conflict GitHub already names (DIRTY) is still one, and
+// a merge state GitHub already names (BLOCKED, CLEAN…) wins over an UNKNOWN `mergeable`.
+const ghComputing = (pr) => {
+  const unknown = (v) => String(v || '').toUpperCase() === 'UNKNOWN';
+  return !github.pullConflict(pr) && (pr.mergeStateStatus ? unknown(pr.mergeStateStatus) : unknown(pr.mergeable));
+};
 
 // `glab mr view <iid> --output json` → { state, detail }
 function glMrDisplay(mr) {
@@ -83,7 +93,7 @@ function glMrDisplay(mr) {
   // #797: a squashed MR has no merge commit of its own: its squash commit is what landed
   const commit = mr.merge_commit_sha || mr.squash_commit_sha;
   if (state === 'merged') return { state, detail: s.detail, ...(commit ? { mergedCommit: commit } : {}) };
-  if (state === 'draft') return { state, detail: 'draft MR' };
+  if (state === 'draft') return { state, detail: `draft, testing (${s.detail})` };
   if (state === 'ready') return { state, detail: `ready to merge (${s.detail})` };
   if (state === 'open') return { state, detail: `open, ${s.detail}` };
   return { state, detail: s.detail };
@@ -174,14 +184,17 @@ async function ghMonitor(pr, t, reader, url) {
   const checks = (pr.statusCheckRollup || []).map((c) => ({ name: c.name || c.context || '?', bucket: github.checkBucket(c), url: c.detailsUrl || c.targetUrl || null }));
   const ci = github.pullCi(pr);
   const review = github.pullReview(pr);
-  const conflicts = { status: github.pullConflict(pr) ? 'base' : 'none' };
+  // #692: while GitHub computes the mergeability, no conflict line (the monitor keeps its last one) and
+  // `mergeability: 'computing'` (mergeBlockers: never a protection, so never a bypass)
+  const computing = ghComputing(pr);
+  const conflicts = computing ? undefined : { status: github.pullConflict(pr) ? 'base' : 'none' };
   const [owner, name] = t.repo.split('/');
   const threads = await reader(github.cli, ['api', 'graphql', ...github.apiHostArgs({ host: t.host }), '-f', `query=${THREADS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `n=${t.id}`])
     .then((r) => r?.data?.repository?.pullRequest?.reviewThreads?.nodes, () => null);
   // no thread list (a token without the scope, a reader standing in for gh): the PR's comments
   const unanswered = Array.isArray(threads) ? threads.filter((n) => !n.isResolved).length : (pr.comments || []).length;
   const requests = await ghRequests(pr, t, reader, url, { threads, checks });
-  return { ci, review, conflicts, comments: { unanswered }, head: pr.headRefOid || null, requests };
+  return { ci, review, ...(computing ? { mergeability: 'computing' } : { conflicts }), comments: { unanswered }, head: pr.headRefOid || null, requests };
 }
 
 // #811: what a GitHub PR asks for → requests (fetchPrMonitor's): the unresolved review threads (their first comment),
@@ -273,8 +286,8 @@ async function glMonitor(mr, t, reader, url) {
 
 // What blocks the merge (English, the engine's words) → { ready, blockers }: mergeBlockers' codes (#810: the
 // card's Merge and its Result line follow one rule), each with its details (BLOCKER_WORDS, shared/pr-auto-merge.js)
-function monitorResult(shown, { ci, review, conflicts }) {
-  const card = { state: shown.state, detail: shown.detail, ci, review, conflicts };
+function monitorResult(shown, { ci, review, conflicts, mergeability }) {
+  const card = { state: shown.state, detail: shown.detail, ci, review, conflicts, mergeability };
   const blockers = mergeBlockers(card).map((code) => BLOCKER_WORDS[code](card));
   return { ready: !blockers.length, blockers };
 }

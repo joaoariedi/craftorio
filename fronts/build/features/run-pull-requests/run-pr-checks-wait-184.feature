@@ -28,15 +28,25 @@ Feature: A Remote run says when it waits for its pull request's checks, and does
   #   (seeded in pr-checks-wait.steps.js). The watcher does not wake the ci agent (status pending) and the
   #   Merge station says "waiting for the failed job's log".
 
-  @issue-184
+  # #621: every pull request of a run is born a draft and is ready only once its whole pipeline passed. While the
+  # step ci waits on its checks, the Merge station also says the pull request is "draft, testing" (the run-station
+  # pill, exists). A project with no CI on pull requests has nothing to wait for: its suite ran whole on this
+  # computer, so the pull request becomes ready at once and says where it was tested: the PR monitor's line "State"
+  # (NEW data-testid pr-monitor-state, pr-monitor.steps.js) reads "ready" and "tested on this computer".
+  # Assumption: the run's other ways to say why (it gave up and the pull request stays a draft, a CI that skips
+  # drafts, drafts not available on the repository) start from engine states a simulated run does not reach within
+  # an E2E scenario's time (the 10m wait.grace, a platform refusing drafts): unit tests cover them. Budget unchanged:
+  # existing steps only, no new scenario.
+  @issue-184 @issue-621
   Scenario: While its pull request has no check yet, the Merge station and the run's status say it waits for the PR's checks
     Given the app is open
     And a simulated Feature run in "Remote (pull request)" mode is open whose pull request has no check registered yet
     Then the run's "Merge" station says "waiting for the PR's checks (none yet)"
+    And the run's "Merge" station says "draft, testing"
     And the run's status says "waiting for the PR's checks (none yet)"
     And the run is running
 
-  @issue-184
+  @issue-184 @issue-621
   Scenario: In a project whose CI does not run on pull requests, a Remote run goes straight from its pull request to the PR monitor
     Given the app is open with the pull request #42 open on the platform
     And the demo project's CI runs only on pushes to "main", not on pull requests
@@ -46,6 +56,8 @@ Feature: A Remote run says when it waits for its pull request's checks, and does
     And I start a simulated run with the task "Add a /health endpoint"
     Then the run waits in the PR monitor of the pull request #42
     And the PR monitor shows "does not run on PRs" for "CI"
+    And the PR monitor shows "ready" for "State"
+    And the PR monitor shows "tested on this computer" for "State"
     And the run's "Merge" station does not say "waiting for the PR's checks"
     And the run did not poll its pull request's checks
 

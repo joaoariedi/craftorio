@@ -100,8 +100,13 @@ test('the picked workflow stays after another tab and back, and is not saved for
   await app.settle(20);
   assert.ok(calls(app).length > before, 'back on Runs, the board reads again');
   assert.equal(lastWorkflow(app), SD, 'still the picked workflow');
-  const saved = [...app.sandbox.localStorage.store.values()].some((v) => v.includes(SD));
-  assert.equal(saved, false, 'the choice is not in localStorage: an app restart starts on "All workflows"');
+  // the next start, on what this window left in localStorage (#657: the board as it last showed without a filter)
+  const next = loadApp({ api: api(), storage: Object.fromEntries(app.sandbox.localStorage.store) });
+  await openRuns(next);
+  assert.deepEqual(calls(next).map((q) => q.workflow), calls(next).map(() => 'all'), 'an app restart starts on "All workflows"');
+  assert.match(filterOf(next).options, /value="all" selected/);
+  const kept = JSON.parse(app.sandbox.localStorage.getItem('craftorio.last.runs-board'));
+  assert.equal(JSON.parse(kept.value.query).workflow, 'all', 'the board read with the filter is not kept');
 });
 
 test('a workflow with no runs shows the empty message, not an error', async () => {

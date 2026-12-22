@@ -54,6 +54,6 @@ test('#609 missingNamed: what is not on disk, with the folder it was looked for 
   t.after(() => fs.rmSync(docs, { recursive: true, force: true }));
   fs.mkdirSync(path.join(docs, 'assets', 'issues', 'here'), { recursive: true });
   const text = 'The design is in `assets/issues/here/` and `assets/issues/gone/` of the documents repository.';
-  assert.deepEqual(missingNamed({ text, docsRepo: docs, repo: '' }), [{ path: 'assets/issues/gone/', where: 'docs', looked_in: docs }]);
+  assert.deepEqual(missingNamed({ text, docsRepo: docs, repo: '' }), [{ path: 'assets/issues/gone/', where: 'docs', kind: 'document', looked_in: docs }]);
   assert.deepEqual(missingNamed({ text, docsRepo: '', repo: docs }), []);
 });

@@ -20,7 +20,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const H = require('@craftorio/ui-kit/test/page-pieces');
 const { loadApp } = require('@craftorio/ui-kit/test/renderer-app-harness');
-const { clickRendered, hasTestId, pageMarkup, region, tabsOf } = require('../project-page-helpers');
+const { clickRendered, hasTestId, openFromSidebar, openScreens, pageMarkup, region } = require('../project-page-helpers');
 
 const PROJECTS = [
   { id: 'p1', name: 'Project One', repo: 'https://github.com/o/one', folder: 'C:/work/one', exists: true, isGit: true },
@@ -79,20 +79,13 @@ function page({ performance = async () => perf(), conflictMap = CONFLICT_MAP, ba
   });
 }
 
-// the project page of p1 on its Conflict map (the project screen's tabs: the Code tab, its "Conflict map" view)
+// the project page of p1 on its Conflict map, opened from the sidebar (#985)
 async function conflictTab(opts) {
   const app = page(opts);
   await app.boot();
   app.run("openProjectView('p1')");
   await app.settle(10);
-  const tab = tabsOf(region(app, 'project-page')).find((t) => t.label === 'Code');
-  assert.ok(tab, 'the project page has no "Code" tab (role="tab")');
-  await clickRendered(app, tab.el);
-  await app.settle(10);
-  const view = H.findEl(region(app, 'project-page'), (e) => e.attrs['data-pv-code'] === 'conflicts');
-  assert.ok(view, 'the Code tab has no "Conflict map" view button');
-  await clickRendered(app, view);
-  await app.settle(10);
+  await openFromSidebar(app, 'Conflict map');
   return app;
 }
 const tabText = (app) => H.visibleText(region(app, 'project-conflict-map'));
@@ -303,8 +296,7 @@ test('#354 the link "Conflict map: in Projects › <project>" opens the project\
   assert.ok(link, 'no Conflict map link on Analytics › Performance');
   await clickRendered(app, link, ['#view-analytics', '#an-body']);
   assert.equal(app.state().view, 'project');
-  const selected = [...new Set(tabsOf(region(app, 'project-page')).filter((t) => t.selected).map((t) => t.label))];
-  // the project screen's tabs: the Conflict map is the Code tab's second view
-  assert.deepEqual(selected, ['Code']);
+  // the Conflict map is the Code screen's second view
+  assert.deepEqual(openScreens(app), ['code']);
   assert.equal(app.state().pv.codeView, 'conflicts');
 });

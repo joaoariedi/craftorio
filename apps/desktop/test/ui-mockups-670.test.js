@@ -139,7 +139,8 @@ test('#670 develop sends a UI change without screens back once; the second time 
 test('#670 developer_screenshots: an issue with mockups and screens taken goes back to develop once, for its self-check', (t) => {
   const worktree = emptyDir(t);
   for (const { file, wf } of UI_WORKFLOWS) {
-    assert.deepEqual(route(wf, 'developer_screenshots', { worktree, inputs: { task: MOCKUP_TASK }, output: { taken: 2 } }), ['develop', { mockup_self_check: 'yes' }], rel(file));
+    const [goto, set] = route(wf, 'developer_screenshots', { worktree, inputs: { task: MOCKUP_TASK }, output: { taken: 2 } });
+    assert.deepEqual([goto, set.mockup_self_check], ['develop', 'yes'], rel(file));
     assert.equal(route(wf, 'developer_screenshots', { worktree, inputs: { task: MOCKUP_TASK }, output: { taken: 2 }, vars: { mockup_self_check: 'yes' } })[0], 'code_review', rel(file));
   }
 });

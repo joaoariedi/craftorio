@@ -19,7 +19,7 @@
 // - data-testid="run-chat-step": the run chat's step tags (existing), "<Step> · visit <n>" from the
 //   second visit on;
 // - data-testid="sidebar-footer": the sidebar's runs in progress (existing), one button per run with
-//   data-gate="1" when it waits at a gate.
+//   data-kind="decision" when it waits at a gate.
 
 const fs = require('fs');
 const path = require('path');
@@ -129,7 +129,7 @@ Then('the developer was not sent back to fix the rule checks', async ({ e2e }) =
 // back to the run from the sidebar's runs in progress, whatever the interface language
 When('I go back to the run waiting at a gate from the sidebar', async ({ e2e }) => {
   const footer = e2e.window.getByTestId('sidebar-footer');
-  const run = footer.getByRole('button').and(footer.locator('[data-gate="1"]')).first();
+  const run = footer.getByTestId('run-queue-sidebar-item').and(footer.locator('[data-kind="decision"]')).first();
   await expect(run).toBeVisible({ timeout: LOAD_TIMEOUT });
   await run.click();
   await expect(gateCard(e2e.window)).toBeVisible({ timeout: LOAD_TIMEOUT });

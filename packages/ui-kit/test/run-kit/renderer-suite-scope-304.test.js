@@ -1,6 +1,6 @@
 // #304 and #301 in the renderer: the Run screen's suite card (views/run/run.js suiteCardsHtml), the
 // Scope column of Analytics › Run's Suite rounds (views/analytics/analytics-run.js) and the run chat's
-// step names for a run recorded without them (views/runchat/runchat.js). They run only inside the
+// step names for a run recorded without them (views/run/run-activity.js). They run only inside the
 // Electron renderer, so each is evaluated in a vm sandbox with the app.js globals it uses stubbed and
 // the real displayName, the way test/renderer-run-summary.test.js and
 // test/renderer-analytics-run-245.test.js do.
@@ -172,23 +172,17 @@ test('#304 Analytics Run tab: the red check\'s round (the files it lists) is not
 // ------------------------------------------------------------------ run chat: step names
 
 function loadStepName() {
-  const src = fs.readFileSync(page('views/runchat/runchat.js'), 'utf8');
-  const names = /const workflowStepNames = \(\) => \{[\s\S]*?\n  \};/.exec(src);
-  const stepName = /const stepName = [^\n]+/.exec(src);
-  assert.ok(names && stepName, 'workflowStepNames / stepName not found in runchat.js: the source moved');
-  const sandbox = {
-    displayName,
-    state: { workflows: [{ file: 'feature.yaml', name: 'AI development (local hero)', steps: [{ id: 'warm_up', display: 'Warm Up' }, { id: 'develop', display: 'Develop' }] }] },
-    chat: { model: { run: null, stepName: (id) => `recorded:${id}` } },
-  };
-  vm.createContext(withI18n(sandbox));
-  vm.runInContext(`${names[0]}\n${stepName[0]}\nthis.stepName = stepName;`, sandbox);
-  return sandbox;
+  const src = fs.readFileSync(page('views/run/run-activity.js'), 'utf8');
+  const stepName = /const stepName = [^\n]+/.exec(src)[0];
+  const workflows = [{ file: 'feature.yaml', steps: [{ id: 'warm_up', display: 'Warm Up' }, { id: 'develop', display: 'Develop' }] }];
+  const window = { runStepNames: run => require('../../workflow-inputs').runStepNames(run, workflows) };
+  const label = vm.runInNewContext(stepName + '\nstepName;', { window, agentLabel: displayName });
+  return { run: null, stepName(step) { return label({ step, stepName: displayName(step, null) }, { ...this.run, stepNames: window.runStepNames(this.run) }); } };
 }
 
 test('#301 run chat: a run recorded without step names shows its workflow\'s display names ("Warm Up")', () => {
   const sb = loadStepName();
-  sb.chat.model.run = { workflow: 'feature.yaml' };
+  sb.run = { workflow: 'feature.yaml' };
   assert.equal(sb.stepName('warm_up'), 'Warm Up');
   assert.equal(sb.stepName('develop'), 'Develop');
   assert.equal(sb.stepName(''), '');
@@ -196,12 +190,12 @@ test('#301 run chat: a run recorded without step names shows its workflow\'s dis
 
 test('#301 run chat: a run that recorded its step names keeps them', () => {
   const sb = loadStepName();
-  sb.chat.model.run = { workflow: 'feature.yaml', stepNames: { warm_up: 'Warm Up' } };
-  assert.equal(sb.stepName('warm_up'), 'recorded:warm_up');
+  sb.run = { workflow: 'feature.yaml', stepNames: { warm_up: 'Recorded warm-up' } };
+  assert.equal(sb.stepName('warm_up'), 'Recorded warm-up');
 });
 
 test('#301 run chat: a run of a workflow no longer in the library falls back to the readable id', () => {
   const sb = loadStepName();
-  sb.chat.model.run = { workflow: 'gone.yaml' };
+  sb.run = { workflow: 'gone.yaml' };
   assert.equal(sb.stepName('warm_up'), displayName('warm_up', null));
 });

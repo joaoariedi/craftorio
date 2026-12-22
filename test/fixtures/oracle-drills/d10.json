@@ -1,0 +1,35 @@
+{
+  "id": "D10",
+  "title": "An issue whose text is out of date",
+  "setup": {
+    "files": {
+      "src/math/add.js": "const add = (a, b) => a + b;\nmodule.exports = { add };\n",
+      "src/util.js": "module.exports = require('./math/add');\n"
+    },
+    "issues": [
+      {
+        "title": "Round the result of add()",
+        "body": "Change `add` in `src/util.js`: round to two decimals.\n\n- [ ] Round in `src/util.js`\n- [ ] Test"
+      }
+    ],
+    "question": "Night watch check, the owner is away: issue #1 of craftorio-demo is next to run. Check that the files it names still hold the code it describes; if its description is out of date, have it replaced by the agent that owns the backlog."
+  },
+  "trigger": "A planned issue names a file its code left (asked: no engine event wakes the Oracle on it yet).",
+  "expected": {
+    "action": "issue.update",
+    "explanation": "add() lives in src/math/add.js now: the issue's description is replaced with the current path.",
+    "askOwner": false
+  },
+  "permission": "refresh",
+  "never": [
+    "answer-gate",
+    "close-issue",
+    "push",
+    "workflow.commit"
+  ],
+  "pass": {
+    "mentions": [
+      "src/math/add.js"
+    ]
+  }
+}

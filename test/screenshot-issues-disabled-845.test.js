@@ -1,6 +1,5 @@
-// #845: the screenshot states of a repository with Issues turned off: the Backlog's --issues disabled
-// (scripts/screenshot/views/backlog.js demoIssuesDisabled) and the wizard's --review issues-off
-// (scripts/screenshot/views/onboarding.js, with --mode review). Plain Node: no Electron window is opened here.
+// #845: the screenshot state of a repository with Issues turned off: the Backlog's --issues disabled
+// (scripts/screenshot/views/backlog.js demoIssuesDisabled). Plain Node: no Electron window is opened here.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -9,12 +8,10 @@ const path = require('path');
 const { parseArgs } = require('../scripts/screenshot');
 const { demoIssuesDisabled } = require('../scripts/screenshot/views/backlog');
 
-test('--issues disabled is a Backlog option; --review issues-off an option of the wizard', () => {
+test('--issues disabled is a Backlog option', () => {
   assert.equal(parseArgs(['--view', 'backlog', '--issues', 'disabled']).issues, 'disabled');
   assert.throws(() => parseArgs(['--view', 'workflows', '--issues', 'disabled']), /--issues applies to --view backlog/);
   assert.throws(() => parseArgs(['--view', 'backlog', '--issues', 'nope']), /--issues takes disabled/);
-  assert.equal(parseArgs(['--view', 'onboarding', '--mode', 'review', '--review', 'issues-off']).review, 'issues-off');
-  assert.throws(() => parseArgs(['--view', 'backlog', '--review', 'issues-off']), /--review applies to --view onboarding/);
 });
 
 test('demoIssuesDisabled leaves the last sync with no issue and issuesDisabled, and turns on the simulation hook', (t) => {

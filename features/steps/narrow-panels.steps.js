@@ -7,7 +7,7 @@
 // the page shows (the html lang attribute, packages/ui-kit/interface-language.js).
 // Locators are roles and data-testid only (skills/ui-conventions). Existing: run-list-row (data-run:
 // the run id), status-label (the pill's label, data-status), run-suite-card, run-gate. NEW:
-//   run-side-column   the Run screen's left column (aside.panel.config: the run summary, its suite
+//   run-side-column   the Run screen's Overview (aside.panel.config: the run summary, its suite
 //                     cards and scratch workspace line, the steps)
 //   run-suite-file    a test file path in a suite card's list; its title is the whole path
 //   run-title-text    a run's title text (run-meta.js runTitleHtml); its title is the whole title
@@ -20,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
+const { openScreen } = require('../support/area-menu');
 
 const LOAD_TIMEOUT = 30000;
 // the main window's minWidth / minHeight (apps/desktop/host/main.js), as arena.steps.js
@@ -96,11 +97,11 @@ const developTurn = (at) => {
 // the suite step ran with scope "files" only (the scope badge reads "Only the affected tests"): three
 // affected test files with long paths, each with a long reason
 const LONG_FILES = {
-  'test/integration/renderer/views/run/suite-cards-stay-inside-the-narrow-side-column-of-the-run-screen.test.js':
+  'test/integration/desktop/workflows/runs/summary/affected-tests-and-their-reasons/renderer/views/run/suite-cards-stay-inside-the-narrow-side-column-of-the-run-screen.test.js':
     'imports fronts/build/views/run/run.js, which draws the suite cards, the scratch workspace line and the run summary of the side column',
-  'test/integration/renderer/artifacts-panel/scratch-workspace-line-with-its-open-in-button.test.js':
+  'test/integration/desktop/workflows/runs/summary/affected-tests-and-their-reasons/renderer/artifacts-panel/scratch-workspace-line-with-its-open-in-button.test.js':
     'imports packages/ui-kit/artifacts-panel.js through fronts/build/views/run/run.js and packages/ui-kit/status-pill.js',
-  'test/unit/shared/i18n/portuguese-catalog-keeps-every-status-pill-label-short-enough.test.js':
+  'test/unit/desktop/workflows/runs/summary/affected-tests-and-their-reasons/shared/i18n/portuguese-catalog-keeps-every-status-pill-label-short-enough.test.js':
     'reads packages/shared/i18n/pt-BR.json, changed by this run together with packages/shared/i18n/en.json',
 };
 Given('the demo project has a finished AI Development run {string} whose suite ran only affected test files with long paths', async ({ e2e }, suffix) => {
@@ -134,7 +135,7 @@ Given('the demo project has a finished AI Development run {string} whose title i
 
 async function openRunsList(page) {
   const runs = await label(page, 'nav.workflows.runs');
-  await page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${escapeRe(runs)}(\\s+(☾\\s+)?\\d+)?$`) }).first().click();
+  await openScreen(page, runs);
   // simulated runs (the seeded ones) are hidden until "Show simulated" is ticked
   const showSim = page.getByRole('checkbox', { name: await label(page, 'workflows.show_simulated'), exact: true }).filter({ visible: true }).first();
   await showSim.check({ timeout: LOAD_TIMEOUT });
@@ -168,6 +169,7 @@ When('I open the run {string} from the runs list', async ({ e2e }, fragment) => 
   const button = row.getByRole('button', { name: await label(page, 'run_list.open_run'), exact: true });
   if (!(await button.isVisible())) await row.locator('.pr-row').first().click();
   await button.click();
+  await page.getByRole('tab', { name: await label(page, 'run.summary'), exact: true }).click();
   await expect(visibleTestId(page, 'run-side-column')).toBeVisible({ timeout: LOAD_TIMEOUT });
 });
 
@@ -186,7 +188,8 @@ function textOffenders(box) {
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     if (!n.textContent.trim()) continue;
     const el = n.parentElement;
-    if (!el || !el.checkVisibility({ visibilityProperty: true })) continue;
+    // The minimap's accessible names are intentionally clipped to a single pixel.
+    if (!el || el.closest('.sr-only') || !el.checkVisibility({ visibilityProperty: true })) continue;
     const range = document.createRange();
     range.selectNodeContents(n);
     const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
@@ -224,10 +227,10 @@ async function expectTextInside(locator, what) {
   expect(noTooltip, `texts in ${what} cut with "…" but without their whole text in a tooltip`).toEqual([]);
 }
 
-Then('no text in the run\'s side column passes the edge of its card', async ({ e2e }) => {
+Then('no text in the run\'s Overview passes the edge of its card', async ({ e2e }) => {
   const page = e2e.window;
   await expect(visibleTestId(page, 'run-suite-card')).toBeVisible({ timeout: LOAD_TIMEOUT });
-  await expectTextInside(visibleTestId(page, 'run-side-column'), 'the run\'s side column');
+  await expectTextInside(visibleTestId(page, 'run-side-column'), 'the run\'s Overview');
 });
 
 // #443 (#220: checked in the run tour of interface-language.feature): the gate card's summary, message and
@@ -236,24 +239,21 @@ Then('no text in the gate card passes its edge', async ({ e2e }) => {
   await expectTextInside(visibleTestId(e2e.window, 'run-gate'), 'the gate card');
 });
 
-// each long path: on one line, cut with "…" (text-overflow: ellipsis on itself, wider than its box),
-// its title the whole path
-Then('the suite card\'s test file paths end in {string} with the whole path in their tooltip', async ({ e2e }, ellipsis) => {
-  expect(ellipsis).toBe('…');
+// Overview keeps the entire path visible across lines, including long directory names.
+Then("the suite card's long test file paths wrap and keep the whole path in their tooltip", async ({ e2e }) => {
   const card = visibleTestId(e2e.window, 'run-suite-card');
   const paths = card.getByTestId('run-suite-file');
   await expect(paths).toHaveCount(e2e.longPaths.length, { timeout: LOAD_TIMEOUT });
   for (const file of e2e.longPaths) {
     const el = paths.filter({ hasText: file }).first();
     await expect(el, `the path ${file}`).toHaveAttribute('title', file);
-    const shown = await el.evaluate((node) => {
-      const cs = getComputedStyle(node);
+    await expect(el).toHaveText(file);
+    const lines = await el.evaluate((node) => {
       const range = document.createRange();
       range.selectNodeContents(node);
-      const tops = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
-      return { ellipsis: cs.textOverflow, clipped: node.scrollWidth > node.clientWidth + 1, lines: tops.size };
+      return new Set([...range.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top))).size;
     });
-    expect(shown, `the path ${file} is cut with "…" on one line`).toEqual({ ellipsis: 'ellipsis', clipped: true, lines: 1 });
+    expect(lines, 'the long path wraps within the suite card').toBeGreaterThan(1);
   }
 });
 

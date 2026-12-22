@@ -15,6 +15,19 @@ groups:                        # optional; the graph ignores it (transitions sti
     steps: [test, test_failed, build, build_failed, evidence, verify_change, verify_failed]
 ```
 
+The code workflows use the same names for the same stage, each only the ones it needs (#1011).
+The order is the workflow's own: perf and refactor validate before the review.
+
+| Group | What happens there | Workflows |
+|---|---|---|
+| Tests | the tests are written, or the current behaviour is pinned | feature, test, perf, refactor |
+| Develop | the code changes (perf also measures before and after) | feature, fix, chore, perf, refactor |
+| Review | the change is reviewed | feature, fix, chore, perf, refactor |
+| Validate | the suite, the E2E tests and the build run | feature, fix, chore, perf, refactor |
+| Merge | the work lands: a merge or a pull request | all six |
+
+A run keeps the group names it was executed with: renaming a workflow's groups changes new runs only.
+
 - Each run in the runs lists (Workflows › Runs, Projects › a project) shows the groups it has
   visited so far, in order: the robot of each agent that worked there (a person for a human gate;
   hover for step, agent, provider/model, duration and cost), the group name and its state: ✓ done,

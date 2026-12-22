@@ -114,7 +114,7 @@ test('#515 Settings › Workflow per issue type: nothing in the Mode cell runs o
     <div class="ps-type-cell ps-type-mode" role="cell" data-testid="settings-type-mode-feat"><div class="ps-kind" data-testid="settings-workflow-row-feature"><h4>Feature</h4>
     <div class="ps-kind-body">${tiles}${fills}</div></div></div></div></div></div>`;
   const doc = parseHtml(html);
-  const sheet = styleSheet(['style.css', 'views/project/project-settings.css', 'views/projects/project-wizard.css']);
+  const sheet = styleSheet(['style.css', 'workflow-tiles.css', 'views/project/project-settings.css']);
   const L = layoutOf(sheet);
   const cell = elements(doc).find((e) => e.classes.has('ps-type-mode'));
   const found = L.overflows(cell, 170);

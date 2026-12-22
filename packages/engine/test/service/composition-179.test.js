@@ -39,7 +39,7 @@ test('#179 the installed fronts are ai, analyser, build and plan', () => {
 test('#179 the kernel alone (fronts: []) serves the pinned channels and notifications', () => {
   const kernel = served([]);
   assert.deepEqual(kernel.fronts, []);
-  assert.equal(kernel.api.length, 227);
+  assert.equal(kernel.api.length, PIN.kernel.api.length, 'the count follows the pinned list, not a literal (#661)');
   assert.deepEqual(kernel.api, PIN.kernel.api);
   assert.deepEqual(kernel.notifications, PIN.kernel.notifications);
   assert.equal(kernel.monitorNull, true, 'no ai front: no Monitor webhook');
@@ -59,12 +59,12 @@ for (const id of PIN.ids) {
   });
 }
 
-test('#179 the full composition is the kernel plus every front, 402 channels, the fronts disjoint', () => {
+test('#179 the full composition is the kernel plus every front, the fronts disjoint', () => {
   const full = served(null);
   assert.deepEqual(full.fronts, PIN.ids);
   const expected = [...PIN.kernel.api, ...PIN.ids.flatMap((id) => PIN.fronts[id].api)].sort();
   assert.equal(new Set(expected).size, expected.length, 'no channel is in two groups');
-  assert.equal(full.api.length, 402);
+  assert.equal(full.api.length, expected.length, 'the count follows the sets, not a literal (#661)');
   assert.deepEqual(full.api, expected);
   assert.equal(full.notifications.length, PIN.fullNotifCount);
   assert.equal(full.monitorNull, false);

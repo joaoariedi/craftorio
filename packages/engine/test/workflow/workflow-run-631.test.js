@@ -27,6 +27,43 @@ function tmpDir(t, prefix) {
 const featureRun = (t, inputs, opts = {}) => new WorkflowRun({ file: FEATURE, inputs: simInputs({ task: 'Add the feature', repo_path: root, ...inputs }), mock: true, runsDir: tmpDir(t, 'runs-631-'), ...opts });
 const plainThen = (then) => JSON.parse(JSON.stringify(then ?? null));
 
+test('#723 only the owner can allow a run to edit marked paths before any step', async (t) => {
+  const paths = ['includes/config.php', 'pagamento'];
+  for (const answer of ['allow', 'stop']) {
+    const run = featureRun(t, {}, { sensitivePaths: paths });
+    const checkout = t.mock.method(run, 'setupWorktree');
+    const started = [];
+    const first = new Promise((resolve) => run.on('event', (event) => {
+      if (event.type === 'step.started') started.push(event.step_id);
+      if (event.type === 'approval.requested' || event.type === 'step.started' || event.type === 'workflow.finished') resolve(event);
+    }));
+    const ended = run.start();
+    try {
+      const gate = await first;
+      assert.equal(gate.type, 'approval.requested');
+      assert.deepEqual(gate.sensitive_paths, paths);
+      assert.equal(checkout.mock.callCount(), 0);
+      assert.equal(run.resolveApproval(gate.approval_id, 'allow', 'auto'), false);
+      assert.equal(run.resolveApproval(gate.approval_id, 'allow', 'supervisor'), false);
+      assert.deepEqual(started, []);
+      assert.equal(run.resolveApproval(gate.approval_id, answer, 'user'), true);
+      if (answer === 'allow') {
+        await new Promise((resolve) => run.on('event', (event) => {
+          if (event.type === 'step.started' || event.type === 'workflow.finished') resolve(event);
+        }));
+        assert.ok(started.length);
+      } else {
+        await ended;
+        assert.equal(run.status, 'cancelled');
+        assert.deepEqual(started, []);
+      }
+    } finally {
+      if (['running', 'pending'].includes(run.status)) run.stop();
+      await ended;
+    }
+  }
+});
+
 // ---- Retrospective after --------------------------------------------------------------------------
 
 test('#631 feature with retrospective on and no then: the run is followed by the retrospective of this run', (t) => {

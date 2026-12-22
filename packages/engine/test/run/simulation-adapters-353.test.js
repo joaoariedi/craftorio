@@ -145,7 +145,7 @@ test('#353 the real ship guard runs the check, the simulated one never does', ()
   assert.equal(calls, 1, 'the simulated guard did not call the check');
 });
 
-test('#353 the real affected tests add the earlier failures that still exist, sorted', (t) => {
+test('#353 the real affected tests add the earlier failures that still exist, sorted', async (t) => {
   const repo = tempDir(t, 'sim-353-affected-');
   const sh = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, stdio: 'ignore', windowsHide: true });
   const write = (f, s) => { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), s); };
@@ -157,15 +157,15 @@ test('#353 the real affected tests add the earlier failures that still exist, so
   sh('add', '-A');
   sh('commit', '-q', '-m', 'base');
   write('src/a.js', 'module.exports = 3;\n');
-  const sel = load().real().affectedTests({ root: repo, base: 'main', failed: ['test/gone.test.js', 'test/a.test.js', 'test/0-old.test.js'] });
+  const sel = await load().real().affectedTests({ root: repo, base: 'main', failed: ['test/gone.test.js', 'test/a.test.js', 'test/0-old.test.js'] });
   assert.equal(sel.mode, 'affected');
   assert.deepEqual(sel.files, ['test/0-old.test.js', 'test/a.test.js']);
   assert.equal(sel.reasons['test/0-old.test.js'], 'failed in an earlier round');
   assert.equal(sel.reasons['test/a.test.js'], 'imports src/a.js');
 });
 
-test('#353 the real affected tests are the whole suite without a worktree or a base', () => {
-  const sel = load().real().affectedTests({ root: null, base: 'main', failed: ['test/a.test.js'] });
+test('#353 the real affected tests are the whole suite without a worktree or a base', async () => {
+  const sel = await load().real().affectedTests({ root: null, base: 'main', failed: ['test/a.test.js'] });
   assert.equal(sel.mode, 'all');
   assert.deepEqual(sel.files, []);
 });

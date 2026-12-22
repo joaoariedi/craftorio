@@ -21,11 +21,16 @@ const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const {
+  failureMessage,
+  recordAtBoundary,
+} = require('@craftorio/shared/event-record');
+const { EVENT_CATALOG } = require('../domains/events');
 const workspace = require('../domains/workspace/workspace');
 const { nativeBinaryPath } = require('../domains/machine/native-bin');
 const { readProject } = require('../domains/project/projects');
 const { addedGates, BUNDLED_WORKFLOWS_DIR } = require('../domains/workflow/workflows');
-const { appRoot } = require('../domains/workspace/app-root');
+const { appRoot } = require('../domains/workspace');
 const { writeFileAtomic } = require('../domains/workspace/state-file');
 const { CHANNELS, GATE_ARGS } = require('./allowlist');
 const {
@@ -40,6 +45,9 @@ const {
 } = require('../server');
 
 const SUMMARY_CHARS = 200;
+// #1010: what a failed call of an outside session is recorded as (packages/engine/domains/events/event-catalog.js);
+// a channel's own failure is the service's record (service.channel.failed), not a second one
+const REQUEST_FAILED = { name: 'control.request.failed', module: EVENT_CATALOG['control.request.failed'].module };
 
 // Refusals only outside sessions get, per channel (#399): the reason, or null to go on.
 // runs:resume (#799) keeps the inputs the owner gave the run, as supervisor:resume does.
@@ -161,11 +169,12 @@ function createControlChannel({ service, ctlPath = nativeBinaryPath('craftorio-c
         if (gateArg) throw new HttpError(403, `${channel}: ${gateArg} is refused, outside sessions never cross a human gate.`);
         const refusal = GUARDS[channel]?.(service, body.arg);
         if (refusal) throw new HttpError(403, `${channel}: ${refusal}`);
-        const result = await callChannel(service.api[channel], body.arg);
+        const result = await callChannel(service.api[channel], body.arg, REQUEST_FAILED);
         answer(result.status, result.body);
       } catch (e) {
+        recordAtBoundary(e, REQUEST_FAILED); // #1010: a failure outside the channel (a guard, the body); 4xx skipped
         if (res.headersSent) { res.destroy(); return; }
-        answer(e.status || 500, { error: e.message || String(e) });
+        answer(e.status || 500, { error: failureMessage(e) });
       }
     };
   }

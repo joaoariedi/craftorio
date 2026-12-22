@@ -26,6 +26,7 @@
 
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
+const { railArea } = require('../support/area-menu');
 const { LOAD_TIMEOUT } = require('../support/run-screen');
 
 const banner = (page) => page.getByTestId('release-banner');
@@ -62,7 +63,7 @@ Then('no release banner shows', async ({ e2e }) => {
   // the app has drawn (the sidebar's Home shows) and the window's check has answered before the absence
   // counts: the same check the banner makes (releaseCheck(false): the check in progress or its cached
   // answer), then the settings it reads to draw, both answered in order after the banner's own calls
-  await expect(e2e.window.getByRole('navigation').getByRole('button', { name: /^Home/ })).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(railArea(e2e.window, 'Home')).toBeVisible({ timeout: LOAD_TIMEOUT });
   const answered = await e2e.window.evaluate(async () => {
     const r = await window.api.releaseCheck(false);
     await window.api.getSettings();

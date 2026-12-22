@@ -90,15 +90,15 @@
    * The Produced / Show all switch and the chips. counts: { [category]: n } of the current view (a
    * chip per category present), kinds: { [kind]: n } (a chip per kind present).
    */
-  function filtersHtml(filter, counts = {}, kinds = {}) {
+  function filtersHtml(filter, counts = {}, kinds = {}, compact = false) {
     const view = (id, label, title) => `<button type="button" class="${filter.show === id ? 'active' : ''}" data-artifact-filter="${id}" aria-pressed="${filter.show === id}" title="${esc(title)}">${label}</button>`;
     const chip = (attr, id, label, n, on) => `<button type="button" class="chip${on ? ' active' : ''}" data-artifact-${attr}="${id}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(on ? t('artifacts_panel.show_every_attr', { attr }) : t('artifacts_panel.only_label', { label }))}">${esc(label)} <span class="muted">${n}</span></button>`;
     const cats = CATEGORIES.filter(([id]) => counts[id] || filter.category === id).map(([id, label]) => chip('category', id, label, counts[id] || 0, filter.category === id));
     const kindChips = KINDS.filter(([id]) => kinds[id] || filter.kind === id).map(([id, label]) => chip('kind', id, label, kinds[id] || 0, filter.kind === id));
     return `<div class="ap-filters">
       <div class="seg sm" role="group" aria-label="${t('artifacts_panel.artifacts_view')}">${view('produced', t('artifacts_panel.produced'), t('artifacts_panel.produced_title'))}${view('all', t('artifacts_panel.show_all'), t('artifacts_panel.show_all_title'))}</div>
-      ${cats.length ? `<div class="ap-chips" role="group" aria-label="${t('artifacts_panel.filter_by_category')}">${cats.join('')}</div>` : ''}
-      ${kindChips.length > 1 || filter.kind ? `<div class="ap-chips" role="group" aria-label="${t('artifacts_panel.filter_by_kind')}">${kindChips.join('')}</div>` : ''}
+      ${!compact && cats.length ? `<div class="ap-chips" role="group" aria-label="${t('artifacts_panel.filter_by_category')}">${cats.join('')}</div>` : ''}
+      ${!compact && (kindChips.length > 1 || filter.kind) ? `<div class="ap-chips" role="group" aria-label="${t('artifacts_panel.filter_by_kind')}">${kindChips.join('')}</div>` : ''}
     </div>`;
   }
 
@@ -131,7 +131,7 @@
 
   function mount(root, opts = {}) {
     const p = {
-      root, runId: null, flat: !!opts.flat, extras: opts.extras || null, onCount: opts.onCount || null, stepNames: opts.stepNames || null,
+      root, galleryRoot: opts.galleryRoot || null, runId: null, flat: !!opts.flat, extras: opts.extras || null, onCount: opts.onCount || null, stepNames: opts.stepNames || null,
       files: null, run: null, evidence: undefined, error: null, sel: null, doc: null, seq: 0, historyOpen: false,
       filter: newFilter(), context: [],
       setRun(runId) {
@@ -162,30 +162,42 @@
         p.onCount?.(p.count());
         if (!p.sel) p.render();
       },
-      render() { root.innerHTML = p.sel ? previewHtml(p) : listHtml(p); if (p.sel) paintPreview(p); else paintThumbs(p); },
+      render() {
+        if (p.galleryRoot) renderGallery(p);
+        root.innerHTML = p.sel ? previewHtml(p) : listHtml(p);
+        if (p.sel) paintPreview(p); else paintThumbs(p);
+      },
       select(sel) { p.sel = sel; p.doc = null; p.render(); if (sel.path) readInto(p, sel); },
-      destroy() { panels.delete(p); root.innerHTML = ''; },
+      destroy() {
+        panels.delete(p);
+        events?.abort();
+        root.innerHTML = '';
+        if (p.galleryRoot) p.galleryRoot.innerHTML = '';
+      },
     };
     root.classList.add('ap');
-    root.addEventListener('click', (e) => onClick(p, e));
-    root.addEventListener('contextmenu', (e) => onContextMenu(p, e));
-    // a focused image opens with Enter (or Space), like a click
-    root.addEventListener('keydown', (e) => {
-      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-iv-thumb]')) { e.preventDefault(); onClick(p, { target: e.target }); }
-    });
+    const events = typeof AbortController === 'undefined' ? null : new AbortController();
+    const options = events ? { signal: events.signal } : undefined;
+    for (const area of [root, p.galleryRoot].filter(Boolean)) {
+      area.addEventListener('click', (e) => onClick(p, e), options);
+      area.addEventListener('contextmenu', (e) => onContextMenu(p, e), options);
+      area.addEventListener('keydown', (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-iv-thumb]')) { e.preventDefault(); onClick(p, { target: e.target }); }
+      }, options);
+    }
     panels.add(p);
     if (opts.runId) p.setRun(opts.runId);
     return p;
   }
 
   // ---------------------------------------------------------------- list
-  function fileHtml(f) {
+  function fileHtml(f, compact = false) {
     // #245: the step and agent by their readable names (ids in the title's path); a bare path is code
     const who = window.displayName ? [f.step, f.agent].filter(Boolean).map((x) => window.displayName(x)).join(' · ') : [f.step, f.agent].filter(Boolean).join(' · ');
     return `<button type="button" class="ap-file${f.exists === false ? ' missing' : ''}" data-testid="artifact-item" data-ap-file="${esc(f.path)}" title="${esc(f.path)}">
       ${artKindIcon(f.kind)}
       <span class="ap-file-main"><span class="ap-file-name">${esc(f.name)}${f.location === 'external' ? ` <span class="badge">${t('artifacts_panel.project_copy')}</span>` : ''}${f.exists === false ? ` <span class="badge">${t('artifacts_panel.deleted')}</span>` : ''}</span>
-      <span class="ap-file-sub muted">${who ? esc(who) : `<code>${esc(slash(f.rel || ''))}</code>`}</span></span>
+      ${compact === true && !who && (!f.rel || f.rel === f.name) ? '' : `<span class="ap-file-sub muted">${who ? esc(who) : `<code>${esc(slash(f.rel || ''))}</code>`}</span>`}</span>
       <span class="ap-file-size muted">${esc(fmtSize(f.size))}</span></button>`;
   }
 
@@ -219,13 +231,13 @@
     const head = `<div class="ap-head"><span class="muted small">${p.files ? t('artifacts_panel.artifacts_count', { count: p.files.length }) : ''}</span>
       <span class="row">${p.run?.runDir ? `<button type="button" class="btn sm ghost" data-ap-folder title="${t('artifacts_panel.the_run_s_whole_folder_its')}">${t('artifacts_panel.open_run_folder')}</button>` : ''}
       ${p.runId ? `<button type="button" class="btn sm ghost" data-ap-full title="${t('artifacts_panel.all_of_this_run_s_files')}">${t('artifacts_panel.open_in_artifacts')}</button>` : ''}</span></div>`;
-    p.context = [];
+    if (!p.galleryRoot) p.context = [];
     if (!p.runId) return `<p class="empty muted">${t('artifacts_panel.select_a_run_to_see_its')}</p>`;
     const extras = extrasHtml(p.extras);
     if (p.files == null) return listWrap(`${head}${extras}<p class="muted small ap-pad">${t('artifacts_panel.loading')}</p>`);
     const error = p.error ? `<p class="error small ap-pad">${t('artifacts_panel.could_not_load_artifacts')} ${esc(p.error)}</p>` : '';
     if (p.flat) return listWrap(flatHtml(p, head, extras, error));
-    const shots = shotsHtml(p);
+    const shots = p.galleryRoot && p.evidence?.images?.length ? '' : shotsHtml(p);
     if (!p.files.length) {
       return listWrap(`${head}${extras}${error}<div class="ap-empty"><b>${t('artifacts_panel.no_artifacts_yet')}</b><p class="muted small">${t('artifacts_panel.handoff_notes_the_decision_log_documents')}</p></div>`);
     }
@@ -240,13 +252,13 @@
     if (p.cards) kinds.image = (kinds.image || 0) + p.cards;
     const sections = CATEGORIES.filter(([id]) => inView(f, id) && (!f.category || f.category === id)).map(([id, label]) => {
       const list = files.filter((x) => categoryOf(x) === id).sort(newest);
-      const withShots = id === 'screenshots' && showShots && (!f.category || f.category === id) && (p.cards || f.show === 'produced' || list.length);
+      const withShots = !!shots && id === 'screenshots' && showShots && (!f.category || f.category === id) && (p.cards || f.show === 'produced' || list.length);
       if (!list.length && !withShots) return '';
       const n = list.length + (withShots ? p.cards || 0 : 0);
-      return `<div class="ap-group" data-category="${id}"><div class="ap-group-head" data-testid="artifact-category-title">${esc(label)} <span class="muted">${n}</span></div>${withShots ? shots : ''}${list.map(fileHtml).join('')}</div>`;
+      return `<div class="ap-group" data-category="${id}"><div class="ap-group-head" data-testid="artifact-category-title">${esc(label)} <span class="muted">${n}</span></div>${withShots ? shots : ''}${list.map(file => fileHtml(file, !!p.galleryRoot)).join('')}</div>`;
     }).join('');
     const empty = sections ? '' : `<div class="ap-empty"><b>${f.category || f.kind ? t('artifacts_panel.nothing_matches_this_filter') : t('artifacts_panel.nothing_produced_yet')}</b><p class="muted small">${f.show === 'produced' ? t('artifacts_panel.show_all_also_lists_the_handoff') : t('artifacts_panel.choose_another_chip_or_open_the')}</p></div>`;
-    return listWrap(`${head}${extras}${error}${filtersHtml(f, counts, kinds)}${sections}${empty}`);
+    return listWrap(`${head}${extras}${error}${filtersHtml(f, counts, kinds, !!p.galleryRoot)}${sections}${empty}`);
   }
 
   // The gate: the screenshots lead, then the changed files and the developer's notes, then the run's
@@ -310,11 +322,14 @@
   }
   const newElementKeys = (cap) => new Set((cap?.new_elements || []).map((x) => x.name));
 
-  function shotCardHtml(ev, s, fresh = new Set()) {
+  function shotCardHtml(ev, s, fresh = new Set(), compare = false) {
     const sides = SIDES.map((k) => s.sides[k]).filter(Boolean);
     const fig = (x) => {
       const src = thumbs.get(tkey(x));
-      return `<figure><figcaption class="muted small" title="${esc(x.path)}">${esc(sideLabel(ev, x))}</figcaption><img ${ImageViewer.THUMB} alt="${esc(`${s.caption || s.key}: ${sideLabel(ev, x)}`)}" data-ap-img="${esc(x.file)}" data-ap-shot="${esc(tkey(x))}"${src ? ` src="${esc(src)}"` : ''} /></figure>`;
+      const label = compare && sides.length === 2
+        ? x.side === 'original' ? t('run.delivery_before') : t('run.delivery_after')
+        : sideLabel(ev, x);
+      return `<figure><figcaption class="muted small" title="${esc(sideLabel(ev, x))}">${esc(label)}</figcaption><img ${ImageViewer.THUMB} alt="${esc(`${s.caption || s.key}: ${sideLabel(ev, x)}`)}" data-ap-img="${esc(x.file)}" data-ap-shot="${esc(tkey(x))}"${src ? ` src="${esc(src)}"` : ''} /></figure>`;
     };
     const isNew = sides.length === 1 && sides[0].side === 'modified' && fresh.has(s.key);
     const only = isNew ? `<span class="badge ap-shot-badge new" title="${t('artifacts_panel.the_change_adds_this_element_the')}">${t('artifacts_panel.new_element_no_original')}</span>`
@@ -360,6 +375,24 @@
       ${captureSummaryHtml(cap)}${body}${ev?.images?.length ? historyHtml(p, ev, (x) => !latest(x)) : ''}</div>`;
   }
 
+  // Keep the comparison independent of file filters, searches and in-place previews.
+  function renderGallery(p) {
+    const gallery = p.galleryRoot;
+    p.context = [];
+    const html = p.evidence?.images?.length ? shotsHtml(p) : '';
+    gallery.hidden = !html;
+    if (p.galleryHtml === html) return;
+    p.galleryHtml = html;
+    gallery.innerHTML = html;
+    const history = gallery.querySelector('details');
+    if (history) history.ontoggle = () => {
+      if (!history.isConnected) return;
+      p.historyOpen = history.open;
+      if (history.open) paintThumbs(p, history);
+    };
+    paintThumbs(p, gallery);
+  }
+
   function shotsHtml(p) {
     p.cards = 0;
     if (p.evidence === undefined) return ''; // not loaded yet
@@ -377,7 +410,7 @@
       const head = issues.length > 1 || iss ? `<div class="ap-sub-head">${iss ? t('artifacts_panel.issue_iss', { iss: esc(iss) }) : t('artifacts_panel.other_screens')}</div>` : '';
       const mine = shots.filter((s) => (s.issue || '') === iss);
       ordered.push(...mine);
-      return `${head}${mine.map((s) => shotCardHtml(ev, s, fresh)).join('')}`;
+      return `${head}${mine.map((s) => shotCardHtml(ev, s, fresh, !!p.galleryRoot)).join('')}`;
     }).join('');
     p.context = ordered;
     p.cards = ordered.length;
@@ -388,6 +421,19 @@
   // opening in the viewer with its pair
   function historyHtml(p, ev, isOld = (x) => !x.final) {
     const old = ev.images.filter(isOld);
+    if (p.galleryRoot && old.length) {
+      const ordered = [...(ev.rounds || [])].reverse();
+      const previous = historyShots(ev, old).map(s => s.sides.modified || s.sides.original);
+      const rank = x => ordered.findIndex(r => r.step === x.step && r.round === x.round);
+      previous.sort((a, b) => rank(a) - rank(b));
+      const cards = previous.map(x => {
+        const label = roundText(p, x.step, x.round);
+        return `<button type="button" data-ap-hist="${esc(x.file)}" title="${esc(x.path)}">
+          <img alt="" data-ap-img="${esc(x.file)}" data-ap-shot="${esc(tkey(x))}">
+          <b>${esc(label)}</b><span class="text-cut">${esc(x.caption || x.key)}</span></button>`;
+      });
+      return `<details class="ap-history"${p.historyOpen ? ' open' : ''}><summary>${t('run.delivery_versions')} <span class="muted">${cards.length}</span></summary><div class="ap-rounds">${cards.join('')}</div></details>`;
+    }
     if (!old.length) return '';
     const rounds = [...(ev.rounds || [])].reverse();
     const item = (x) => `<button type="button" class="ap-file" data-ap-hist="${esc(x.file)}" data-ap-img="${esc(x.file)}" title="${esc(x.path)}">${artKindIcon('image')}
@@ -400,8 +446,9 @@
   }
 
   // Reads the screenshots shown without their image yet (once per file and capture)
-  async function paintThumbs(p) {
-    for (const el of p.root.querySelectorAll('img[data-ap-shot]:not([src])')) {
+  async function paintThumbs(p, area = p.root) {
+    for (const el of area.querySelectorAll('img[data-ap-shot]:not([src])')) {
+      if (!el.isConnected || el.closest?.('details:not([open])')) continue;
       const key = el.dataset.apShot;
       let src = thumbs.get(key);
       if (!src) {
@@ -585,6 +632,7 @@
 
   window.ArtifactsPanel = {
     CATEGORIES,
+    KINDS,
     captionOf,
     categoryOf,
     chipKindOf,

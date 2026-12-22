@@ -2,7 +2,8 @@
 // Settings screen, a page of sections (settings-markup.js): General (workspace folder, time zone, languages),
 // Interface (costs unit, the 24/7 chip, city glow, opening and stopping runs, voice input), Notifications (the
 // desktop's and Phone gates, #226: settings-phone.js), Agents & CLIs (installed CLIs and their sign-in on the
-// engine's machine, #740: settings-clis.js, also window.Settings.open's deep link), Execution (where the engine
+// engine's machine, #740: settings-clis.js, also window.Settings.open's deep link; with Accounts v2 on the page
+// Agents and accounts, #919: settings-accounts-v2.js), Execution (where the engine
 // runs (settings-engine.js), Keep awake (keep-awake.js), concurrent runs, the memory guard, the base check, platform
 // triggers), Backlog and roadmap (backlog defaults (#790: the default development workflow is each project's, not
 // a setting), the live roadmap), Budget (the daily and nightly caps, the live roadmap's and the Oracle's), Oracle
@@ -14,68 +15,96 @@
 // applyDeveloperMode, renderHeader, renderWorkspacePaths), commandHint (command-hint.js: the install
 // commands of missing CLIs) and window.BACKLOG_PLATFORMS (backlog.js). #329: its markup is
 // settings-markup.js, every text from the catalog through t (packages/shared/i18n.js, settings.* keys).
-// #412: searchSettings, the menu's "Search settings" field, finds a setting by name and opens its section.
+// #412: searchSettings, the "Search settings" field, finds a setting by name, lists the sections that match and opens one.
+// #984: the sections' menu is the app's submenu; repaintSettingsNav draws the compact select that stands in for it
+// while the sidebar is collapsed. The select and the search open a section with showSettingsTab, never showView,
+// which draws Fallbacks and Model limits again and would lose what was typed there.
 
 // Opens a section of the page (settings-markup.js: general, interface, notifications, agents, execution,
 // backlog, budget, oracle, data, advanced, about); 'phone', the old Phone gates tab, is in notifications.
+// #622 the section open, which lights its item in the Settings area's menu (navTab)
+let settingsSection = 'general';
 function showSettingsTab(name) {
   const tab = name === 'phone' ? 'notifications' : name;
-  document.querySelectorAll('.settings-tab').forEach((b) => {
-    const on = b.dataset.stab === tab;
-    b.classList.toggle('active', on);
-    if (on) b.hidden = false; // a deep link opens a section a search had filtered out (#412)
-    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
-  });
+  settingsSection = tab;
+  if (typeof paintNav === 'function' && state.view === 'settings') paintNav();
+  const select = $('[data-testid="settings-nav-select"]');
+  if (select) select.value = tab;
   document.querySelectorAll('.settings-page').forEach((p) => p.classList.toggle('hidden', p.dataset.spage !== tab));
+  window.SettingsAccountsV2?.fold(); // #929 leaving Agents and accounts gives the menu back on a phone's window
   // a section opens at its top, wherever the one before it was scrolled to
   const body = document.querySelector('.settings-body');
   if (body) body.scrollTop = 0;
-  if (tab === 'agents') renderTools();
+  if (tab === 'agents') { renderTools(); window.SettingsAccountsV2?.show(); }
   if (tab === 'about') renderAbout();
   if (tab === 'notifications') window.PhoneGatesSettings.render();
 }
 
-// #412: Settings' search (#set-search) finds a setting by its name across the sections. The index is read from
-// the page when searching, so the rows drawn later (fallbacks, accounts, triggers) count: each row's name (its
-// label's <b> and its controls' aria-label), each group caption and each section's name. Typing hides the menu
-// items with no match (and a caption left with none), the empty state when nothing matches; open (Enter)
-// opens the best match's section (exact, then starts with, then contains; case and accents ignored) with it in view.
-// Rows hidden by their switch (.hidden, [hidden]) are left out: they cannot be put in view.
-function searchSettings(query, open) {
+// #984: the compact select's options: the submenu's items, whose names are markup ("Agents &amp; CLIs"). Drawn on each
+// visit and when a name changes (the language, Accounts v2: settings-accounts-v2.js); the open search follows
+function repaintSettingsNav() {
+  const select = $('[data-testid="settings-nav-select"]');
+  if (!select) return;
+  const items = window.ViewRegistry?.areaItems?.(['settings'])[0]?.items || [];
+  const groups = [...new Set(items.map(({ item }) => item.group))];
+  const option = ({ item, label }) => `<option value="${esc(item.tab)}">${label}</option>`;
+  select.innerHTML = groups.map((g) => `<optgroup label="${t(`settings.nav.${g}`)}">${items.filter(({ item }) => item.group === g).map(option).join('')}</optgroup>`).join('');
+  select.value = settingsSection;
+  searchSettings($('#set-search')?.value || '');
+}
+
+// #412: what matches a name in Settings, [{ id, el, best }]: the section, the row (null: the section itself) and the
+// score (3 exact, 2 starts with, 1 contains; case and accents ignored). Read from the page when searching, so the
+// rows drawn later (fallbacks, accounts, triggers) count: each row's name (its label's <b> and its controls'
+// aria-label), each group caption and each section's name, as the compact select shows it.
+// Rows hidden by their switch (.hidden, [hidden]) are left out: they cannot be put in view. Those of a closed tab
+// (#919, settings-accounts-v2.js) are not: their tab is opened.
+function settingsMatches(query) {
   const q = window.SelectSearch.fold(query);
-  const score = (name) => { const n = window.SelectSearch.fold(name); return !n || !n.includes(q) ? 0 : n === q ? 3 : n.startsWith(q) ? 2 : 1; };
   const hits = [];
-  if (q) {
-    document.querySelectorAll('.settings-page').forEach((page) => {
-      const id = page.dataset.spage;
-      page.querySelectorAll('.s-row, h3.s-subtitle').forEach((el) => {
-        if (el.closest('.hidden:not(.settings-page), [hidden]')) return;
-        const names = [el.matches('.s-row') ? el.querySelector('.s-label b')?.textContent : el.textContent];
-        if (el.matches('.s-row')) el.querySelectorAll('[aria-label]').forEach((c) => names.push(c.getAttribute('aria-label')));
-        const best = Math.max(0, ...names.map(score));
-        if (best) hits.push({ id, el, best });
-      });
+  if (!q) return hits;
+  const score = (name) => { const n = window.SelectSearch.fold(name); return !n || !n.includes(q) ? 0 : n === q ? 3 : n.startsWith(q) ? 2 : 1; };
+  document.querySelectorAll('.settings-page').forEach((page) => {
+    const id = page.dataset.spage;
+    page.querySelectorAll('.s-row, h3.s-subtitle').forEach((el) => {
+      if (el.closest('.hidden:not(.settings-page):not([role="tabpanel"]), [hidden]')) return;
+      const names = [el.matches('.s-row') ? el.querySelector('.s-label b')?.textContent : el.textContent];
+      if (el.matches('.s-row')) el.querySelectorAll('[aria-label]').forEach((c) => names.push(c.getAttribute('aria-label')));
+      const best = Math.max(0, ...names.map(score));
+      if (best) hits.push({ id, el, best });
     });
-    document.querySelectorAll('.settings-tab').forEach((b) => {
-      const best = score(b.getAttribute('aria-label'));
-      if (best) hits.push({ id: b.dataset.stab, el: null, best });
-    });
-  }
-  const found = new Set(hits.map((h) => h.id));
-  document.querySelectorAll('.settings-tab').forEach((b) => { b.hidden = !!q && !found.has(b.dataset.stab); });
-  document.querySelectorAll('.settings-nav-group').forEach((g) => {
-    let n = g.nextElementSibling;
-    let any = false;
-    for (; n && n.classList.contains('settings-tab'); n = n.nextElementSibling) any = any || !n.hidden;
-    g.hidden = !any;
   });
+  document.querySelectorAll('[data-testid="settings-nav-select"] option').forEach((o) => {
+    const best = score(o.textContent);
+    if (best) hits.push({ id: o.value, el: null, best });
+  });
+  return hits;
+}
+
+// Typing lists the sections with a match, in the menu's order, or the empty state; the open section stays (#984)
+function searchSettings(query) {
+  const found = new Set(settingsMatches(query).map((h) => h.id));
+  const list = $('[data-testid="settings-search-results"]');
+  if (list) {
+    list.innerHTML = [...document.querySelectorAll('[data-testid="settings-nav-select"] option')].filter((o) => found.has(o.value))
+      .map((o) => `<button type="button" class="btn sm" data-section="${esc(o.value)}" data-testid="settings-search-result">${o.innerHTML}</button>`).join('');
+    list.hidden = !found.size;
+  }
   const empty = $('[data-testid="settings-search-empty"]');
-  if (empty) empty.hidden = !q || hits.length > 0;
-  if (!open || !hits.length) return;
-  // the best match: the highest score, the first in the page's order on a tie
+  if (empty) empty.hidden = !window.SelectSearch.fold(query) || found.size > 0;
+}
+
+// Opens the best match with it in view: of all (Enter in the field), or of one section (a click on its result).
+// The list stays as it is, so the result opened keeps the focus.
+function openSettingsMatch(query, section = null) {
+  const hits = settingsMatches(query).filter((h) => !section || h.id === section);
+  if (!hits.length) return;
+  // the highest score, the first in the page's order on a tie
   const hit = hits.reduce((a, b) => (b.best > a.best ? b : a));
   showSettingsTab(hit.id);
-  if (hit.el) hit.el.scrollIntoView({ block: 'center' });
+  if (!hit.el) return;
+  window.SettingsAccountsV2?.reveal(hit.el);
+  hit.el.scrollIntoView({ block: 'center' });
 }
 
 // #412: About, Agents & CLIs and Notifications › Phone gates draw their rows only when opened: the search draws
@@ -86,12 +115,12 @@ function drawLazySettings() {
   return settingsLazyDrawn;
 }
 
-// a new visit starts with an empty search: the whole menu, no empty state, the lazy sections drawn again on search
+// a new visit starts with an empty search: no list, no empty state, the lazy sections drawn again on search
 function resetSettingsSearch() {
   settingsLazyDrawn = null;
   const field = $('#set-search');
   if (field) field.value = '';
-  searchSettings('', false);
+  searchSettings('');
 }
 
 // Settings › General › Time zone (#273, time-zone.js): the IANA list, the saved zone (else the
@@ -140,6 +169,8 @@ async function refreshControlChannel() {
 async function renderSettings() {
   state.ws = await api.getWorkspace();
   state.settings = await api.getSettings();
+  window.SettingsAccountsV2?.apply();
+  window.SettingsExperimental?.render(); // #931: Advanced › Experimental features
   const ws = state.ws;
   $('#set-ws-path').textContent = ws.root;
   $('#set-ws-registry').textContent = ws.registry || t('settings.general.registry_env');
@@ -188,7 +219,7 @@ async function renderSettings() {
 // Settings › Agents & CLIs › Fallbacks and Limits per model (#262): settings.providers.<p>.fallbacks
 // (the ordered "provider:model" entries a turn out of credits moves on to) and settings.models.<id>
 // ({ timeout_factor, max_total_cost_usd }); every run gets them (packages/engine/service/areas/runs.js).
-// One Save / Cancel for both groups.
+// One Save / Cancel for both groups. With Accounts v2 on (#919) today's accounts are neither drawn nor saved here.
 const FALLBACK_ENTRY = /^[A-Za-z0-9_.-]+:\S+$/;
 function renderFallbackSettings() {
   const providers = state.settings.providers || {};
@@ -208,24 +239,30 @@ function renderFallbackSettings() {
         <label class="small">${t('settings.limits.cost')} <input type="number" class="s-num" data-ml="max_total_cost_usd" min="1" step="1" value="${esc(models[id]?.max_total_cost_usd ?? '')}" placeholder="${t('settings.limits.cost_placeholder')}" aria-label="${t('settings.limits.cost_label', { model: esc(id) })}" /></label>
       </div>
     </div>`).join('');
-  window.AccountsSettings.render($('#set-accounts'), state.settings); // #312: settings-accounts.js
+  if (!window.SettingsAccountsV2?.enabled()) window.AccountsSettings.render($('#set-accounts'), state.settings); // #312: settings-accounts.js
   $('#set-fallbacks-msg').textContent = '';
 }
 
 async function saveFallbackSettings() {
   const msg = $('#set-fallbacks-msg');
+  const refuse = (el, text) => {
+    msg.className = 'small error';
+    msg.textContent = text;
+    window.SettingsAccountsV2?.reveal(el);
+    el.focus({ preventScroll: true });
+  };
   const providers = { ...(state.settings.providers || {}) };
   for (const el of document.querySelectorAll('#set-fallbacks [data-fb-provider]')) {
     const entries = el.value.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
     const bad = entries.find((e) => !FALLBACK_ENTRY.test(e));
-    if (bad) { msg.className = 'small error'; msg.textContent = t('settings.fallbacks.invalid', { entry: bad }); el.focus({ preventScroll: true }); return; }
+    if (bad) { refuse(el, t('settings.fallbacks.invalid', { entry: bad })); return; }
     const { fallbacks: _old, ...rest } = providers[el.dataset.fbProvider] || {};
     providers[el.dataset.fbProvider] = entries.length ? { ...rest, fallbacks: entries } : rest;
     if (!Object.keys(providers[el.dataset.fbProvider]).length) delete providers[el.dataset.fbProvider];
   }
   // #312: the accounts of each provider, saved with the fallbacks
-  const accounts = window.AccountsSettings.collect($('#set-accounts'));
-  if (accounts.invalid) { msg.className = 'small error'; msg.textContent = t('settings.accounts.invalid'); accounts.invalid.focus({ preventScroll: true }); return; }
+  const accounts = window.SettingsAccountsV2?.enabled() ? { accounts: {} } : window.AccountsSettings.collect($('#set-accounts'));
+  if (accounts.invalid) { refuse(accounts.invalid, t('settings.accounts.invalid')); return; }
   for (const [p, list] of Object.entries(accounts.accounts)) {
     const { accounts: _old, ...rest } = providers[p] || {};
     providers[p] = list.length ? { ...rest, accounts: list } : rest;
@@ -236,7 +273,7 @@ async function saveFallbackSettings() {
     for (const el of row.querySelectorAll('[data-ml]')) {
       const n = Number(el.value);
       el.classList.toggle('invalid', el.value !== '' && !(n > 0));
-      if (el.value !== '' && !(n > 0)) { msg.className = 'small error'; msg.textContent = t('settings.limits.invalid'); el.focus({ preventScroll: true }); return; }
+      if (el.value !== '' && !(n > 0)) { refuse(el, t('settings.limits.invalid')); return; }
       if (el.value !== '') lim[el.dataset.ml] = n;
     }
     if (Object.keys(lim).length) models[row.dataset.mlModel] = lim;
@@ -261,16 +298,34 @@ function machineLineText(mp) {
   });
 }
 
+// #1033: settings:machineProfile, one request open at a time in this window. Who asks meanwhile shares it; a save
+// (saved) needs values read after it, so it waits for the one open and shares a single new request with other saves.
+let machineProfileOpen = null;
+let machineProfileNext = null;
+let machineProfileSaves = 0;
+function readMachineProfile(saved) {
+  if (!machineProfileOpen) {
+    machineProfileOpen = api.machineProfile().catch(() => null).finally(() => { machineProfileOpen = null; });
+    return machineProfileOpen;
+  }
+  if (saved) machineProfileNext ??= machineProfileOpen.then(() => { machineProfileNext = null; return readMachineProfile(); });
+  return machineProfileNext || machineProfileOpen;
+}
+
 // Settings › Execution › Concurrent runs (settings.concurrentRuns) and the machine profile (#367,
 // settings.machineProfile, packages/engine/domains/machine/machine-profile.js through settings:machineProfile): the maximum and
 // the test workers per run follow this machine in auto; a value typed here makes them manual.
-async function renderConcurrency() {
+async function renderConcurrency(saved = false) {
   const c = state.settings.concurrentRuns || {};
   $('#set-cr-enabled').checked = !!c.enabled;
   $('#set-cr-project').value = c.perProject || '';
   $('#set-cr-sims').checked = !!c.countSimulations;
+  $('#set-cr-documents').value = c.documents || 20; // #741 its own limit, kept even with concurrent runs off
   document.querySelectorAll('#set-concurrency .cr-opt').forEach((el) => el.classList.toggle('hidden', !c.enabled));
-  const mp = state.machineProfile = await api.machineProfile().catch(() => null);
+  const save = saved ? ++machineProfileSaves : machineProfileSaves;
+  const mp = await readMachineProfile(saved);
+  if (save !== machineProfileSaves) return; // saved again meanwhile: that save draws the values
+  state.machineProfile = mp;
   $('#set-cr-max').value = mp?.concurrentRuns || c.max || 2;
   $('#set-mp-workers').value = mp?.testWorkers || '';
   const st = mp?.state || 'unknown';
@@ -297,11 +352,12 @@ async function renderConcurrency() {
 const crInt = (sel, max = 20) => { const n = Math.floor(Number($(sel).value)); return Number.isFinite(n) && n >= 1 ? Math.min(n, max) : null; };
 const crSettings = (patch = {}) => ({
   enabled: $('#set-cr-enabled').checked, max: crInt('#set-cr-max') || 2,
-  perProject: crInt('#set-cr-project'), countSimulations: $('#set-cr-sims').checked, ...patch,
+  perProject: crInt('#set-cr-project'), countSimulations: $('#set-cr-sims').checked,
+  documents: crInt('#set-cr-documents', 100) || 20, ...patch,
 });
 async function saveMachineProfile(patch) {
   state.settings = await api.setSettings(patch);
-  await renderConcurrency();
+  await renderConcurrency(true);
   renderHeader();
 }
 
@@ -836,14 +892,19 @@ async function changeWorkspace() {
 let settingsWatching = false;
 registerView({
   id: 'settings',
-  nav: { label: 'Settings', order: 110, icon: window.Icons.icon('settings') },
+  nav: { label: 'Settings', area: 'settings', icon: window.Icons.icon('settings') },
+  navTab: () => settingsSection,
   markup: () => window.SettingsMarkup(),
   mount() {
-    document.querySelectorAll('.settings-tab').forEach((b) => (b.onclick = () => showSettingsTab(b.dataset.stab)));
-    // #412: typing filters the menu, Enter opens the best match
+    $('[data-testid="settings-nav-select"]').onchange = (e) => showSettingsTab(e.target.value);
+    // #412: typing lists the sections that match, Enter opens the best match, a click a section's own (#984)
     $('#set-search').onfocus = () => drawLazySettings();
-    $('#set-search').oninput = (e) => drawLazySettings().then(() => searchSettings(e.target.value, false));
-    $('#set-search').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); drawLazySettings().then(() => searchSettings(e.target.value, true)); } };
+    $('#set-search').oninput = (e) => drawLazySettings().then(() => searchSettings(e.target.value));
+    $('#set-search').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); drawLazySettings().then(() => openSettingsMatch(e.target.value)); } };
+    $('[data-testid="settings-search-results"]').onclick = (e) => {
+      const result = e.target.closest('[data-section]');
+      if (result) openSettingsMatch($('#set-search').value, result.dataset.section);
+    };
     $('#btn-ws-open').onclick = () => api.openWorkspace();
     $('#btn-ws-change').onclick = changeWorkspace;
     $('#btn-tools-refresh').onclick = renderTools;
@@ -910,7 +971,7 @@ registerView({
       state.settings = await api.setSettings({ notificationRetentionDays: Number.isFinite(n) && n >= 0 ? Math.min(n, 3650) : 30 });
       e.target.value = state.settings.notificationRetentionDays;
     };
-    for (const sel of ['#set-cr-enabled', '#set-cr-max', '#set-cr-project', '#set-cr-sims']) $(sel).onchange = saveConcurrency;
+    for (const sel of ['#set-cr-enabled', '#set-cr-max', '#set-cr-project', '#set-cr-sims', '#set-cr-documents']) $(sel).onchange = saveConcurrency;
     $('#set-mp-workers').onchange = saveTestWorkers;
     $('#set-mp-use').onclick = useMachineValues;
     $('#set-mp-auto').onclick = machineProfileToAuto;
@@ -923,7 +984,9 @@ registerView({
     for (const sel of ['#set-live-cap', '#set-live-stages', '#set-live-budget', '#set-live-refresh']) $(sel).onchange = saveLiveSettings;
     for (const sel of ['#set-budget-day', '#set-budget-night']) $(sel).onchange = saveBudgetSettings;
     $('#set-oracle-wake').onchange = saveOracleWake;
+    window.SettingsAccountsV2?.apply(); // drawn again for another language
+    window.SettingsExperimental?.render();
   },
   // #740: a visit not opened by the deep link drops it. #245: showView('settings', { tab }) opens that section
-  show: (opts) => { window.SettingsClis.onShow(); resetSettingsSearch(); renderSettings(); if (opts?.tab) showSettingsTab(opts.tab); },
+  show: (opts) => { window.SettingsClis.onShow(); resetSettingsSearch(); window.SettingsAccountsV2?.visit(); repaintSettingsNav(); renderSettings(); if (opts?.tab) showSettingsTab(opts.tab); },
 });

@@ -17,6 +17,7 @@
 // - cardIssueType(card): a discovery card's type (the Inbox picker, discovery-commit.js): its `type:<t>` tag,
 //   else fix for a bug / hotfix card, else suggestIssueType of its title and document;
 // - withTypeTag(tags, t): the card's tags with `type:<t>` in place of any other type tag.
+// - #580 usesTypeLabels(labels): a repository's labels hold a `type:<t>` one (a filing adds its type only then).
 // - #288 a breaking change is a modifier of a type, not a type: BREAKING_LABEL ('breaking') is the label a filing
 //   adds; isBreakingLabel(label): `breaking` / `breaking change` / `breaking-change` (any case, string or
 //   { name }; release-version.js isBreaking delegates here); isBreakingIssue(issue): such a label or a title
@@ -109,6 +110,10 @@
   /** @param {any[] | null | undefined} tags @param {string} t @returns {string[]} */
   const withTypeTag = (tags, t) => [...(tags || []).map(labelName).filter((n) => !TYPE_LABEL.test(n)), ...(typeLabel(t) ? [`type:${t}`] : [])];
 
+  /** #580: a repository's labels (names or { name }) hold a `type:<t>` label: the project already uses them.
+   * @param {any[] | null | undefined} labels @returns {boolean} */
+  const usesTypeLabels = (labels) => (labels || []).some((l) => TYPE_LABEL.test(labelName(l)));
+
   const api = {
     BREAKING_LABEL,
     breakingLabelOf,
@@ -124,6 +129,7 @@
     suggestIssueType,
     typeLabel,
     typeOfLabel,
+    usesTypeLabels,
     withTypeTag,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;

@@ -1,33 +1,28 @@
-// #516: Home › Overview's "Cost" tile (homeLast24Html, data-testid="home-cost-24h") in tokens, the
-// default of #143: "291,3k tokens" at the tile's 18px was wider than a 130px tile (113px of content)
-// and ended in "tok…". The figure keeps the tile's size and its unit reads small beside it
-// (.home-well-unit), the text unchanged; in dollars the value has no unit part.
+// Dashboard’s AI usage metric shows dollars and tokens together, localized.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadPage } = require('../agent-chat-page-harness');
-const { findEl, visibleText } = require('../page-pieces');
+const { visibleText } = require('../page-pieces');
 
-const RUN = () => ({ runId: '20261209-100000-c0571516', status: 'success', mock: false, startedAt: new Date(Date.now() - 3600e3).toISOString(), finishedAt: new Date().toISOString(), costUsd: 1.5, tokens: { input: 200000, output: 91300, cache_read: 0, cache_write: 0 } });
-
-async function costTile(settings, lang) {
-  const page = await loadPage({ api: { getSettings: async () => ({ ...settings }) } });
+async function projectStats(lang, costs) {
+  const page = await loadPage();
+  const startedAt = new Date().toISOString();
   page.sandbox.__lang = lang;
-  page.run('I18n.setLanguage(__lang)');
-  page.sandbox.__d = { runs: [RUN()] };
-  const el = findEl(String(page.run('homeLast24Html(__d)')), (e) => e.attrs['data-testid'] === 'home-cost-24h');
-  assert.ok(el, 'the Cost tile is drawn');
-  return el;
+  page.sandbox.__data = {
+    projectId: 'p1', active: [], updatedAt: Date.now(),
+    runs: costs.map((cost) => ({ projectId: 'p1', startedAt, ...cost })),
+  };
+  const markup = page.run('I18n.setLanguage(__lang); __data.today = TimeZone.dayKey(__data.updatedAt, TimeZone.current()); homeBlocksHtml(__data)');
+  return visibleText(String(markup)).replace(/\s+/g, ' ');
 }
 
-test('#516 Home\'s Cost tile in tokens (pt-BR): the figure in the tile\'s size, "tokens" as a small unit', async () => {
-  const el = await costTile({}, 'pt-BR');
-  const b = findEl(el.inner, (e) => e.name === 'b');
-  assert.match(b.inner, /^291,3k<span class="home-well-unit"> tokens<\/span>$/);
-  assert.match(visibleText(el.inner).replace(/\s+/g, ' '), /291,3k tokens/);
+test('Dashboard shows the localized tokens and known dollars together', async () => {
+  const html = await projectStats('pt-BR', [{ costUsd: 1.5, tokens: { input: 200000, output: 91300, cache_read: 10000 } }]);
+  assert.match(html, /1,50/);
+  assert.match(html, /291,3k tokens/);
 });
 
-test('#516 Home\'s Cost tile in dollars has no unit part', async () => {
-  const el = await costTile({ costUnit: 'dollars' }, 'en');
-  const b = findEl(el.inner, (e) => e.name === 'b');
-  assert.equal(b.inner, '$1.50');
+test('Dashboard leaves the dollar figure unknown when no run has known pricing', async () => {
+  const html = await projectStats('en', [{ costUnknown: true, tokens: { input: 100, output: 20 } }]);
+  assert.match(html, /AI usage — 120 tokens/);
 });

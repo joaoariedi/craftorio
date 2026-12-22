@@ -21,14 +21,11 @@ screen; they are skipped for changes without UI. You run unattended: record a de
 rules below are this orchestrator's: elsewhere the reviewer never blocks on a missing house rule nor
 asks for a behaviour the task did not ask for (a suggestion at most).
 
-- **Reuse the shared components** before writing new ones: the project's docs name them (this
-  orchestrator: `docs/agents/renderer/ui-conventions.md`; elsewhere the design system, the
-  shared stylesheet or component folder). Copy the markup of a screen that already uses them.
-- **Icons come only from the kit**: this orchestrator draws every icon with `Icons.icon(name)` from
-  `packages/ui-kit/icons.js` (Lucide icons copied by `scripts/lucide-icons.js`), the same action
-  with the same icon on every screen; no inline `<svg>` icon (`npm run check`, rule
-  `inline-icons`; illustrations are listed in `scripts/inline-icons.js`). Elsewhere, the
-  project's own icon set.
+- **Reuse the shared components** before writing new ones: the project's docs name them (its
+  agent instructions, the design system, the shared stylesheet or component folder). Copy the markup of a screen that already uses them.
+- **Icons come only from the kit**: the project's own icon set (this orchestrator's ui-kit
+  `icons.js`, Lucide icons: its agent instructions say how), the same action with the same icon
+  on every screen; no inline `<svg>` icon where the kit has one.
 - **Controls follow the data**: a fixed list (`enum`) is a select or a segmented toggle, never a
   text box; a flag is a switch or a checkbox; free text only for free values. Short values (a mode,
   a language, a number) get a short control, never a full-width box.
@@ -43,9 +40,9 @@ asks for a behaviour the task did not ask for (a suggestion at most).
 - **Focus on the control**, not on a whole row or card; keyboard reachable, visible focus.
 - **Stable locators**: every new control an end-to-end scenario could use gets a semantic element
   or an ARIA `role` with an accessible name (a `<button>` with its text, `aria-label` on an icon
-  button), and a `data-testid` (kebab-case, named after what it is, e.g. `gate-approve`) on the
-  controls and containers a step asserts on. E2E steps locate by role and test id, never by CSS
-  classes or layout.
+  button); when the project already uses test ids, a `data-testid` too (kebab-case, named after
+  what it is, e.g. `gate-approve`) on the controls and containers a step asserts on. E2E steps
+  locate by role (and test id where the project uses them), never by CSS classes or layout.
 - **Quiet by default**: optional fields appear when set or when asked ("add note"), not as empty
   inputs everywhere. Edit areas look like edit areas (a framed panel), not like raw controls.
 - **States**: every screen you add or change has its empty state, its edit state, its error state
@@ -103,8 +100,8 @@ worst first | more ▸ caveats`). Check it against the checklist, the design rul
   every edit form, menu, empty state and error state the change adds, each with how to reach it
   (e.g. the screenshot command's `--click <css selector>`, a tab, a mode). Keep it to the states
   that change; at most 4 beyond the default view.
-- A data-heavy screen (lists, reports, charts, the city) adds a real-scale state from the shared
-  `largeProjectFixture` (`scripts/screenshot/helpers.js`).
+- A data-heavy screen (lists, reports, charts, the city) adds a real-scale state from the
+  project's large demo data, when it has some.
 
 ## Evidence and UI reviewer: capture the states, then review them
 

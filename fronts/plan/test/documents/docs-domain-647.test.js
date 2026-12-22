@@ -275,6 +275,16 @@ test('#647 the draft of a document the run created is written into it', (t) => {
   assert.equal(read(r, 'docs/work/write-doc/intent.pt-BR.md'), DRAFT.translation_text);
 });
 
+// #580: a writer's answer may come without a translation
+test('#580 applyDraft refuses a draft without translation for a document that keeps one, and writes nothing', (t) => {
+  const r = repo(t);
+  const commits = commitCount(r);
+  const out = load().applyDraft(r.dir, { item: 'demo', doc: 'intent', source: INTENT.replace('People lose track.', 'People lose their notes.'), translation: null });
+  assert.equal(out.commit, null);
+  assert.equal(out.problems.some((p) => p.includes('intent.pt-BR.md')), true, JSON.stringify(out.problems));
+  assert.deepEqual([read(r, 'docs/work/demo/intent.md'), read(r, 'docs/work/demo/intent.pt-BR.md'), commitCount(r)], [INTENT, INTENT_PT, commits]);
+});
+
 test('#647 the draft never replaces a document that already existed', (t) => {
   const r = repo(t, { 'docs/work/write-doc/intent.md': INTENT, 'docs/work/write-doc/intent.pt-BR.md': INTENT_PT });
   const { emit, base } = followRun(t, r);
@@ -285,4 +295,15 @@ test('#647 the draft never replaces a document that already existed', (t) => {
   assert.equal(read(r, 'docs/work/write-doc/intent.md'), INTENT);
   assert.equal(read(r, 'docs/work/write-doc/intent.pt-BR.md'), INTENT_PT);
   assert.equal(commitCount(r), commits);
+});
+
+test('#580 applyDraft writes and commits the source alone for a document with no translation', (t) => {
+  const plain = DRAFT.source_text.replace(/^translation: intent\.pt-BR\.md\r?\n/m, '');
+  // the skeleton createDoc leaves for a project that keeps no translation
+  const r = repo(t, { 'docs/work/write-doc/intent.md': '---\nitem: write-doc\n---\n\n# Intent: write-doc\n' });
+  const commits = commitCount(r);
+  const out = load().applyDraft(r.dir, { item: 'write-doc', doc: 'intent', source: plain, translation: null });
+  assert.deepEqual(out.problems, []);
+  assert.notEqual(out.commit, null);
+  assert.deepEqual([read(r, 'docs/work/write-doc/intent.md'), fs.existsSync(path.join(r.dir, 'docs', 'work', 'write-doc', 'intent.pt-BR.md')), commitCount(r)], [plain, false, commits + 1]);
 });

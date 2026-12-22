@@ -17,9 +17,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
 const Language = require('@craftorio/shared/language');
-const { engineGitEnv, withSafeGit } = require('./engine-git');
+const { gitLogSync } = require('./engine-git');
 const { projectDocument } = require('./project-document');
 
 // a BCP-47 language tag (en, pt-BR, zh-Hant-TW); BCP-47 is case-insensitive
@@ -70,15 +69,7 @@ function readmeText(dir) {
 }
 
 /** @param {string} dir @returns {string} the subjects and bodies of the 30 last commits, '' when git cannot read them */
-function recentCommitsText(dir) {
-  try {
-    return execFileSync('git', withSafeGit(['log', '-n', '30', '--format=%s%n%b']), {
-      cwd: dir, env: engineGitEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000, windowsHide: true,
-    });
-  } catch {
-    return '';
-  }
-}
+const recentCommitsText = (dir) => gitLogSync(dir, ['-n', '30', '--format=%s%n%b']);
 
 /**
  * #612: the language a repository is written in when its manifest says none: its README, its recent commits and

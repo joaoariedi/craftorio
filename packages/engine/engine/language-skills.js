@@ -17,7 +17,10 @@ const LANGUAGE_FILES = {
   go: { ext: ['.go'], names: ['go.mod', 'go.sum'] },
   java: { ext: ['.java', '.kt', '.kts'], names: ['pom.xml'] },
   js: { ext: ['.cjs', '.cts', '.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx'], names: ['package.json', 'package-lock.json'] },
+  // #577 (`other` has no files of its own: a change to it alone loads the main language's skills)
+  php: { ext: ['.php'], names: ['composer.json', 'composer.lock'] },
   python: { ext: ['.py', '.pyi'], names: ['Pipfile', 'pyproject.toml', 'requirements.txt', 'setup.py'] },
+  ruby: { ext: ['.rake', '.rb'], names: ['Gemfile', 'Gemfile.lock', 'Rakefile'] },
   rust: { ext: ['.rs'], names: ['Cargo.lock', 'Cargo.toml'] },
 };
 

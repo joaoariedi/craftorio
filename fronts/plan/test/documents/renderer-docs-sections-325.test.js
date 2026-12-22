@@ -304,6 +304,12 @@ test('#325 the section list has one item per ## section, in order, each with a r
   assert.deepEqual(list.map((i) => i.id), SECTIONS);
   for (const i of list) assert.equal(i.state === '' || STATES.includes(i.state), true, `${i.id} has the state "${i.state}"`);
   assert.equal(list.find((i) => i.id === 'open-questions')?.state, 'decisions');
+  for (const [body, count] of [['Não há decisões em aberto.', 2], ['No open questions.', 2], ['Who owns the task?', 3]]) {
+    const markdown = SPEC_MD.split('## Open questions')[0] + '## Open questions\n\n' + body;
+    const draft = await editorApp({ api: { readDoc: async () => ({ item: ITEM, doc: 'spec', status: 'draft', source: { file: 'spec.md', markdown } }) } });
+    await openSpec(draft);
+    assert.equal(items(draft).length, count, body);
+  }
   assert.deepEqual(list.map((i) => i.text.includes({ requirements: 'Requirements', design: 'Design', 'open-questions': 'Open questions' }[i.id])), [true, true, true]);
 });
 
@@ -335,16 +341,22 @@ test('#325 a click on a section item shows that section in the pane and marks it
   assert.deepEqual(shown(app), ['open-questions']);
 });
 
-test('#325 previous / next links walk the sections; none before the first, none after the last', async () => {
-  const app = await editorApp();
+test('#325 marking a section advances, the section list returns, and sidebar jumps never count as read', async () => {
+  const markdown = SPEC_MD.split('## Open questions')[0] + '## Areas of concern\n\nWatch storage.\n\n## Open questions\n\nA entrevista resolveu todas as perguntas em aberto.';
+  const app = await editorApp({ api: { readDoc: async () => ({ item: ITEM, doc: 'spec', status: 'draft', source: { file: 'spec.md', markdown } }) } });
   await openSpec(app);
-  assert.deepEqual([linkTarget(app, 'prev'), linkTarget(app, 'next')], [null, 'design']);
-  await clickSection(app, linkTarget(app, 'next'), 'docs-section-next', ['#docs-section-pane', '#docs-editor']);
+  const { pressReading } = require('./reading-steps.js');
+  app.run('window.matchMedia = () => ({ matches: true })');
+  assert.equal(app.el('#docs-section-nav').innerHTML.includes('data-docs-read="previous"'), false);
+  await pressReading(app, 'mark');
   assert.deepEqual([currentIds(app), shown(app)], [['design'], ['design']]);
-  await clickSection(app, 'open-questions', 'docs-section-next', ['#docs-section-pane', '#docs-editor']);
-  assert.deepEqual([linkTarget(app, 'prev'), linkTarget(app, 'next')], ['design', null]);
-  await clickSection(app, linkTarget(app, 'prev'), 'docs-section-prev', ['#docs-section-pane', '#docs-editor']);
+  assert.doesNotMatch(app.el('#docs-section-nav').innerHTML, /data-docs-read="previous"/);
+  await clickSection(app, 'requirements', 'docs-section-item', ['#docs-section-list', '#docs-editor']);
+  assert.deepEqual(currentIds(app), ['requirements']);
+  await clickSection(app, 'areas-of-concern', 'docs-section-item', ['#docs-section-list', '#docs-editor']);
+  await pressReading(app, 'mark');
   assert.deepEqual(currentIds(app), ['design']);
+  assert.equal(app.callsTo('acceptDoc').length, 0);
 });
 
 // ---- one next step ----------------------------------------------------------------------------------
@@ -357,7 +369,7 @@ test('#325 the next-step bar holds the only primary button of the editor (a draf
     assert.deepEqual(primaries.map((c) => c.attrs['data-testid'] || c.text), ['docs-next-step'], `events ${JSON.stringify(events)}`);
     const step = nextStep(app);
     assert.equal(step.inBar, true, 'docs-next-step is not inside docs-next-step-bar');
-    assert.deepEqual([step.disabled, step.title], [false, ''], `events ${JSON.stringify(events)}`); // #566: D1 makes the step "Apply the 1 recommended", on (no disabled "1 decision has no answer yet")
+    assert.deepEqual([step.disabled, step.title], [true, '1 decision has no answer yet'], `events ${JSON.stringify(events)}`);
   }
 });
 
@@ -389,12 +401,44 @@ test('#325 every disabled control of the editor has a title saying what it waits
   }
 });
 
-test('#325 a review note\'s Apply off without a run says why in visible text, not only in its title', async () => {
-  const app = await editorApp();
-  await openSpec(app, [REVIEW, { type: 'run.finished' }]);
-  const apply = controls(app).find((c) => c.attrs['data-testid'] === 'docs-note-apply'); // #329 the notes' own testids (docs-review.js)
-  assert.equal(apply ? isDisabled(apply) : null, true, 'Apply is not off without a run');
-  assert.deepEqual(hiddenReasons(app), []);
+test('#829 any section can stay unread while the Spec is approved', async () => {
+  const app = await editorApp({ api: { readDoc: async () => ({ item: ITEM, doc: 'spec', status: 'draft', source: { file: 'spec.md', markdown: '## Design\n\nText.\n\n## Requirements\n\nMore text.\n' } }), acceptDoc: async () => ({}) } });
+  await openSpec(app, [EDIT_GATE]);
+  app.run('confirmDialog = async () => true');
+  assert.equal(nextStep(app).disabled, false);
+  const { pressReading } = require('./reading-steps.js');
+  assert.match(app.el('.docs-final-slot').innerHTML, /data-docs-read="finish"/);
+  await app.click('#read-finish', { dataset: { docsRead: 'finish' }, attrs: { 'data-docs-read': 'finish' }, within: ['.docs-final-slot', '#docs-editor'] });
+  await pressReading(app, 'approve');
+  assert.equal(app.callsTo('acceptDoc').length, 1);
+});
+
+const readCounter = (app) => text(app.el('#docs-section-items .docs-kicker').innerHTML);
+
+// an Intent numbers its pending questions in the list, as one more section before the outcome
+test('#834 the reading counter counts the sections the list numbers, the pending questions too', async () => {
+  const markdown = '# Write doc\n\n## Problem\n\nNo list.\n\n## Proposed outcome\n\nA list.\n\n## Open questions\n\n**D1. Offline list?** Should the list work offline? **Recommended:** yes.\n';
+  const app = await editorApp({ api: { readDoc: async () => ({ item: ITEM, doc: 'intent', status: 'draft', source: { file: 'intent.md', markdown } }) } });
+  await app.run(`DocsActions.openDoc('${ITEM}', 'intent')`);
+  await app.settle(10);
+  assert.deepEqual(items(app).map((i) => i.id), ['problem', 'open-questions', 'proposed-outcome']);
+  assert.match(readCounter(app), /\b0 of 3 read$/);
+  const { pressReading } = require('./reading-steps.js');
+  app.run('window.matchMedia = () => ({ matches: true })');
+  await pressReading(app, 'mark');
+  assert.match(readCounter(app), /\b1 of 3 read$/);
+});
+
+test('#834 with no section read, the reader says once, by the reading button, that reading is optional', async () => {
+  const markdown = SPEC_MD.split('## Open questions')[0] + '## Areas of concern\n\nWatch storage.\n\n## Open questions\n\nNo open questions.\n';
+  const app = await editorApp({ api: { readDoc: async () => ({ item: ITEM, doc: 'spec', status: 'draft', source: { file: 'spec.md', markdown } }) } });
+  await openSpec(app, [EDIT_GATE]);
+  assert.equal(items(app).length, 3);
+  assert.match(readCounter(app), /\b0 of 3 read$/);
+  assert.equal(nextStep(app).disabled, false, 'the Spec cannot be signed with no section read');
+  const nav = app.el('#docs-section-nav').innerHTML;
+  assert.match(nav, /data-docs-read="mark"/);
+  assert.equal((text(nav).match(/optional/gi) || []).length, 1, `by the button: "${text(nav)}"`);
 });
 
 test('#325 Retry and Stop of a merge gate, off while the answer is on its way, say why in visible text', async () => {
@@ -421,14 +465,19 @@ test('#325 a gate answer that fails turns the gate buttons and the next step bac
     { name: 'resolveApproval rejects at the merge gate', events: [MERGE_GATE], choice: 'yes', api: { resolveApproval: fail }, shown: ['doc-gate-retry', 'doc-gate-stop'] },
   ];
   for (const c of cases) {
-    const app = await editorApp({ api: c.api });
+    const app = await editorApp({ api: {
+      readDoc: async () => ({ item: ITEM, doc: 'spec', status: 'draft', source: { file: 'spec.md', markdown: '## Design\n\nReady.\n' } }),
+      ...c.api,
+    } });
     await openSpec(app, c.events);
+    app.run('confirmDialog = async () => true');
     await app.click('#docs-editor', { dataset: { docsGate: c.choice } });
     await app.settle(10);
     const gate = controls(app).filter((b) => GATE_IDS.includes(b.attrs['data-testid']));
     assert.deepEqual(gate.map((b) => b.attrs['data-testid']), c.shown, `${c.name}: the gate's buttons`);
     assert.deepEqual(gate.filter(isDisabled).map((b) => b.attrs['data-testid']), [], `${c.name}: gate buttons still off after the error`);
     assert.equal(nextStep(app).disabled, false, `${c.name}: the next step is still off after the error`);
+    assert.match(String(app.el('#docs-editor-error').textContent), /the answer failed/);
     assert.equal(liveText(app, 'docs-next-step-status').includes('Wait for the current request to finish.'), false, `${c.name}: the status line still says to wait`);
   }
 });
@@ -446,13 +495,12 @@ test('#325 the writer drawer is closed by default; its button opens it and close
   assert.equal(drawerOpen(app), false, 'the button did not close the drawer');
 });
 
-test('#325 Edit on a review note opens the writer drawer with the note\'s text in its box', async () => {
+test('#829 internal review cannot prefill the writer’s chat', async () => {
   const app = await editorApp();
   await openSpec(app, [REVIEW, EDIT_GATE]);
-  assert.equal(drawerOpen(app), false, 'the drawer is open before Edit');
-  await clickIn(app, 'data-docs-note-edit', '0');
-  assert.equal(drawerOpen(app), true, 'Edit did not open the writer drawer');
-  assert.equal(app.el('[data-testid="agent-chat-input"]').value, 'Name the offline case.');
+  await toggleDrawer(app);
+  assert.equal(drawerOpen(app), true);
+  assert.equal(app.el('[data-testid="agent-chat-input"]').value || '', '');
 });
 
 // a panel opened over another: Versions (the Diff) over the chosen section, the drawer over the Diff

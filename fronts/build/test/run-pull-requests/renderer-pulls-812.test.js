@@ -92,12 +92,12 @@ async function select(app, number) {
 
 // ---- the menu ----------------------------------------------------------------------------------
 
-test('#812 menu: the entry is named PRs on GitHub and MRs on GitLab, in Code & Build', async () => {
+test('#812 menu: the screen is named PRs on GitHub and MRs on GitLab, in Build (#622)', async () => {
   const app = loadApp({ api: { listProjects: async () => PROJECTS } });
   await app.boot();
   const def = app.defs.get('pulls');
   const v = app.run('window.PullsView');
-  assert.deepEqual([def?.nav?.group, v?.menuLabel('github'), v?.menuLabel('gitlab')], ['build', 'PRs', 'MRs']);
+  assert.deepEqual([def?.nav?.area, v?.menuLabel('github'), v?.menuLabel('gitlab')], ['build', 'PRs', 'MRs']);
 });
 
 test('#812 menu: its count is the number of pull requests that need the owner', async () => {

@@ -49,7 +49,7 @@ Then('the PR monitor offers Merge', async ({ e2e }) => {
   const button = card(e2e.window).getByTestId('pr-merge');
   await expect(button).toBeVisible({ timeout: READ_TIMEOUT });
   await expect(button).toBeEnabled();
-  await expect(button).toHaveAccessibleName(/^Merge\b/);
+  await expect(button).toHaveAccessibleName('Approve and merge');
 });
 
 Then('the PR monitor offers no Merge', async ({ e2e }) => {
@@ -70,9 +70,11 @@ Then('the PR monitor says the merge is blocked by {string}', async ({ e2e }, rea
 
 When('I merge the pull request from the PR monitor', async ({ e2e }) => {
   await card(e2e.window).getByTestId('pr-merge').click({ timeout: READ_TIMEOUT });
+  await e2e.window.getByRole('dialog').getByRole('button', { name: 'Merge', exact: true }).click();
 });
 
 When('I close the pull request from the PR monitor', async ({ e2e }) => {
+  await card(e2e.window).getByTestId('pr-banner-more').click();
   await card(e2e.window).getByTestId('pr-close').click({ timeout: READ_TIMEOUT });
 });
 

@@ -26,7 +26,12 @@ for (const id of FRONTS) {
     assert.deepEqual(app.errors.map((e) => `${e.script}: ${e.message}`), []);
     const own = viewsOf(ROOT, fronts(ROOT).find((f) => f.id === id).dir);
     const others = fronts(ROOT).filter((f) => f.id !== id).flatMap((f) => viewsOf(ROOT, f.dir));
-    for (const v of own) assert.ok(app.defs.has(v), `${id}'s screen ${v} is registered`);
+    for (const v of own) {
+      if (v === 'runchat') {
+        assert.equal(app.defs.has(v), false, 'the old chat redirects to Activity');
+        assert.equal(app.run('typeof window.openRunChat'), 'function');
+      } else assert.ok(app.defs.has(v), `${id}'s screen ${v} is registered`);
+    }
     for (const v of others) assert.ok(!app.defs.has(v), `another front's screen ${v} is not registered`);
   });
 }

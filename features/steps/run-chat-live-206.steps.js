@@ -4,16 +4,10 @@
 // open, and the chat still follows the latest message ("Jump to latest" as before).
 //
 // The run is a simulated feature run (features/support/workflows.js) with Validation "Validated": it goes
-// through several agents' turns and orchestrator lines, then waits at a gate card. Its Start, its Chat tab
+// through several agents' turns and orchestrator lines, then waits at a gate card. Its Start, its Activity tab
 // and its gate card are the existing steps (fronts/build/features/steps/run.steps.js,
 // features/steps/display-names.steps.js "I switch the run to its chat").
 //
-// What the screen exposes (existing, as run-chat-uniform.steps.js reads it):
-// - the messages: the top-level children of #rc-messages (class rc-m), each with its avatar (.rc-av, an
-//   agent's .rc-who) as its first part; the agents' turns data-testid="run-chat-turn", the gate's bubble
-//   data-testid="run-chat-gate";
-// - the orchestrator's folded lines: a <details data-testid="run-chat-events"> in the orchestrator's message;
-// - the scroller #rc-scroll and its button "Jump to latest" (#rc-jump).
 // "The same one on the screen" is a black-box check from the page: the step sets a JS property (MARK) on the
 // element node and later looks for it; an element drawn again (a new node) has none. A property, not an
 // attribute: the page's in-place update may sync a node's attributes with its html, never its properties.
@@ -29,9 +23,9 @@ const LOAD_TIMEOUT = 30000;
 // a simulated feature run (Validated) reaches its first gate in well under two minutes
 const GATE_TIMEOUT = 120000;
 
-const chat = (page) => page.locator('#view-runchat:not(.hidden) #rc-messages');
-const scroller = (page) => page.locator('#view-runchat:not(.hidden) #rc-scroll');
-const jumpButton = (page) => page.locator('#view-runchat:not(.hidden)').getByRole('button', { name: /^Jump to latest\b/ }); // the label ends with an arrow: "Jump to latest ↓"
+const scroller = (page) => page.getByTestId('run-activity');
+const chat = (page) => scroller(page).locator('.ra-list');
+const jumpButton = (page) => scroller(page).getByTestId('run-activity-latest');
 // the agents' turns and the gate: their number grows as the run goes on
 const progress = (page) => chat(page).locator('[data-testid="run-chat-turn"], [data-testid="run-chat-gate"]');
 // the property a step sets on a node to find the same node later (page.evaluate runs in the page's world)
@@ -48,11 +42,11 @@ When('I expand the first list of the orchestrator\'s events in the run chat', as
 
 When('I note the messages in the run chat and their avatars', async ({ e2e }) => {
   const box = chat(e2e.window);
-  await expect(box.locator(':scope > .rc-m').first()).toBeVisible({ timeout: GATE_TIMEOUT });
+  await expect(box.locator(':scope > li').first()).toBeVisible({ timeout: GATE_TIMEOUT });
   e2e.notedMessages = await box.evaluate((root, mark) => {
     let n = 0;
-    for (const msg of root.querySelectorAll(':scope > .rc-m')) {
-      const avatar = msg.querySelector(':scope > .rc-av, :scope > .rc-who');
+    for (const msg of root.querySelectorAll(':scope > li')) {
+      const avatar = msg.querySelector('.ra-face');
       if (!avatar) continue;
       msg[mark] = `message-${n}`;
       avatar[mark] = `avatar-${n}`;
@@ -97,7 +91,7 @@ Then('every message I noted is still the same one on the screen, with the same a
   expect(redrawn, `messages or avatars drawn again: ${JSON.stringify(redrawn)}`).toEqual([]);
 });
 
-// the chat tab is showing: the gate card of the run view (data-testid="run-gate") is hidden then, the chat has its own
+// The gate appears as an entry in the run's history. Only the main gate accepts a decision.
 Then('the run chat shows a gate card waiting for my approval', async ({ e2e }) => {
   await expect(chat(e2e.window).getByTestId('run-chat-gate').first()).toBeVisible({ timeout: GATE_TIMEOUT });
 });

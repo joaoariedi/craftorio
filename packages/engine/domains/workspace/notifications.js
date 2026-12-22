@@ -11,6 +11,12 @@
 //   po       the Backlog's Product Owner answered a question (#149); target = { view: 'backlog', projectId, openPO: true }
 //   oracle   the Oracle acted on its own under the owner's Night watch (#123); target = { openOracle: true };
 //            or a Night watch ended (its morning summary, #172); target = { view: 'nightwatch' }
+//   run      #741 event `answers`: the person left a document whose writer waits for the interview's answers
+//            (docAnswersNotice); target = { view: 'docs', item, document, runId }: it opens the document
+//   project  #600: the deep analysis after "Activate" ended (events analysis-ready | analysis-failed);
+//            target = { view: 'projects', projectId, keepUntilSeen: true, ready, retry?, text } (deepAnalysisNotice); no
+//            setting silences it, and the notification center keeps it until it is read (store.js pruneNotifications);
+//            #776: target.text { title, body: { key, params } } lets the center say it in the language it is read in
 //
 // Nothing is shown while the window is focused on the notice's run, session or Product Owner drawer.
 // Titles and bodies are in the interface language (#329, packages/shared/i18n.js, set by
@@ -20,7 +26,10 @@
 // #573: a run that merged into the local base says whether it was pushed or stayed on this computer (mergedNotice).
 // A run whose secret scan did not happen says so too (secretsNotice).
 
-const { t } = require('@craftorio/shared/i18n');
+const {
+  coded,
+  t,
+} = require('@craftorio/shared/i18n');
 
 const SETTING = { oracle: 'notifyOracle', po: 'notifyPO', run: 'notifyRuns', session: 'notifySessions' };
 // the event names (English, never translated); their words come from notify.status.*
@@ -113,11 +122,23 @@ function secretsNotice(summary) {
   return t(scan.decision === 'send' ? 'notify.secrets_not_checked_sent' : 'notify.secrets_not_checked', { reason: t(`engine.secret_scan_reason_${scan.not_checked}`) });
 }
 
-// #312: an account hit its usage limit and the turn moved to the provider's next account; or none is left
+// #926: the Run screen's words for a reason code (run.account_reason.*, run.account_wait.*); an unknown code: .other
+const reasonWords = (group, code) => coded(`run.${group}`, code);
+
+// #312: an account hit its usage limit and the turn moved to the provider's next account; or none is left.
+// #926: with Accounts v2 the switch says why the new account was chosen (choice_reason) and the wait why it waits
+// (reason, a code); never the provider's own message (the switch's `reason`, the wait's `message`) nor the next attempt's
+// time, which the Run screen gives in the workspace's time zone.
 function accountNotice(ev, notice, name) {
   if (ev.type === 'agent.account_switch') {
-    return notice('fallback', t('notify.account_switch_title', { name: name() }), t('notify.account_switch_body', {
-      agent: ev.agent, step: ev.step_id || t('notify.a_turn'), from: ev.from, to: ev.to,
+    const params = { agent: ev.agent, step: ev.step_id || t('notify.a_turn'), from: ev.from, to: ev.to };
+    return notice('fallback', t('notify.account_switch_title', { name: name() }), ev.choice_reason
+      ? t('notify.account_switch_why', { ...params, reason: reasonWords('account_reason', ev.choice_reason) })
+      : t('notify.account_switch_body', params));
+  }
+  if (ev.type === 'run.waiting_credits' && ev.reason) {
+    return notice('fallback', t('notify.account_wait_title', { name: name() }), t('notify.account_wait_body', {
+      provider: ev.provider, reason: reasonWords('account_wait', ev.reason),
     }));
   }
   if (ev.type === 'run.waiting_credits') {
@@ -212,6 +233,18 @@ function findingsWaitingNotice({ text = '' } = {}) {
   };
 }
 
+// #975: the served engine answered nothing for `length` from `at` on (a screen's words for both); `ended`: it was ended
+// meanwhile and this is its next start. `work`: the names of what was in progress, '' when not known.
+/** @param {{ at: string, length: string, work?: string, ended?: boolean }} stall */
+function engineStallNotice({ at, length, work = '', ended = false }) {
+  return {
+    kind: 'oracle', event: 'engine-stalled',
+    title: t('notify.stall_title', { length }),
+    body: clip(`${t(ended ? 'notify.stall_ended' : 'notify.stall_body', { at, length })}${work ? ` ${t('notify.stall_work', { work })}` : ''}`, 400),
+    target: { openOracle: true },
+  };
+}
+
 // The notice for a run's chain (#134, packages/engine/service/areas/chain.js): `state` started | paused | done,
 // `message` what happened; opens the run (paused: to resume or drop the chain), or the next run.
 const CHAIN_TITLE = { done: () => t('notify.chain_done'), paused: () => t('notify.chain_paused'), started: () => t('notify.chain_started') };
@@ -254,8 +287,34 @@ function roadmapFinishedNotice({ project = {}, off = 0 } = {}) {
   };
 }
 
-// What the window shows, as reported by the UI: { focused, runId, terminalId, poProjectId } (poProjectId:
-// the project whose Product Owner drawer is open on the Backlog).
+// #600: the analyses of the deep analysis after "Activate", in the order they run and are shown
+const DEEP_ANALYSES = ['security', 'quality', 'map'];
+
+// #600: the notice that the deep analysis ended (in the interface language): `project` { id, name }, `analyses`
+// { security, quality, map: { status: ready | failed, attention? } }. The body counts what the ready ones found (#721:
+// with nothing found, a plain "nothing needs you", no invitation);
+// target.ready lists them (in DEEP_ANALYSES order), target.retry is set when one failed; kept until seen.
+function deepAnalysisNotice({ project = {}, analyses = {} } = {}) {
+  const name = clip(project.name || project.id || 'project', 60);
+  const ready = DEEP_ANALYSES.filter((id) => analyses[id]?.status === 'ready');
+  const failed = DEEP_ANALYSES.some((id) => analyses[id]?.status === 'failed');
+  const count = ready.reduce((n, id) => n + (Number(analyses[id].attention) || 0), 0);
+  const projectId = project.id || null;
+  // #721: nothing found is said plainly, never "0 things deserve attention: open the project to see them"
+  const body = failed ? (count ? 'notify.deep_failed_body' : 'notify.deep_failed_body_none') : (count ? 'notify.deep_ready_body' : 'notify.deep_ready_body_none');
+  const title = failed ? 'notify.deep_failed' : 'notify.deep_ready';
+  return {
+    kind: 'project', event: failed ? 'analysis-failed' : 'analysis-ready',
+    title: t(title, { project: name }),
+    body: t(body, { count }),
+    // #776: the keys too: the notification center says it in the interface language of when it is read
+    target: { view: 'projects', projectId, keepUntilSeen: true, ready, ...(failed ? { retry: { projectId } } : {}), text: { title: { key: title, params: { project: name } }, body: { key: body, params: { count } } } },
+  };
+}
+
+// What the window shows, as reported by the UI: { focused, runId, terminalId, poProjectId, docRunId } (poProjectId:
+// the project whose Product Owner drawer is open on the Backlog; #741 docRunId: the write-doc run whose document the
+// Documents screen shows).
 function normalizeContext(ctx) {
   const id = (v) => (typeof v === 'string' && v ? v : null);
   return {
@@ -263,6 +322,7 @@ function normalizeContext(ctx) {
     runId: id(ctx?.runId),
     terminalId: id(ctx?.terminalId),
     poProjectId: id(ctx?.poProjectId),
+    docRunId: id(ctx?.docRunId),
   };
 }
 
@@ -273,7 +333,18 @@ function shouldNotify(notice, { settings = {}, context } = {}) {
   if (!ctx.focused) return true;
   const t = notice.target || {};
   if (t.openPO) return !(t.projectId && t.projectId === ctx.poProjectId);
-  return !((t.runId && t.runId === ctx.runId) || (t.terminalId && t.terminalId === ctx.terminalId));
+  return !((t.runId && (t.runId === ctx.runId || t.runId === ctx.docRunId)) || (t.terminalId && t.terminalId === ctx.terminalId));
+}
+
+// #741 the person left a document whose writer waits for the interview's answers: one nudge that opens the
+// document on the Documents screen (never the run), in its own project. `doc`: { runId, projectId, item, document, title }
+function docAnswersNotice({ runId, projectId, item, document, title } = {}) {
+  return {
+    kind: 'run', event: 'answers',
+    title: t('notify.doc_answers_title'),
+    body: t('notify.doc_answers_body', { title: clip(title || item || '', 120) }),
+    target: { view: 'docs', item: item || null, document: document || null, runId: runId || null, projectId: projectId || null },
+  };
 }
 
 // ---- CLIs waiting in a terminal ---------------------------------------------------------------
@@ -395,6 +466,10 @@ class WaitDetector {
 module.exports = {
   attentionSignal,
   chainNotice,
+  DEEP_ANALYSES,
+  deepAnalysisNotice,
+  docAnswersNotice,
+  engineStallNotice,
   findingsWaitingNotice,
   interruptedNotice,
   isRunLifecycle,

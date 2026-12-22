@@ -56,10 +56,16 @@ test('docs/agents/backlog.md links the decisions log for ideas that were decided
   assert.ok(/\]\((?:\.\/)?decisions\.md\)/.test(read('docs/agents/backlog.md')), 'backlog.md does not link decisions.md');
 });
 
+// #580: a bundled skill names no path of this repository: it asks for the repository's decisions log, and this
+// repository's own rules (docs/agents/project-rules.md, linked from AGENTS.md) say where that log is
 for (const skill of ['issue-writing', 'issue-creator-gh', 'issue-creator-gl']) {
-  test(`skill ${skill}: an issue with a product-wide "Decision (owner)" line gets a Docs task to record it in docs/agents/decisions.md`, () => {
-    const text = read(`skills/${skill}/SKILL.md`);
-    assert.ok(text.includes('docs/agents/decisions.md'), `${skill} does not name docs/agents/decisions.md`);
+  test(`skill ${skill}: an issue with a product-wide "Decision (owner)" line gets a Docs task to record it in the repository's decisions log`, () => {
+    const text = read(`skills/${skill}/SKILL.md`).replace(/\s+/g, ' ');
+    assert.ok(/decisions log/.test(text), `${skill} does not name the repository's decisions log`);
     assert.ok(text.includes('Decision (owner)'), `${skill} does not say when (a "Decision (owner)" line)`);
   });
 }
+
+test('#580 this repository\'s own rules say where its decisions log is', () => {
+  assert.ok(read('docs/agents/project-rules.md').includes('docs/agents/decisions.md'));
+});

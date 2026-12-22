@@ -7,7 +7,7 @@
 // paint(el, opts): draws the line in `el`, touching only its meta when the action did not change (a second's tick
 // never restarts the shine).
 // The root: .activity-line data-state, data-testid when given, role="status" running, role="alert" failed.
-// Used by the wizard's analysis and Backlog card (project-wizard-activity.js) and the Product Owner's working line.
+// Used by the Product Owner's working line.
 // Browser: window.ActivityLine; Node: module.exports. Needs no app.js global.
 (function (root) {
   const escape = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

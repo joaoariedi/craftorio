@@ -24,6 +24,7 @@ const workspace = require('../../domains/workspace/workspace');
 
 // the app folder of a source checkout: packages/engine/service/areas → its root
 const { appRoot } = require('../../domains/workspace/app-root');
+const { timedAs } = require('../../engine/blocking');
 
 const APP_DIR = appRoot();
 const SOURCE_TTL_MS = 15000;
@@ -243,7 +244,7 @@ module.exports = (ctx) => {
       if (ctx.ws && releaseCheckModel.checkDue({ lastCheckAt: releaseSettings().lastCheck?.at })) check();
     };
     check();
-    releaseTimer = setInterval(tick, RELEASE_TICK_MS);
+    releaseTimer = setInterval(timedAs('release check', tick), RELEASE_TICK_MS);
     releaseTimer.unref?.();
   }
 

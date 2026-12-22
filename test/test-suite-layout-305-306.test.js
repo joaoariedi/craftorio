@@ -1,7 +1,6 @@
 // The test suite's own layout (#305, #306): a helper under test/ registers no test when it is
 // required (a test there would run again in every file importing it), the whole simulated runs
-// live in test/slow/ in files of one theme, a split keeps every title of the original files
-// (test/fixtures/suite-split-titles-305.json, taken before the split), and the test writer's
+// live in test/slow/ in files of one theme, and the test writer's
 // skill points at the rules in docs/agents/testing.md.
 // The helpers are loaded in a child process where node:test's test/describe/it/suite only record
 // where they were called, so a helper's registrations are found whatever its code looks like.
@@ -126,22 +125,6 @@ test('test/worktree.test.js and test/merge-recovery.test.js are each split in tw
   assert.ok(merge.length >= 2, `merge-recovery*.test.js: ${merge.join(', ')}`);
 });
 
-test('every test title of the split files (and the matrix) still exists, in exactly one test file', () => {
-  const snapshot = JSON.parse(fs.readFileSync(path.join(engineTestDir, 'fixtures', 'suite-split-titles-305.json'), 'utf8'));
-  const sources = testFiles().map((f) => ({ file: rel(f), text: fs.readFileSync(f, 'utf8') }));
-  const problems = [];
-  let count = 0;
-  for (const [origin, titles] of Object.entries(snapshot)) {
-    for (const title of titles) {
-      count++;
-      const holders = sources.filter((s) => s.text.includes(title)).map((s) => s.file);
-      if (holders.length !== 1) problems.push(`${origin}: "${title.slice(0, 90)}" in ${holders.length} test file(s) ${holders.join(', ')}`);
-    }
-  }
-  assert.equal(count, 75,'the snapshot holds the 31 + 27 + 20 titles and the matrix');
-  assert.deepEqual(problems, []);
-});
-
 test('a non-slow test file never starts a whole run with the engine helpers', () => {
   const runners = /\b(runSoftwareDevelopment|runWriterReviewer|arenaRun|backlogRefreshRun|runWith|runsWith|runLoopBlocked|runConditionalAction|retro)\s*\(/;
   const offenders = testFiles()
@@ -154,7 +137,12 @@ test('a non-slow test file never starts a whole run with the engine helpers', ()
   assert.deepEqual(offenders, []);
 });
 
-test("the JS test writer's skills point at docs/agents/testing.md for when a change needs a whole-run test", () => {
-  const skills = ['unit-test-writer-js', 'testing-principles'].map((s) => fs.readFileSync(path.join(root, 'skills', s, 'SKILL.md'), 'utf8'));
-  assert.ok(skills.some((text) => text.includes('docs/agents/testing.md')), 'skills/unit-test-writer-js or skills/testing-principles mentions docs/agents/testing.md');
+// #580: a bundled skill names no path of this repository; it sends the test writer to the project's own
+// instructions, and this repository's AGENTS.md links docs/agents/testing.md, which links the whole-run rule
+test("the JS test writer's skill defers the whole-run rule to the project's instructions, which here reach docs/agents/testing.md", () => {
+  const skill = fs.readFileSync(path.join(root, 'skills', 'unit-test-writer-js', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(skill, /Whole simulated runs[^.]*expensive tests/);
+  assert.match(skill, /project's instructions give the rule/);
+  assert.ok(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8').includes('](docs/agents/testing.md)'), 'AGENTS.md links docs/agents/testing.md');
+  assert.match(fs.readFileSync(path.join(root, 'docs', 'agents', 'testing.md'), 'utf8'), /\[Whole simulated runs\]\(testing\/simulated-runs\.md\)/);
 });

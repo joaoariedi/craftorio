@@ -97,14 +97,8 @@ test('#52 a file recorded as unchecked that opted in fails until it leaves the r
   assert.match(problems[0].message, /UNCHECKED/);
 });
 
-test('#52 UNCHECKED is a sorted list of existing files, none of them in CHECKED', () => {
-  const { CHECKED, UNCHECKED } = load();
-  assert.equal(Array.isArray(UNCHECKED), true, 'UNCHECKED is an array');
-  assert.deepEqual([...UNCHECKED], [...UNCHECKED].sort(), 'UNCHECKED is sorted');
-  assert.equal(new Set(UNCHECKED).size, UNCHECKED.length, 'no duplicates');
-  assert.deepEqual(UNCHECKED.filter((f) => !fs.existsSync(path.join(root, ...f.split('/')))), []);
-  assert.deepEqual(UNCHECKED.filter((f) => CHECKED.includes(f)), []);
-});
+// #661: the cases of this repository's own state are the rule's, run by npm run check (and the run's check step);
+// what stays here proves the rule catches each thing, on a fixture.
 
 test('#52 npm run check says which new file does not start with // @ts-check', async (t) => {
   const dir = project(t, { 'src/zz-new-52.js': OK, 'src/zz-typed-52.js': CHECKED_OK });
@@ -138,12 +132,6 @@ test('#52 nextFiles ranks the unchecked files by the fixes and changes of the la
     { file: 'src/busy.js', fixes: 0, changes: 2, errors: 0 },
     { file: 'src/quiet.js', fixes: 0, changes: 0, errors: 0 },
   ]);
-});
-
-test('#52 the first 20 of the next files opted in: 48 files or more are checked (28 before)', () => {
-  const { CHECKED, findOptedIn } = load();
-  assert.ok(CHECKED.length >= 48, `CHECKED has ${CHECKED.length} files`);
-  assert.equal(findOptedIn({ root }).length, CHECKED.length);
 });
 
 // ---- no silencing ----
@@ -190,13 +178,6 @@ test('#52 the record only goes down: a file with fewer silenced lines than recor
   for (const p of problems) assert.match(p.message, /SILENCED/);
 });
 
-test('#52 the silenced lines of this repository match the record, each with its reason', () => {
-  const { checkSilenced, CHECKED, SILENCED } = load();
-  assert.equal(typeof checkSilenced, 'function', 'checkSilenced is exported');
-  assert.deepEqual(checkSilenced({ root }).map((p) => p.message), []);
-  assert.deepEqual(Object.keys(SILENCED).filter((f) => !CHECKED.includes(f)), [], 'only opted-in files are recorded');
-});
-
 test('#52 npm run check names a silenced line that has no reason', async (t) => {
   const dir = project(t, { 'src/zz-silent-52.js': '// @ts-check\nconst y = 1;\n// @ts-ignore\ny.z = 2;\nmodule.exports = { y };\n' });
   const lines = await checkLines(dir);
@@ -218,20 +199,6 @@ test('#52 coverage counts the checked files of the sources: generated, vendored 
   const { checked, total } = coverage({ root: dir });
   assert.deepEqual({ checked, total }, { checked: 1, total: 3 });
 });
-
-test('#52 node scripts/typecheck.js prints the checked files of the total', { timeout: 120000 }, () => {
-  const { findOptedIn } = load();
-  const { sourceFiles } = require('../../../../scripts/source-tree');
-  const r = spawnSync(process.execPath, ['scripts/typecheck.js'], { cwd: root, encoding: 'utf8', timeout: 110000 });
-  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`.slice(-2000));
-  const m = /\b(\d+) of (\d+)\b/.exec(r.stdout);
-  assert.equal(m === null, false, `no "<checked> of <total>" in: ${r.stdout.slice(-500)}`);
-  const checked = findOptedIn({ root }).length;
-  assert.equal(Number(m[1]), checked);
-  assert.ok(Number(m[2]) > checked && Number(m[2]) <= sourceFiles(root).length, `total ${m[2]}`);
-});
-
-// ---- docs ----
 
 test('#52 docs/agents/testing says how a new file opts in, how a silenced line is recorded and where the next files are', () => {
   const dir = path.join(root, 'docs', 'agents', 'testing');

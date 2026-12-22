@@ -5,6 +5,9 @@
 // Each row (skill-row) has its name, description, "Used by" (the agents whose skills name it) and the
 // buttons Edit and ⋯: the shared menu (window.Menu) with Folder and Move to trash, whose confirmation
 // names the agents that use the skill. Only #skills-list redraws, so the search keeps its focus.
+// #785: above the learnings inbox (#728), Self-improvement (#skills-self): the automatic retrospectives' switch,
+// caps, each project's "Retrospective after" and the retrospectives that ran (api.selfImprovement).
+// #983: under the controls, one line says when the saved mode lets them run.
 // Registers itself with registerView (view-registry.js); uses app.js globals ($, esc, state, api,
 // errMsg, dateOf, openModal, closeModal, confirmDialog, showToast). Its table's styles: skills.css.
 // load: after views/agents/agents.js (the toolbar, origins and ⋯ menu, window.AgentCards)
@@ -26,6 +29,162 @@ async function refreshSkills() {
   // a failed agents list only empties "Used by"
   [state.skills, skillList.agents] = await Promise.all([api.listSkills(), api.listAgents().catch(() => [])]);
   renderSkillList();
+  await Promise.all([refreshLearnings(), refreshSelfImprovement()]);
+}
+
+// #785: the analysis of a retrospective cut twice by the output limit: read and dismissed, nothing to apply
+function partialLearningHtml(item) {
+  return `
+      <article class="learning-card" data-testid="learning-partial" data-learning-id="${esc(item.id)}">
+        <h3>${esc(t('skills.learning_partial'))}</h3>
+        <p>${esc(item.trigger.focus)}</p>
+        <div class="muted small mono">${esc(item.evidence.runId)}</div>
+        <p class="muted small">${esc(t('skills.learning_partial_note'))}</p>
+        <pre class="learning-diff small" tabindex="0" aria-label="${esc(t('skills.learning_partial'))}">${esc(item.text || '')}</pre>
+        <div class="row">
+          <button type="button" class="btn ghost" data-testid="learning-dismiss" data-learning-action="dismiss">${t('skills.learning_dismiss')}</button>
+        </div>
+        <p class="error small" role="status" hidden></p>
+      </article>`;
+}
+
+// #785: why a proposal cannot be applied: its file changed (stale) or its diff never applied to it (invalid)
+const learningProblem = (item) => (item.invalid ? t('skills.learning_invalid') : item.stale ? t('skills.learning_stale') : '');
+
+async function refreshLearnings() {
+  const box = $('#skills-learnings');
+  if (!box || !api.listLearnings) return;
+  const body = box.querySelector('.learnings-items');
+  const count = box.querySelector('[data-testid="learnings-count"]');
+  try {
+    const items = (await api.listLearnings()).filter((item) => item.state === 'proposed' || item.state === 'partial');
+    count.textContent = items.length;
+    body.innerHTML = items.length ? items.map((item) => item.state === 'partial' ? partialLearningHtml(item) : `
+      <article class="learning-card" data-testid="learning-item" data-learning-id="${esc(item.id)}">
+        <h3 class="mono" title="${esc(item.file)}">${esc(item.file)}</h3>
+        <p>${esc(item.trigger.focus)}</p>
+        <div class="muted small mono">${esc(item.evidence.runId)}</div>
+        <pre class="muted small">${esc(item.evidence.lines.join('\n'))}</pre>
+        <pre class="learning-diff mono small" tabindex="0" aria-label="${esc(t('skills.learning_diff'))}">${esc(item.diff)}</pre>
+        ${item.weakensChecks ? `<p class="badge">${esc(t('skills.learning_checks'))}</p>` : ''}
+        <div class="row">
+          <button type="button" class="btn primary" data-testid="learning-apply" data-learning-action="apply" ${item.weakensChecks || item.invalid ? 'disabled' : ''}>${t('skills.learning_apply')}</button>
+          <button type="button" class="btn ghost" data-testid="learning-dismiss" data-learning-action="dismiss">${t('skills.learning_dismiss')}</button>
+        </div>
+        <p class="error small" role="status" ${learningProblem(item) ? '' : 'hidden'}>${esc(learningProblem(item))}</p>
+      </article>`).join('') : `<p class="muted">${t('skills.learning_empty')}</p>`;
+  } catch {
+    count.textContent = '';
+    body.innerHTML = `<p class="error" role="status">${t('skills.learning_load_error')}</p>`;
+  }
+}
+
+// #785 Self-improvement (beside the learnings inbox): the automatic retrospectives' switch and caps (settings
+// `retrospectives`, saved with settings:set), each project's "Retrospective after" (feature.yaml's `retrospective`
+// input, moved here from Settings › Workflow parameters: RunInputs.SELF_IMPROVEMENT) and the retrospectives that ran:
+// what triggered each, its run, its state, its cost and its proposals
+const RETRO_MODES = ['on', 'night', 'off'];
+
+function retroStateText(r) {
+  if (r.pending && !r.status) return t('skills.self_state_queued');
+  if (r.status === 'running' || r.status === 'waiting') return t('skills.self_state_running');
+  if (r.status === 'success') return t('skills.self_state_done', { count: r.proposals });
+  if (r.partial) return t('skills.self_state_partial');
+  return t('skills.self_state_failed');
+}
+
+function retroRowHtml(r) {
+  const when = new Date(r.queuedAt).toLocaleString(uiLocale());
+  return `<tr data-testid="self-retro" data-run-id="${esc(r.runId)}">
+      <td class="small">${esc(when)}</td>
+      <td><button type="button" class="link-btn small mono" data-self-open="${esc(r.runId)}">${esc(r.runId)}</button></td>
+      <td class="small">${esc(t(`skills.self_kind_${r.kind}`))} · <span class="mono">${esc(r.step)}</span>${r.focus ? `<div class="muted small">${esc(r.focus)}</div>` : ''}</td>
+      <td class="small" data-testid="self-retro-state">${r.retrospectiveRunId ? `<button type="button" class="link-btn small" data-self-open="${esc(r.retrospectiveRunId)}">${esc(retroStateText(r))}</button>` : esc(retroStateText(r))}</td>
+      <td class="small num">${esc(fmtCost(r.costUsd))}</td>
+    </tr>`;
+}
+
+function selfProjectsHtml() {
+  const projects = (state.projects || []).filter((p) => p.folder);
+  if (!projects.length) return '';
+  return `<fieldset class="self-projects"><legend class="small">${esc(t('skills.self_after_each_run'))}</legend>
+      ${projects.map((p) => `<label class="small"><input type="checkbox" data-self-project="${esc(p.id)}" data-testid="self-after-${esc(p.id)}" ${p.workflowInputs?.feature?.retrospective === true ? 'checked' : ''}> ${esc(p.name || p.id)}</label>`).join('')}
+      <p class="muted small">${esc(t('skills.self_after_each_run_help'))}</p></fieldset>`;
+}
+
+async function refreshSelfImprovement() {
+  const box = $('#skills-self');
+  if (!box || !api.selfImprovement) return;
+  const body = box.querySelector('.self-body');
+  try {
+    const { settings, retrospectives } = await api.selfImprovement();
+    body.innerHTML = `
+      <div class="row self-controls">
+        <label class="small">${esc(t('skills.self_mode'))}
+          ${window.Select.markup('data-self-setting="mode" data-testid="self-mode"', RETRO_MODES.map((m) => [m, t(`skills.self_mode_${m}`)]), settings.mode)}</label>
+        <label class="small">${esc(t('skills.self_per_day'))}
+          <input type="number" min="0" max="100" step="1" data-self-setting="perDay" data-testid="self-per-day" value="${esc(settings.perDay)}"></label>
+        <label class="small">${esc(t('skills.self_per_run'))}
+          <input type="number" min="0" max="100" step="1" data-self-setting="perRun" data-testid="self-per-run" value="${esc(settings.perRun)}"></label>
+      </div>
+      <p class="muted small" data-testid="self-when">${esc(t(`skills.self_when_${settings.mode}`))}</p>
+      ${selfProjectsHtml()}
+      <p class="error small" role="status" hidden></p>
+      ${retrospectives.length ? `<table class="self-retros">
+        <thead><tr><th>${esc(t('skills.self_col_when'))}</th><th>${esc(t('skills.self_col_run'))}</th><th>${esc(t('skills.self_col_trigger'))}</th><th>${esc(t('skills.self_col_state'))}</th><th class="num">${esc(t('skills.self_col_cost'))}</th></tr></thead>
+        <tbody>${retrospectives.map(retroRowHtml).join('')}</tbody></table>`
+    : `<p class="muted small" data-testid="self-empty">${esc(t('skills.self_empty'))}</p>`}`;
+  } catch {
+    body.innerHTML = `<p class="error" role="status">${esc(t('skills.self_load_error'))}</p>`;
+  }
+}
+
+async function changeSelfImprovement(event) {
+  const box = $('#skills-self');
+  const status = () => box.querySelector('[role="status"]');
+  const input = event.target;
+  try {
+    if (input.dataset.selfSetting) {
+      const value = input.dataset.selfSetting === 'mode' ? input.value : Number(input.value);
+      state.settings = await api.setSettings({ retrospectives: { [input.dataset.selfSetting]: value } });
+      if (input.dataset.selfSetting === 'mode') box.querySelector('[data-testid="self-when"]').textContent = t(`skills.self_when_${value}`);
+    } else if (input.dataset.selfProject) {
+      const p = (state.projects || []).find((x) => x.id === input.dataset.selfProject);
+      if (!p) return;
+      const workflowInputs = { ...(p.workflowInputs || {}), feature: { ...(p.workflowInputs?.feature || {}), retrospective: input.checked } };
+      const saved = await api.updateProject(p.id, { workflowInputs });
+      state.projects = state.projects.map((x) => (x.id === p.id ? { ...x, ...(saved && typeof saved === 'object' ? saved : { workflowInputs }) } : x));
+    } else return;
+    status().hidden = true;
+  } catch (error) {
+    // the controls go back to what is saved first: the redraw replaces the status line
+    await refreshSelfImprovement();
+    status().hidden = false;
+    status().textContent = errMsg(error);
+  }
+}
+
+async function actOnLearning(event) {
+  const button = event.target.closest('[data-learning-action]');
+  if (!button) return;
+  const card = button.closest('[data-learning-id]');
+  const id = card.dataset.learningId;
+  const buttons = [...card.querySelectorAll('button:not(:disabled)')];
+  buttons.forEach((control) => { control.disabled = true; });
+  try {
+    if (button.dataset.learningAction === 'apply') await api.applyLearning(id);
+    else await api.dismissLearning(id);
+    await refreshSkills();
+    ($('#skills-learnings button:not(:disabled)') || $('#skills-learnings-title')).focus({ preventScroll: true });
+  } catch (error) {
+    const status = card.querySelector('[role="status"]');
+    const message = errMsg(error);
+    status.hidden = false;
+    status.textContent = /Invalid learning: the diff/i.test(message) ? t('skills.learning_invalid')
+      : /stale|no longer applies/i.test(message) ? t('skills.learning_stale') : message;
+    buttons.forEach((control) => { control.disabled = false; });
+    button.focus({ preventScroll: true });
+  }
 }
 
 function renderSkillList() {
@@ -124,7 +283,7 @@ async function saveSkill(e) {
 
 registerView({
   id: 'skills',
-  nav: { label: 'Skills', order: 80, group: 'ai', icon: window.Icons.icon('zap') },
+  nav: { label: 'Skills', area: 'automation', icon: window.Icons.icon('zap') },
   markup: () => `
       <section id="view-skills" class="view hidden">
         <div class="page-head">
@@ -137,6 +296,18 @@ registerView({
             <button id="btn-new-skill" class="btn primary">${t('skills.new_skill')}</button>
           </div>
         </div>
+        <section id="skills-self" class="skills-self" aria-labelledby="skills-self-title" data-testid="self-improvement">
+          <h2 id="skills-self-title">${t('skills.self_title')}</h2>
+          <p class="muted small">${t('skills.self_lead')}</p>
+          <div class="self-body"><p class="muted small">${t('skills.learning_loading')}</p></div>
+        </section>
+        <section id="skills-learnings" aria-labelledby="skills-learnings-title">
+          <div class="row">
+            <h2 id="skills-learnings-title" tabindex="-1">${t('skills.learning_title')}</h2>
+            <span class="badge" data-testid="learnings-count" aria-live="polite"></span>
+          </div>
+          <div class="learnings-items" aria-live="polite"><p class="muted">${t('skills.learning_loading')}</p></div>
+        </section>
         ${window.AgentCards.listToolbar('skills')}
         <div id="skills-list" class="skills-list"></div>
         <div id="skills-menu-host"></div>
@@ -167,6 +338,12 @@ registerView({
     </form>
   </div>`,
   mount() {
+    $('#skills-learnings').onclick = actOnLearning;
+    $('#skills-self').onchange = changeSelfImprovement;
+    $('#skills-self').onclick = (e) => {
+      const open = e.target.closest('[data-self-open]');
+      if (open) window.showRun?.(open.dataset.selfOpen);
+    };
     $('#btn-new-skill').onclick = () => openSkillModal(null);
     $('#btn-skills-folder').onclick = () => api.openPath(state.ws.skills);
     $('#skill-form').onsubmit = saveSkill;

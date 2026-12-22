@@ -25,8 +25,15 @@
 const fs = require('fs');
 const path = require('path');
 const { globListMatcher, TESTS_PATHS } = require('@craftorio/shared/globs');
+const { lockfileOf } = require('@craftorio/shared/project-toolchains.cjs');
 const { programOnPath } = require('./command-missing');
 const { isDependencyFolder, projectSubfolders } = require('./project-folders');
+const {
+  cdPrefix,
+  joinTestCommands,
+  shellSegments,
+  splitTestCommands,
+} = require('./suite-command-parts');
 
 const exists = (dir, f) => { try { return fs.existsSync(path.join(dir, f)); } catch { return false; } };
 const someFile = (dir, re) => { try { return fs.readdirSync(dir).some((f) => re.test(f)); } catch { return false; } };
@@ -41,7 +48,6 @@ const TEST_FILE = globListMatcher(TESTS_PATHS);
 const PYTEST = /^python3? -m pytest$/;
 const MAX_DEPTH = 4;
 // a folder name that goes into a shell line unquoted
-const PLAIN_FOLDER = /^[\w./-]+$/;
 
 // #575: `python` when the PATH has it, else `python3` when it has that one, else `python` (as before)
 function pythonProgram(env = process.env) {
@@ -62,10 +68,24 @@ function hasPythonTests(dir, rel = '', depth = 0) {
   });
 }
 
-function npmCommand(dir) {
-  const test = readJson(path.join(dir, 'package.json'))?.scripts?.test;
+/** The manager named by the lockfile, then by package.json, or null. */
+function packageManagerOf(dir, pkg = readJson(path.join(dir, 'package.json'))) {
+  return lockfileOf((file) => exists(dir, file))?.manager || /^(npm|pnpm|yarn|bun)@/.exec(pkg?.packageManager)?.[1] || null;
+}
+
+/** Return the npm test command for a parsed package.json with a real test script. */
+function npmTestCommand(pkg) {
+  const test = pkg?.scripts?.test;
   // npm init's placeholder is not a suite
   return typeof test === 'string' && test.trim() && !/no test specified/.test(test) ? 'npm test' : null;
+}
+
+// #719: the test script run by the folder's package manager (its lockfile's, else the parent folder's, else npm)
+function npmCommand(dir, inheritedManager) {
+  const pkg = readJson(path.join(dir, 'package.json'));
+  if (!npmTestCommand(pkg)) return null;
+  const manager = packageManagerOf(dir, pkg) || inheritedManager || 'npm';
+  return manager === 'bun' ? 'bun run test' : `${manager} test`;
 }
 
 function mavenCommand(dir) {
@@ -102,12 +122,14 @@ function makeCommand(dir) {
   return MAKEFILES.some((f) => /^test\s*:(?!=)/m.test(readText(path.join(dir, f)))) ? 'make test' : null;
 }
 
-/** Every kind of test command the folder's own files give (see the header), in order; [] for none. */
-function folderCommands(dir) {
+/** Every kind of test command the folder's own files give (see the header), in order; [] for none.
+ * @param {string} dir @param {string | null} [inheritedManager]
+ */
+function folderCommands(dir, inheritedManager = null) {
   if (!dir || !fs.existsSync(dir)) return [];
   const python = PYTHON_PROJECT_FILES.some((f) => exists(dir, f)) ? `${pythonProgram()} -m pytest` : null;
   const found = [
-    npmCommand(dir),
+    npmCommand(dir, inheritedManager),
     exists(dir, 'go.mod') ? 'go test ./...' : null,
     exists(dir, 'Cargo.toml') ? 'cargo test' : null, // #735: a Rust crate
     mavenCommand(dir),
@@ -134,46 +156,15 @@ function detectTestCommands(dir) {
   if (!dir || !fs.existsSync(dir)) return [];
   const root = folderCommands(dir);
   if (root.length) return root.map((command) => ({ folder: '.', command }));
-  return projectSubfolders(dir).flatMap((folder) => folderCommands(path.join(dir, folder)).map((command) => ({ folder, command })));
-}
-
-/** #575 The entries as one line: `cd <folder> && ` before each one outside the root, joined with ` && `; '' for none. */
-function joinTestCommands(entries) {
-  const cd = (folder) => (PLAIN_FOLDER.test(folder) ? folder : `"${folder}"`);
-  return (entries || []).map((e) => (!e.folder || e.folder === '.' ? e.command : `(cd ${cd(e.folder)} && ${e.command})`)).join(' && ');
-}
-
-// the line's ` && `-separated parts outside parentheses
-function topLevelParts(line) {
-  const parts = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] === '(') depth++;
-    else if (line[i] === ')') depth--;
-    else if (depth === 0 && line.startsWith(' && ', i)) { parts.push(line.slice(start, i)); start = i + 4; i += 3; }
-  }
-  parts.push(line.slice(start));
-  return parts.map((p) => p.trim());
-}
-
-const IN_FOLDER = /^\(cd (?:"([^"]+)"|(\S+)) && (.+)\)$/;
-
-/** #575 The entries of a line joinTestCommands wrote → [{ folder, command }], or null (not such a line). */
-function splitTestCommands(line) {
-  const text = String(line || '').trim();
-  if (!text.startsWith('(cd ')) return null;
-  const entries = topLevelParts(text).map((p) => {
-    const m = IN_FOLDER.exec(p);
-    return m ? { folder: m[1] || m[2], command: m[3].trim() } : { folder: '.', command: p };
-  });
-  return entries.every((e) => e.command && !e.command.includes('(cd ')) ? entries : null;
+  const manager = packageManagerOf(dir);
+  return projectSubfolders(dir).flatMap((folder) => folderCommands(path.join(dir, folder), manager).map((command) => ({ folder, command })));
 }
 
 /** #581: whether a command is only a pytest guessed from a Python project file */
 const isGuessedPytest = (command) => PYTEST.test(String(command || '').trim());
 
 module.exports = {
+  cdPrefix,
   detectTestCommand,
   detectTestCommands,
   exists,
@@ -181,8 +172,12 @@ module.exports = {
   GRADLE_BUILD_FILES,
   isGuessedPytest,
   joinTestCommands,
+  MAKEFILES,
+  npmTestCommand,
+  packageManagerOf,
   PYTHON_PROJECT_FILES,
   pythonProgram,
+  shellSegments,
   someFile,
   splitTestCommands,
 };

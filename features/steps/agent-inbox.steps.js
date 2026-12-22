@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('./fixtures');
+const { openScreen } = require('../support/area-menu');
 
 // ---- sending a request as the Oracle ------------------------------------------------------------------
 
@@ -83,7 +84,7 @@ async function openSupervisorFromWorkflows(page) {
 When('I open the Supervisor chat', async ({ e2e }) => {
   const page = e2e.window;
   if (!(await workflowsTabs(page).isVisible())) {
-    await page.getByRole('navigation').getByRole('button', { name: /^Runs(\s+\d+)?$/ }).click();
+    await openScreen(page, 'Runs');
     await expect(workflowsTabs(page)).toBeVisible();
   }
   await openSupervisorFromWorkflows(page);
@@ -231,12 +232,14 @@ Then('the request in the Supervisor chat offers {string} and {string}', async ({
 // [data-testid="oracle-request"], "Sent to the <owner> · <kind> · ..."
 const oraclePanel = (page) => page.getByRole('complementary', { name: 'Oracle', exact: true });
 
-Then("the Oracle's chat shows its request {string} sent to the {string}", async ({ e2e }, kind, owner) => {
-  const line = oraclePanel(e2e.window).getByTestId('oracle-request').filter({ hasText: kind }).last();
+Then("Oracle Updates shows the request {string} sent to the {string}", async ({ e2e }, kind, owner) => {
+  const panel = oraclePanel(e2e.window);
+  await panel.getByTestId('oracle-activity').click();
+  const line = panel.getByTestId('oracle-request').filter({ hasText: kind }).last();
   await expect(line).toBeVisible();
   await expect(line).toContainText(`Sent to the ${owner}`);
 });
 
-Then("the Oracle's chat offers no {string} button", async ({ e2e }, name) => {
+Then("Oracle Updates offers no {string} button", async ({ e2e }, name) => {
   await expect(oraclePanel(e2e.window).getByRole('button', { name, exact: true })).toHaveCount(0);
 });

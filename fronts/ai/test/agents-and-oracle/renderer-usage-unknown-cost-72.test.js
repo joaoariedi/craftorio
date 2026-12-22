@@ -1,4 +1,4 @@
-// #72 acceptance tests (written before the code): Usage and the header's usage counter mark a total
+// #72 acceptance tests (written before the code): Usage and the header report mark a total
 // that includes a turn of unknown cost ("at least" or "≈", and their pt-BR words), in en and pt-BR; a
 // total of known costs stays unmarked.
 // The usage is the engine's own answer (usage.computeUsage over a recorded run, plus budget.budgetState
@@ -49,7 +49,7 @@ async function usageTexts(t, sessions, lang) {
   const page = await loadPage({ api: { getUsage: async () => u, getSettings: async () => ({ costUnit: 'dollars' }) } });
   page.sandbox.__lang = lang;
   page.sandbox.__u = u;
-  page.run("I18n.setLanguage(__lang); state.usageScope = 'orchestrator'; state.usage = __u; renderUsageWidget(); renderUsage();");
+  page.run("I18n.setLanguage(__lang); state.usageScope = 'orchestrator'; state.usage = __u; renderUsageWidget(); renderUsage(); openUsagePopover();");
   await settle(20);
   const label = (key) => page.run(`I18n.t('${key}')`);
   const stats = [...page.$('#usage-cards').querySelectorAll('[data-provider="claude"] .u-stat')].map((x) => textOf(x).trim());
@@ -60,7 +60,7 @@ async function usageTexts(t, sessions, lang) {
   return {
     month: stat('usage.month_cost'), today: stat('usage.cost_today'), model,
     runRow: textOf(page.sandbox.__box.querySelector('tbody tr')),
-    counter: textOf(page.$('#usage-widget-text')), counterToday: textOf(page.$('#usage-widget-today')),
+    reportCost: textOf([...page.$('#usage-pop-body').querySelectorAll('.up-totals strong')].at(-1)),
   };
 }
 
@@ -70,9 +70,9 @@ for (const lang of ['en', 'pt-BR']) {
     for (const key of ['month', 'today', 'runRow']) assert.match(String(x[key]), MARK, key);
   });
 
-  test(`#72 header (${lang}): the usage counter's month and today are marked when they include an unknown cost`, async (t) => {
+  test(`#72 header (${lang}): the report marks the daily cost when it includes an unknown cost`, async (t) => {
     const x = await usageTexts(t, WITH_UNKNOWN, lang);
-    for (const key of ['counter', 'counterToday']) assert.match(String(x[key]), MARK, key);
+    assert.match(x.reportCost, MARK);
   });
 }
 
@@ -84,7 +84,7 @@ test('#72 Usage: a model whose every turn has an unknown cost reads "unknown" or
 
 test('#72 Usage and the header: totals of known costs are not marked', async (t) => {
   const x = await usageTexts(t, KNOWN_ONLY, 'en');
-  for (const key of ['month', 'today', 'runRow', 'counter', 'counterToday']) {
+  for (const key of ['month', 'today', 'runRow', 'reportCost']) {
     assert.doesNotMatch(String(x[key]), MARK, key);
     assert.match(String(x[key]), /0\.93/, key);
   }

@@ -34,22 +34,8 @@ const firstLine = (text) => text.split('\n').find((l) => l.trim()) || '';
 
 // #248
 
-test('README.md is assembled from the fragments: npm run docs on a copy with no README.md rebuilds the committed one byte for byte', (t) => {
-  const tmp = tmpRoot(t, { withReadme: false });
-  assert.equal(main([], tmp), 0);
-  const rebuilt = read(path.join(tmp, 'README.md'));
-  assert.equal(rebuilt === read(path.join(root, 'README.md')), true, 'the rebuilt README differs from the committed one');
-});
-
-test('every hand-written README section heading lives in its own docs/readme/ fragment', () => {
-  const fragments = mdFiles(path.join(root, READ_ME));
-  assert.ok(fragments.length > 1, `docs/readme/ should hold one fragment per section (found ${fragments.length})`);
-  const texts = fragments.map((f) => read(path.join(root, READ_ME, f)));
-  const headings = handWritten(read(path.join(root, 'README.md'))).split('\n').filter((l) => /^## /.test(l));
-  assert.ok(headings.length >= 10, 'the README should still have its hand-written sections');
-  const missing = headings.filter((h) => !texts.some((txt) => txt.split('\n').includes(h)));
-  assert.deepEqual(missing, []);
-});
+// #661: the cases of this repository's own state are the rule's, run by npm run check (and the run's check step);
+// what stays here proves the rule catches each thing, on a fixture.
 
 test('a new docs/readme/ fragment makes --check report the README as stale; npm run docs adds it in name order', (t) => {
   const tmp = tmpRoot(t);
@@ -84,12 +70,6 @@ test('a docs/readme/ fragment edited without regenerating makes --check fail; np
   assert.equal(main([], tmp), 0);
   assert.equal(main(['--check'], tmp), 0);
   assert.equal(read(path.join(tmp, 'README.md')).split('\n').includes('## Install (edited)'), true);
-});
-
-test('each docs/readme/ fragment holds one README section: at most one "## " heading outside its generated markers', () => {
-  const crowded = mdFiles(path.join(root, READ_ME))
-    .filter((f) => handWritten(read(path.join(root, READ_ME, f))).split('\n').filter((l) => /^## /.test(l)).length > 1);
-  assert.deepEqual(crowded, []);
 });
 
 test('with no docs/readme/ fragment, npm run docs keeps README.md as its own source and writes no engine index', (t) => {
@@ -131,27 +111,6 @@ const ENGINE_TOPICS = [
   'Evidence: screenshots per step and round (#146)',
   'Providers',
 ];
-
-test('each of engine.md\'s ten sections is a topic file of docs/agents/engine/ (its first heading)', () => {
-  const files = mdFiles(path.join(root, ENGINE));
-  assert.ok(files.length >= ENGINE_TOPICS.length, `docs/agents/engine/ should hold one file per topic (found ${files.length})`);
-  const titles = files.map((f) => {
-    const heading = read(path.join(root, ENGINE, f)).split('\n').find((l) => /^#+ /.test(l)) || '';
-    return heading.replace(/^#+ /, '');
-  });
-  assert.deepEqual(ENGINE_TOPICS.filter((topic) => !titles.includes(topic)), []);
-});
-
-test('docs/agents/engine.md is a short index linking every topic file, with no section of its own', () => {
-  const files = mdFiles(path.join(root, ENGINE));
-  assert.ok(files.length >= ENGINE_TOPICS.length);
-  const index = read(path.join(root, 'docs', 'agents', 'engine.md'));
-  const unlisted = files.filter((f) => !new RegExp(`\\]\\((\\./)?engine/${f.replace(/[.]/g, '\\.')}\\)`).test(index));
-  assert.deepEqual(unlisted, []);
-  assert.equal(/^## Agents and steps$/m.test(index), false, 'the topics\' text belongs in their own files');
-  const lines = index.split('\n').filter((l) => l.trim()).length;
-  assert.ok(lines <= files.length + 15, `engine.md should be a short index (${lines} non-blank lines)`);
-});
 
 test('a new docs/agents/engine/ topic makes --check fail; npm run docs lists it in engine.md with its heading and summary line', (t) => {
   const tmp = tmpRoot(t);

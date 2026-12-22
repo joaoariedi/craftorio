@@ -26,7 +26,10 @@ module.exports = (ctx) => {
   // the engine's answer, only from the phone page (a paired device and a confirmed choice)
   function answerPhoneGate(runId, approvalId, answer, feedback, deviceId) {
     const run = ctx.active.get(String(runId));
-    return run?.resolveApproval(approvalId, answer, 'user', feedback || '', null, [], { answered_by: 'owner', via: 'mobile', device: deviceId }) ?? false;
+    const gate = run?.approvals.get(approvalId)?.gate;
+    if (!gate) return false;
+    ctx.verifyDocumentApproval?.(run, gate, answer);
+    return run.resolveApproval(approvalId, answer, 'user', feedback || '', null, [], { answered_by: 'owner', via: 'mobile', device: deviceId });
   }
 
   async function startPhoneGates() {

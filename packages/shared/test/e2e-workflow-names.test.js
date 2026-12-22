@@ -209,7 +209,10 @@ test('the seeded lastWorkflow of features/support/app.js comes from the shared n
   assert.doesNotMatch(seed, /lastWorkflow\s*:\s*['"`]/, `lastWorkflow is a literal: ${seed.trim()}`);
 });
 
-test("the test writer's E2E guide points at the shared names module to pick a workflow", () => {
+// #580: the bundled guide stays generic (no retired alias, the project's own rule); this repository's rule names the module
+test("the test writer's E2E guide never picks a retired alias, and this repository's rules point at the shared names module", () => {
   const guide = fs.readFileSync(path.join(ROOT, 'skills', 'e2e-test-writer-js', 'SKILL.md'), 'utf8');
-  assert.match(guide, /features\/support\/workflows\.js/);
+  assert.match(guide, /never a\s+retired alias/);
+  const rules = fs.readFileSync(path.join(ROOT, 'docs', 'agents', 'project-rules.md'), 'utf8');
+  assert.match(rules, /features\/support\/workflows\.js/);
 });

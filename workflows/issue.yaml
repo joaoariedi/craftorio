@@ -284,6 +284,7 @@ steps:
          the same files (group with, avoid running together, do first or after).
       6. `labels_missing`: which of the labels the issue needs (impact:<n>, complexity:<n>, its kind,
          area:<...>) do not exist yet in the repository (label list). Do not create them.
+         `type_labels`: true when that list already has `type:` labels, else false.
       7. `follow_ups`: related smells you noticed, as separate suggestions.
       8. `epic`: the existing epic the issue belongs to. Epics are the open issues labelled `epic`
          (GitLab: also the group epics of the project's issues). `id` is `#<number>` (`&<iid>` for
@@ -294,9 +295,11 @@ steps:
       local backlog; search no platform then). Prose in the language the Language line names.
     output_schema:
       type: object
-      required: [repo, summary, kind, evidence, files, files_count, blast_radius, impact, complexity, duplicates, in_flight, grouping, grouping_reason, nearby, areas, labels_missing, follow_ups, epic, assumptions]
+      required: [repo, type_labels, summary, kind, evidence, files, files_count, blast_radius, impact, complexity, duplicates, in_flight, grouping, grouping_reason, nearby, areas, labels_missing, follow_ups, epic, assumptions]
       properties:
         repo:    { type: string }
+        # #580 the repository already uses `type:<t>` labels: only then an issue gets one (#277)
+        type_labels: { type: boolean }
         summary: { type: string }
         kind:    { type: string, enum: [enhancement, bug, documentation] }
         evidence:
@@ -409,9 +412,9 @@ steps:
       Add a short "Triage" section: impact and complexity with their reasons, the estimated files
       (marked as an estimate) and the grouping advice. Split into several issues only when the
       parts can ship independently; cross-link them and say the order in `message`.
-      Labels per issue: `impact:<n>`, `complexity:<n>`, the kind, and `area:<...>` from the areas,
+      Labels per issue: `impact:<n>`, `complexity:<n>`, the kind, and `area:<...>` from the areas{% if steps.analyze.output.type_labels or not steps.analyze.output.repo %},
       and one `type:<t>` (feat, fix, perf, refactor, style, test, docs, build, ci, chore, revert):
-      {% if inputs.issue_type %}`type:{{ inputs.issue_type }}`, the owner's choice{% else %}the one the request's intent shows{% endif %}.
+      {% if inputs.issue_type %}`type:{{ inputs.issue_type }}`, the owner's choice{% else %}the one the request's intent shows{% endif %}{% else %}; no `type:` label, the repository uses none{% endif %}.
       When the analyzer found a duplicate (`relation: duplicate`), set `existing_issue` to its
       number and write in `addition` the comment that adds what is new; otherwise 0 and "".
       The analyzer's follow-ups stay out of the issue: list them in `follow_ups`.
@@ -537,8 +540,9 @@ steps:
       {% else %}
       Use the existing labels only; create none.
       {% endif %}
-      The one exception (#277): each issue's `type:<t>` label is created (color ededed) when the repository lacks it{% if inputs.breaking %},
-      and so is the label `breaking` (#288, color b60205){% endif %}.
+      {% if steps.analyze.output.type_labels %}One exception (#277): the repository uses `type:` labels, so an issue's own `type:<t>` it lacks is created too (color ededed).
+      {% endif %}{% if inputs.breaking %}The label `breaking` (#288, color b60205) is created when the repository lacks it.
+      {% endif %}
       {% if choice == 'add_to' %}
       Do not create a new issue. Add this to the existing issue
       {% if steps.write.output.existing_issue %}#{{ steps.write.output.existing_issue }}{% else %}named in the owner's note{% endif %}

@@ -39,17 +39,29 @@
     if (!chip.dataset.loaded) {
       chip.classList.remove('hidden');
       chip.setAttribute('aria-busy', 'true');
-      chip.querySelector('.occ-text').textContent = '24/7 · …';
+      chip.querySelector('.occ-text').textContent = '24/7 …';
       chip.title = t('occupancy_chip.reading_the_last_24_h');
     }
     try {
       const o = await api.getOccupancy({ summary: true });
+      chip.querySelector('.occ-hours')?.remove();
+      if (!o.empty && o.rollingHours?.length === 24) {
+        const chart = document.createElement('span');
+        chart.className = 'occ-hours';
+        chart.setAttribute('aria-hidden', 'true');
+        for (const fraction of o.rollingHours) {
+          const bar = document.createElement('i');
+          bar.style.height = Math.round(fraction * 100) + '%';
+          chart.append(bar);
+        }
+        chip.append(chart);
+      }
       chip.dataset.loaded = '1';
       chip.removeAttribute('aria-busy');
       if (o.empty) {
         chip.classList.remove('hidden');
         chip.dataset.level = 'none';
-        chip.querySelector('.occ-text').textContent = '24/7 · —';
+        chip.querySelector('.occ-text').textContent = '24/7 —';
         chip.querySelector('.occ-dot').dataset.dot = 'grey';
         chip.title = t('occupancy_chip.no_runs_yet_start_one_to');
         chip.setAttribute('aria-label', t('occupancy_chip.n24_7_meter_no_runs_yet'));
@@ -58,7 +70,9 @@
       const m = chipModel(o);
       chip.classList.remove('hidden');
       chip.dataset.level = m.level;
-      chip.querySelector('.occ-text').textContent = m.text;
+      const percent = document.createElement('b');
+      percent.textContent = m.text.split(' · ')[1];
+      chip.querySelector('.occ-text').replaceChildren('24/7 ', percent);
       chip.querySelector('.occ-dot').dataset.dot = m.dot;
       chip.title = m.tooltip;
       chip.setAttribute('aria-label', t('occupancy_chip.text_tooltip_open_the_24_7', { text: m.text, tooltip: m.tooltip }));

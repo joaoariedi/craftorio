@@ -33,8 +33,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
-const { engineGitEnv, withSafeGit } = require('../../engine/engine-git');
+const { gitSync } = require('../../engine/engine-git');
 const { pool } = require('../machine/pool');
 const { approvedScriptSpecs } = require('./allow-scripts');
 const { LOCK_PREFIX, lockEntries } = require('../project/lock-entries');
@@ -487,9 +486,7 @@ function projectApprovedScripts({ repo, base, dir = '' }) {
   if (!repo || !base) return [];
   const folder = String(dir || '').replace(/\\/g, '/').replace(/^\.?\/+|\/+$/g, '');
   try {
-    const text = execFileSync('git', withSafeGit(['show', `${base}:${folder ? `${folder}/` : ''}package.json`]), {
-      cwd: repo, env: engineGitEnv(), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, encoding: 'utf8',
-    });
+    const text = gitSync(repo, ['show', `${base}:${folder ? `${folder}/` : ''}package.json`], { timeout: 10000 });
     return approvedScriptSpecs(text).sort();
   } catch { return []; }
 }

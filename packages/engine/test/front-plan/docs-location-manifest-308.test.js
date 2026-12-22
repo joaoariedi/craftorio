@@ -5,15 +5,15 @@
 //   then the project's own repository's docs/work; the result gains `source`: 'settings' | 'manifest' | 'default';
 // - manifest `docs: { repo: <owner>/<name>, folder }`: the documents project is the workspace project whose
 //   repository is github.com/<owner>/<name> (its record's `repo` / its folder's origin, https or ssh form, with or
-//   without .git): `repo` its folder, `folder` the manifest's, `separate` true, `push` false (pushing stays the
-//   Settings switch's, #290);
+//   without .git): `repo` its folder, `folder` the manifest's, `separate` true, `push` true (#799: on by default for
+//   a separate repository with an origin; the Settings switch turns it off, #290);
 // - no workspace project has that repository: no throw and no fallback to the product's docs/work; the location is
 //   { missing: true, missingRepo: '<owner>/<name>', source: 'manifest', repo: <not the product's folder>, ... };
 // - the Documents channel: docs:list of such a project lists none of the product's docs/work items (an empty list,
 //   no throw), and a new channel docs:location { projectId } (method docsLocation) returns the location above, so
 //   the Documents screen and Project Settings can show it;
 // - the Documents screen's Add button creates the documents project (projects:create); once it exists (here
-//   createProject on a folder whose origin is that repository) the product resolves to it, push off.
+//   createProject on a folder whose origin is that repository) the product resolves to it, push on (#799).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -60,7 +60,7 @@ for (const [form, url] of [['https', HTTPS], ['ssh', SSH]]) {
     const docsRepo = docsRepoWithOrigin(t, url);
     const dir = projectsDir(t, [{ id: 'app', name: 'App', folder: product.dir }, { id: 'cdocs', name: 'craftorio-docs', folder: docsRepo.dir, repo: url }]);
     const loc = loadLocation().docsLocation(dir, 'app');
-    assert.deepEqual([loc.source, loc.repo, loc.folder, loc.docsProjectId, loc.separate, loc.push, !!loc.missing], ['manifest', docsRepo.dir, 'intents', 'cdocs', true, false, false]);
+    assert.deepEqual([loc.source, loc.repo, loc.folder, loc.docsProjectId, loc.separate, loc.push, loc.pushSource, !!loc.missing], ['manifest', docsRepo.dir, 'intents', 'cdocs', true, true, 'default', false]);
   });
 }
 
@@ -142,7 +142,7 @@ test('#308 docs:location reports the missing documents repository', (t) => {
   assert.deepEqual([loc?.missing, loc?.missingRepo, loc?.source], [true, SLUG, 'manifest']);
 });
 
-test('#308 once the documents project is created, the product resolves to it from the manifest, push off', async (t) => {
+test('#308 once the documents project is created, the product resolves to it from the manifest, push on by default (#799)', async (t) => {
   const product = productRepo(t, `docs: { repo: ${SLUG}, folder: intents }`);
   const docsRepo = docsRepoWithOrigin(t, HTTPS);
   const dir = projectsDir(t, [{ id: 'app', name: 'App', folder: product.dir }]);
@@ -150,5 +150,5 @@ test('#308 once the documents project is created, the product resolves to it fro
   assert.equal(docsLocation(dir, 'app').missing, true, 'missing before');
   const created = await projects.createProject(dir, { name: 'craftorio-docs', folder: docsRepo.dir });
   const loc = docsLocation(dir, 'app');
-  assert.deepEqual([!!loc.missing, loc.source, loc.repo, loc.folder, loc.docsProjectId, loc.push], [false, 'manifest', docsRepo.dir, 'intents', created.id, false]);
+  assert.deepEqual([!!loc.missing, loc.source, loc.repo, loc.folder, loc.docsProjectId, loc.push], [false, 'manifest', docsRepo.dir, 'intents', created.id, true]);
 });

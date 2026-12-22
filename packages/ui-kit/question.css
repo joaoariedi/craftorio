@@ -24,6 +24,7 @@
    stays in place from one question to the next */
 .question-head { display: flex; flex-direction: column; justify-content: flex-end; min-height: 96px; max-width: 976px; margin: 0 auto 24px; }
 .question-head > * { max-width: 624px; }
+.question-title:focus { outline: none; }
 .question-title { margin: 0; font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -.01em; color: var(--text); overflow-wrap: anywhere; }
 .question-before { margin-bottom: 4px; color: var(--muted); }
 .question-after, .question-note { margin-top: 4px; color: var(--muted); }
@@ -32,6 +33,9 @@
 /* the pair (or the options alone) sits in the middle of the component's width */
 .question-body { display: grid; grid-template-columns: minmax(0, 624px) 320px; column-gap: 32px; align-items: start; max-width: 976px; margin: 0 auto; }
 .question-body.no-oracle { grid-template-columns: minmax(0, 624px); }
+/* the Oracle alone: it fills what its screen gives it and follows that screen's own container named question */
+.question-alone { container: none; }
+.question-alone .question-body { grid-template-columns: minmax(0, 1fr); }
 .question-col { min-width: 0; }
 
 /* the options: cards of 16 inside and 12 between. Three columns: the icon's box (24, the label's line
@@ -74,6 +78,12 @@
 }
 .question-link:hover, .question-link[aria-expanded="true"] { color: var(--text); }
 .question-link:focus-visible, .question-pick:focus-visible, .question-quiet:focus-visible { outline: var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
+
+/* #720: the recommended card's proof, what the reading saw (or the person's correction), always shown, under the list
+   (never in the card: every card of a list keeps its height, layout.md section 6) */
+.question-proof { display: flex; align-items: baseline; gap: 8px; margin: 12px 0 0; color: var(--muted); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.question-proof > svg { width: 12px; height: 12px; flex: none; align-self: center; }
+.question-proof code { color: var(--text); }
 
 /* inside the marked card only: the warning line and the optional field */
 .question-option:not([aria-checked="true"]) > :is(.question-warning,.question-field) { display: none; }
@@ -191,7 +201,8 @@
   background: var(--bg); color: var(--muted); font-size: 13px; line-height: 20px; text-align: left; cursor: text;
 }
 .question-open:hover { color: var(--text); border-color: var(--question-hover-border); }
-.question-ask { position: relative; display: block; }
+/* Tab reaches suggestions from the input, which stays below them visually. */
+.question-ask { order: 1; position: relative; display: block; }
 .question .question-ask-input { color: var(--text); }
 .question .question-ask-input::placeholder { color: var(--muted); }
 .question .question-ask-input:focus { outline: none; border-color: var(--accent); }
@@ -206,6 +217,12 @@
 .question-no-ai { flex: 1 1 100%; color: var(--muted); font-size: 12px; line-height: 16px; }
 
 /* the Oracle's face (Robots.svg(..., { visor: true })), painted from the tokens */
+/* Optional glow on the wrapper around a robot visor. */
+.rb-visor-halo { position: relative; isolation: isolate; }
+.rb-visor-halo::before {
+  content: ''; position: absolute; inset: -65% -95%; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 36%, transparent), transparent);
+}
 .rb-visor .rb-visor-ink { fill: var(--accent); }
 .rb-visor .rb-visor-stroke { stroke: var(--accent); }
 .rb-visor .rb-visor-line { stroke: color-mix(in srgb, var(--accent) 50%, var(--border)); fill: none; }
@@ -241,4 +258,33 @@
 @media (prefers-reduced-motion: reduce) {
   .question-option, .question-balloon { transition: none; animation: none; }
   .rb-visor, .rb-visor * { animation: none; }
+}
+
+/* Conversation mode keeps the speaker attached to the newest reply, even while scrolling. */
+.question-history { --face-size: 40px; --face-gap: 12px; }
+.question-history .question-oracle-col > .question-balloons {
+  grid-column: 1 / -1; padding: 2px 2px 3px calc(var(--face-size) + var(--face-gap)); margin: 0;
+  max-height: min(216px, 29vh); overflow-y: auto; overscroll-behavior: contain;
+}
+.question-history .question-balloons > * { flex-shrink: 0; }
+.question-history .question-balloon > .question-oracle {
+  position: absolute; top: calc(17px - var(--face-size) / 2); right: calc(100% + var(--face-gap));
+  width: var(--face-size); height: var(--face-size); margin: 0; pointer-events: none;
+}
+.question-history .question-oracle-col .question-balloons .question-balloon:has(~ .question-balloon-answer, ~ .question-balloon-error)::before { content: none; }
+.question-history .question-talk .question-ask { flex: 1 1 100%; min-width: 0; }
+.question-history .question-ask .question-ask-input {
+  height: 40px; padding: 0 46px 0 13px; border-radius: 20px; background: var(--bg);
+}
+.question-history .question-ask-send {
+  display: grid; width: 32px; height: 32px; border-radius: 50%; transition: background-color .16s, transform .16s;
+}
+.question-history .question-ask-send svg { width: 18px; height: 18px; }
+.question-history .question-ask-send:disabled { display: grid; background: var(--border); color: var(--muted); cursor: default; }
+.question-history .question-ask-send:enabled:active { transform: scale(.92); }
+@container run-view (max-width: 680px) {
+  .question-history { --face-size: 32px; --face-gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .question-history .question-ask-send { transition: none; }
 }

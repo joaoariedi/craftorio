@@ -111,6 +111,17 @@ test('#485 a malformed manifest is reported and the project keeps the workspace 
   assert.equal(repoEntries(list).length, 0);
 });
 
+test('#723 an invalid default is shown during import while the repository workflow is still selectable', async (t) => {
+  const manifest = 'version: 1\ndefault: banana\nworkflows: [{ name: repo-flow, file: workflows/repo-flow.yaml }]\n';
+  const { api, project } = await projectWithRepo(t, { manifest });
+  const config = await api['projects:manifest']({ folder: project.folder });
+  assert.equal(config.errors, undefined);
+  assert.match(config.preferenceErrors[0], /default "banana".*repo-flow/);
+  const entry = repoFlowOf(await api['workflows:list']({ projectId: project.id, repositoryOnly: true }));
+  assert.equal(entry?.file, 'repo-flow.yaml');
+  assert.equal(await api['workflows:accept']({ projectId: project.id, file: entry.file, commit: entry.commit }), true);
+});
+
 test('#485 workflows:list with repositoryOnly gives the repository workflows and the manifest\'s categories only', async (t) => {
   const { api, project } = await projectWithRepo(t);
   const list = await api['workflows:list']({ projectId: project.id, repositoryOnly: true });

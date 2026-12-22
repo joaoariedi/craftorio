@@ -1,6 +1,6 @@
 // #569 the Documents screen says what happened, in the interface's language (fronts/plan/views/docs/docs.js,
 // docs-notes.js): a note whose change left the text as it was (docs:apply-request { commit: null, unchanged: true })
-// is closed as already covered and the toast says so, never "Command failed: git … commit"; an undo a later change is
+// says so in plain words (#808: open, never closed as already covered), never "Command failed: git … commit"; an undo a later change is
 // in the way of (docs:undo { commit: null, blockedBy }) is said in plain words naming that change, with "Open that
 // change" (Compare versions on it), never "A later change touches the same lines as <hash>".
 // The real page in the renderer harness (packages/ui-kit/test/renderer-app-harness.js) with a fake window.api.
@@ -38,6 +38,7 @@ async function editor(api) {
       ...api,
     },
   });
+  app.sandbox.DocsPrimary.MANUAL_REVIEW = true; // Exercise the dormant review controls.
   await app.boot();
   app.sandbox.I18n.setLanguage('pt-BR');
   app.run("showView('docs')");
@@ -61,14 +62,14 @@ async function press(app, attr) {
   await app.settle(20);
 }
 
-test('#569 Apply on a note the text already covers: the note closes and the person is told, no git error', async () => {
+// #808 the note stays open, the writer's words as the reason (renderer-docs-unchanged-808.test.js)
+test('#569 Apply on a note the writer left as it was: the person is told in plain words, no git error', async () => {
   const app = await editor({ applyDocRequest: async () => ({ commit: null, unchanged: true, problems: [] }) });
   await app.run(`DocsActions.follow('r1', ${JSON.stringify([REVIEW, EDIT_GATE])})`);
   await app.settle(10);
   assert.match(html(app), /data-docs-note-apply=/, 'the note is not listed');
   await press(app, 'data-docs-note-apply');
-  assert.equal(/data-docs-note-apply=/.test(html(app)), false, 'the note is still open');
-  assert.match(toast(app), /O texto já diz isso/, `the toast: "${toast(app)}"`);
+  assert.match(text(html(app)), /O Escritor não mudou o texto: Done\./, 'the note does not say nothing changed');
   assert.equal(/Command failed|commit -q/.test(text(html(app)) + toast(app)), false, 'a git error is shown');
 });
 

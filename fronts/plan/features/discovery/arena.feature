@@ -11,7 +11,7 @@ Feature: AI Arena
     And the demo project has a cancelled AI Arena run "arn00311" whose reference document has a long name
     When I open "Runs" in the sidebar
     And I search the runs for "arn00311"
-    And I open the chat of the run "arn00311" from the list
+    And I view the run "arn00311" from the list
     Then the Arena side column shows the sections "Documents", "Peer scores" and "Supervisor", top to bottom, without overlapping
     And each Arena side section shows its heading
     And the Arena side column scrolls to its last section when it is taller than the window
@@ -28,7 +28,7 @@ Feature: AI Arena
     And the demo project has a cancelled AI Arena run "arb00311" whose reference document has a long name
     When I open "Runs" in the sidebar
     And I search the runs for "arb00311"
-    And I open the chat of the run "arb00311" from the list
+    And I view the run "arb00311" from the list
     Then the Arena peer scores list "Opus 5.5", "Sonnet 5.5" and "GPT-6 Luna"
     And each Arena peer score row shows the model's name, a bar wider than zero and its value, side by side
     And the Arena document tabs do not overlap the "Peer scores" heading

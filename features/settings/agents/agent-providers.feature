@@ -49,7 +49,7 @@ Feature: Agent providers per run, and their fallbacks
     When I open the chat of the run "lim00262" from the list
     Then the run chat ends with the failure "You've hit your usage limit. Upgrade to Plus to continue using Codex"
     And the run chat shows no fallback
-    When I open the notifications from the header bell
+    When I open Notifications in the Oracle updates
     Then a notification says that "Developer" fell back from "codex" to "claude" because of the "usage limit"
 
   # #312: Settings › Agents & CLIs lists each provider's accounts in order (name, config folder, enabled),

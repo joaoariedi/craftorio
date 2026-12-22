@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const usage = require('../../domains/usage/usage');
+const { budgetBaselineAsync, readLocalUsage } = require('../../domains/local/local-usage');
 const { installCommand } = require('../../domains/machine/install-commands');
 const { parseGrok } = require('../../engine/providers');
 const { WorkflowRun } = require('../../engine/workflow');
@@ -163,4 +164,90 @@ test('preflight refuses missing or empty folder inputs', (t) => {
   assert.match(usage.preflight(wf, {}, () => null, { project_path: empty, task: 'x' }).join(), /is empty/);
   assert.match(usage.preflight(wf, {}, () => null, { project_path: path.join(empty, 'nope') }).join(), /does not exist/);
   assert.deepEqual(usage.preflight(wf, {}, () => null, { project_path: __dirname }), []);
+});
+
+// ---- the shared baseline (#983) -----------------------------------------------------------------
+
+// sharedBaseline over a compute that only counts its calls: ask(changes) asks with the defaults and those changes
+function countedBaseline() {
+  const asked = [];
+  const baseline = usage.sharedBaseline(async (options) => { asked.push(options); return { call: asked.length }; });
+  const defaults = { runsDir: '/runs', revision: () => 1, settings: { budgets: { claude: { monthlyUsd: 5 } }, prices: {}, timeZone: 'UTC' }, extraRuns: [], now: NOW };
+  return { asked, ask: (changes = {}) => baseline({ ...defaults, ...changes }), settings: defaults.settings };
+}
+
+test('#983 the baseline is computed once for all its askers, also when they ask together', async () => {
+  const { asked, ask } = countedBaseline();
+  const answers = await Promise.all(Array.from({ length: 12 }, () => ask()));
+  await ask({ now: new Date(+NOW + 3600e3) });
+  assert.equal(asked.length, 1);
+  assert.ok(answers.every((a) => a.call === 1));
+});
+
+for (const [what, change] of /** @type {[string, (settings: any) => any][]} */ ([
+  ['a run ended', () => ({ revision: () => 2 })],
+  ['an agent spent outside a run', () => ({ extraRuns: [{ run_id: 'oracle-2026-09-27', started_at: '2026-09-27T09:00:00Z', sessions: [] }] })],
+  ['a budget changed', (settings) => ({ settings: { ...settings, budgets: { claude: { monthlyUsd: 6 } } } })],
+  ['a price changed', (settings) => ({ settings: { ...settings, prices: { m: { input: 1, output: 1 } } } })],
+  ['the time zone changed', (settings) => ({ settings: { ...settings, timeZone: 'America/Sao_Paulo' } })],
+  ['the month changed', () => ({ now: new Date('2026-10-01T00:00:00Z') })],
+  ['the workspace changed', () => ({ runsDir: '/other' })],
+])) {
+  test(`#983 the baseline is computed again once ${what}`, async () => {
+    const { asked, ask, settings } = countedBaseline();
+    await ask();
+    const changed = change(settings);
+    await ask(changed);
+    await ask(changed);
+    assert.equal(asked.length, 2);
+  });
+}
+
+test('#983 a run that ends while the baseline is computed is in the answer', async () => {
+  let revision = 1;
+  const computed = [];
+  const baseline = usage.sharedBaseline(async () => { computed.push(revision); if (computed.length === 1) revision = 2; return revision; });
+  assert.equal(await baseline({ runsDir: '/runs', revision: () => revision, now: NOW }), 2);
+  assert.deepEqual(computed, [1, 2]);
+});
+
+test('#983 without an index nothing is kept, and a failure is asked again', async () => {
+  const { asked, ask } = countedBaseline();
+  await ask({ revision: () => null });
+  await ask({ revision: () => null });
+  assert.equal(asked.length, 2);
+  let calls = 0;
+  const failing = usage.sharedBaseline(async () => { if (!calls++) throw new Error('the worker stopped'); return 'ok'; });
+  await assert.rejects(failing({ runsDir: '/runs', revision: () => 1, now: NOW }), /the worker stopped/);
+  assert.equal(await failing({ runsDir: '/runs', revision: () => 1, now: NOW }), 'ok');
+});
+
+test('#983 a budget that counts outside use has a baseline of its own, kept for a minute', async () => {
+  const { asked, ask, settings } = countedBaseline();
+  await ask({ outside: true });
+  assert.equal(asked[0].outside, false, 'no budget counts it');
+  const counting = { settings: { ...settings, budgets: { claude: { monthlyUsd: 5, countOutside: true } } }, outside: true };
+  await ask(counting);
+  await ask({ ...counting, now: new Date(+NOW + 59e3) });
+  assert.deepEqual(asked.map((o) => o.outside), [false, true]);
+  await ask({ ...counting, now: new Date(+NOW + 60e3) });
+  assert.equal(asked.length, 3);
+});
+
+test('#983 the worker\'s baseline is budgetBaseline\'s, with and without the CLIs\' own use', async (t) => {
+  const dir = runsDir(t, [{ started_at: '2026-09-27T09:00:00Z', sessions: [session('claude', 'claude-opus-5-5', 1000, 500, 0.5)] }]);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-home-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const project = path.join(home, '.claude', 'projects', 'p');
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(path.join(project, 'a.jsonl'), `${JSON.stringify({
+    type: 'assistant', sessionId: 'interactive', requestId: 'r', timestamp: '2026-09-27T09:00:00Z',
+    message: { id: 'm', model: 'claude-opus-5-5', usage: { input_tokens: 7, output_tokens: 70 } },
+  })}\n`);
+  const options = { runsDir: dir, settings: { budgets: { claude: { monthlyTokens: 5000, countOutside: true } } }, now: NOW };
+  const [runsOnly, all] = [await budgetBaselineAsync({ ...options, home }), await budgetBaselineAsync({ ...options, home, outside: true })];
+  assert.deepEqual(runsOnly, usage.budgetBaseline(options));
+  assert.equal(runsOnly.claude.usedTokens, 1500);
+  assert.deepEqual(all, usage.budgetBaseline({ ...options, local: readLocalUsage({ home }) }));
+  assert.equal(all.claude.usedTokens, 77, 'read from the CLIs\' own logs');
 });

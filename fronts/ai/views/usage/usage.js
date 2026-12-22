@@ -151,7 +151,7 @@ function actionsCard() {
   if (!a) return `<div class="card usage-card" data-provider="actions">${head()}<p class="muted small">${t('usage.loading')}</p></div>`;
   // #410: gh not signed in reads in plain words, with a way to Settings › Agents & CLIs; gh's own
   // message waits behind a closed disclosure (getActionsUsage passes gh's first line on)
-  if (a.error && /To get started with GitHub CLI|gh auth login|not logged in/i.test(a.error)) {
+  if (a.error && window.SetupModel?.ghSignedOut(a.error)) {
     return `<div class="card usage-card" data-provider="actions">${head()}
       <p class="muted small u-note">${t('usage.gh_not_signed_in')} <button type="button" class="btn sm ghost" data-gh-settings data-testid="usage-gh-settings">${t('settings.tabs.agents')}</button></p>
       <details class="u-raw small"><summary class="muted">${t('usage.show_details')}</summary><code>${esc(a.error)}</code></details>
@@ -274,7 +274,7 @@ function renderUsageRuns() {
 
 registerView({
   id: 'usage',
-  nav: { label: 'Usage', order: 90, group: 'ai', icon: window.Icons.icon('gauge') },
+  nav: { label: 'Usage', area: 'automation', icon: window.Icons.icon('gauge') },
   markup: () => `
       <section id="view-usage" class="view hidden">
         <div class="page-head">

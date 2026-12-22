@@ -27,6 +27,9 @@ creates a commit needs its own `-c user.name/email`.
   and the `probe` option of `WorkflowRun` injects a fake (`test/run/probes.test.js`). A mock run never
   calls `gh`/`glab`.
 
+- One exception to simulation-only, for the Oracle drills alone ([oracle-drills.md](../oracle-drills.md), #535):
+  with `CRAFTORIO_ORACLE_DRILL=1` too, the Oracle's own turns call its model (paid). Never set it in a test.
+
 ## Simulated machine actions (#353)
 
 Simulation is an adapter given to the run, not a flag the engine checks. `packages/engine/engine/machine-actions.js`
@@ -48,8 +51,6 @@ the simulated adapter gives every agent `{ type: 'mock' }`, its session records 
   provider is still refused by `providers.runTurn` (see the guard below).
 - A run built without its constructor (`Object.create(WorkflowRun.prototype)` or a plain object
   passed to a method) sets `machine` itself.
-- The events of a whole simulated software-development run are a snapshot
-  (`packages/engine/test/fixtures/events-software-development-353.json`, `packages/engine/test/slow/providers/simulation-adapters-353.slow.test.js`).
 - Its context grows 30k per turn of the same conversation (start 20k, peak +20k): `max_context`
   rotations are deterministic (`packages/engine/test/fixtures/handoff.yaml`).
 - E2E scenarios (#143): an output schema's `scenarios` array (items with a `status`) gets sample

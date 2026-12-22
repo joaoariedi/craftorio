@@ -1,13 +1,14 @@
-// The project screen's tabs (the owner's redesign of 2026-11-28, proposal B with C's panel): the Summary's cards
-// (fronts/analyser/views/project/project-summary.js), the Reports tab's "Run all" and "Update the stale ones"
-// (project-seeds.js), the Reports tab's count and the Settings tab (project.js). On the real page
+// The project's screens (the owner's redesign of 2026-11-28, proposal B with C's panel; #985: reached from the
+// sidebar, not from tabs): the Summary's cards (fronts/analyser/views/project/project-summary.js), the Reports
+// screen's "Run all" and "Update the stale ones" (project-seeds.js), the sidebar's Reports count and the Settings
+// screen (project.js). On the real page
 // (packages/ui-kit/test/renderer-app-harness.js) read through ./project-page-helpers.js, as project-tabs-730.test.js
 // reads it.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadApp } = require('@craftorio/ui-kit/test/renderer-app-harness');
 const H = require('@craftorio/ui-kit/test/page-pieces');
-const { clickRendered, pageMarkup, region, tabsOf } = require('../../../analyser/test/project-page-helpers');
+const { clickRendered, loadProjectPage, openFromSidebar, openScreens, pageMarkup, region, sidebarCount } = require('../../../analyser/test/project-page-helpers');
 
 const PROJECTS = [{ id: 'p1', name: 'Project One', repo: 'https://github.com/o/one', folder: 'C:/work/one', exists: true, isGit: true, defaultWorkflow: 'feature.yaml' }];
 const RUNS = [
@@ -33,29 +34,24 @@ const PERF = {
   conflicts: [{ files: ['src/b.js'] }],
 };
 
-function page({ storage = {}, api = {} } = {}) {
-  return loadApp({
-    storage: { 'craftorio.currentProject': 'p1', ...storage },
-    api: {
-      listProjects: async () => PROJECTS,
-      getSettings: async () => ({ lastProject: 'p1' }),
-      listProjectRuns: async () => ({ runs: RUNS, project: PROJECTS[0], local: { ahead: 2, base: 'main', issues: [] } }),
-      getBacklog: async () => ({ platform: 'github', syncedAt: '2026-10-01T00:00:00Z', issues: [], epics: [] }),
-      getRepositoryPerformance: async () => PERF,
-      envDetails: async () => [],
-      architectureFacts: async () => ({ state: 'ok', model: { complexity: { status: 'measured' }, danger_zone: [{ file: 'src/billing.js', score: 1.2 }], files: [], languages: [], excluded: {}, mass_changes: [], window: {} }, exclude: [], gate: [] }),
-      architectureReport: async () => JSON.parse(JSON.stringify(REPORT)),
-      listArchitectureReports: async () => [],
-      architectureEstimate: async () => ({ estimate: null }),
-      architectureCity: async () => ({ state: 'not-git', model: null, validation: null, refresh: null, mapRun: null }),
-      listSeeds: async () => JSON.parse(JSON.stringify(SEEDS)),
-      seedEstimate: async ({ seedId }) => ({ costUsd: seedId === 'pipeline-anatomy' ? 0.5 : 0.25, free: false }),
-      runSeed: async () => ({}),
-      seedHistory: async () => [],
-      ...api,
-    },
-  });
-}
+const API = {
+  listProjects: async () => PROJECTS,
+  getSettings: async () => ({ lastProject: 'p1' }),
+  listProjectRuns: async () => ({ runs: RUNS, project: PROJECTS[0], local: { ahead: 2, base: 'main', issues: [] } }),
+  getBacklog: async () => ({ platform: 'github', syncedAt: '2026-10-01T00:00:00Z', issues: [], epics: [] }),
+  getRepositoryPerformance: async () => PERF,
+  envDetails: async () => [],
+  architectureFacts: async () => ({ state: 'ok', model: { complexity: { status: 'measured' }, danger_zone: [{ file: 'src/billing.js', score: 1.2 }], files: [], languages: [], excluded: {}, mass_changes: [], window: {} }, exclude: [], gate: [] }),
+  architectureReport: async () => JSON.parse(JSON.stringify(REPORT)),
+  listArchitectureReports: async () => [],
+  architectureEstimate: async () => ({ estimate: null }),
+  architectureCity: async () => ({ state: 'not-git', model: null, validation: null, refresh: null, mapRun: null }),
+  listSeeds: async () => JSON.parse(JSON.stringify(SEEDS)),
+  seedEstimate: async ({ seedId }) => ({ costUsd: seedId === 'pipeline-anatomy' ? 0.5 : 0.25, free: false }),
+  runSeed: async () => ({}),
+  seedHistory: async () => [],
+};
+const page = ({ storage = {}, api = {} } = {}) => loadApp({ storage: { 'craftorio.currentProject': 'p1', ...storage }, api: { ...API, ...api } });
 
 async function openProject(opts) {
   const app = page(opts);
@@ -64,24 +60,14 @@ async function openProject(opts) {
   await app.settle(20);
   return app;
 }
-const tabs = (app) => tabsOf(region(app, 'project-page'));
-// a tab's label without its count (the Reports tab's)
-const labelOf = (x) => x.label.replace(/\s*\d+$/, '');
-const selected = (app) => [...new Set(tabs(app).filter((x) => x.selected).map(labelOf))];
 const summary = (app) => region(app, 'project-overview');
 const cardText = (app, id) => H.visibleText(H.findEl(summary(app), (e) => e.attrs['data-testid'] === `project-summary-${id}`)?.inner || '');
-async function selectTab(app, label) {
-  const tab = tabs(app).find((x) => labelOf(x) === label);
-  assert.ok(tab, `a "${label}" tab`);
-  await clickRendered(app, tab.el);
-  await app.settle(20);
-}
 
 // ---- the Summary ----------------------------------------------------------------------------------------
 
-test('the Summary has a card per tab: Quality, Security, Reports, Conflict map, Recent runs, City and Project, each with its Open', async () => {
+test('the Summary has a card per screen: Quality, Security, Reports, Conflict map, Recent runs, City and Project, each with its Open', async () => {
   const app = await openProject();
-  assert.deepEqual(selected(app), ['Summary']);
+  assert.deepEqual(openScreens(app), ['summary']);
   const ids = H.findAll(summary(app), (e) => /^project-summary-open-/.test(e.attrs['data-testid'] || '')).map((e) => e.attrs['data-pv-goto']);
   assert.deepEqual(ids, ['quality', 'security', 'reports', 'code:conflicts', 'runs', 'code:city', 'settings']);
 });
@@ -97,13 +83,16 @@ test('the Summary\'s Quality card: the verdict in one sentence, the top findings
   assert.match(text, /1 became an issue/);
 });
 
-test('the Summary\'s Reports card lists each report with its status and how many to update; the Reports tab carries that count', async () => {
+test('the Summary\'s Reports card lists each report with its status and how many to update', async () => {
   const app = await openProject();
   const text = cardText(app, 'reports');
   for (const s of ['Churn × complexity', 'Dependency map', 'Pipeline anatomy', 'Never run']) assert.ok(text.includes(s), `"${s}" in ${text}`);
   assert.match(text, /2 reports to update/);
-  const count = H.findEl(region(app, 'project-page'), (e) => e.attrs['data-testid'] === 'project-tab-count-reports');
-  assert.equal(count ? H.visibleText(count.inner) : null, '2');
+});
+
+test('#985 the sidebar\'s Reports item carries how many reports to update, its name kept and the count in words in its tooltip', async () => {
+  const count = sidebarCount(await loadProjectPage({ api: API }), 'reports');
+  assert.deepEqual([count?.text, count?.label, count?.title], ['2', 'Reports', '2 reports to update']);
 });
 
 test('the Summary\'s Conflict map card: the 3 files most runs edited, their runs and share, the conflicts that named them', async () => {
@@ -134,16 +123,16 @@ test('the Summary\'s Project card: folder, repository, default workflow and the 
   assert.match(text, /2 commits/);
 });
 
-test('a Summary card\'s Open selects its tab; the Conflict map\'s opens the Code tab on the Conflict map', async () => {
+test('a Summary card\'s Open opens its screen; the Conflict map\'s opens the Code screen on the Conflict map', async () => {
   const app = await openProject();
   const open = (goto) => H.findEl(summary(app), (e) => e.attrs['data-pv-goto'] === goto);
   await clickRendered(app, open('quality'));
   await app.settle(20);
-  assert.deepEqual(selected(app), ['Quality']);
-  await selectTab(app, 'Summary');
+  assert.deepEqual(openScreens(app), ['quality']);
+  await openFromSidebar(app, 'Summary');
   await clickRendered(app, open('code:conflicts'));
   await app.settle(20);
-  assert.deepEqual(selected(app), ['Code']);
+  assert.deepEqual(openScreens(app), ['code']);
   assert.equal(app.state().pv.codeView, 'conflicts');
 });
 
@@ -151,7 +140,7 @@ test('a Summary card\'s Open selects its tab; the Conflict map\'s opens the Code
 
 async function reportsTab() {
   const app = await openProject();
-  await selectTab(app, 'Reports');
+  await openFromSidebar(app, 'Reports');
   return app;
 }
 
@@ -175,7 +164,7 @@ test('Reports: each report is a card in a grid with Run, Open result, History an
 
 test('Settings holds the Project settings, the Ways of working interview, the workflows and the triggers', async () => {
   const app = await openProject();
-  await selectTab(app, 'Settings');
+  await openFromSidebar(app, 'How it works');
   const markup = region(app, 'project-settings-panel');
   for (const id of ['project-settings-box', 'project-workflows', 'project-triggers']) assert.match(markup, new RegExp(`id="${id}"`), id);
   const wow = H.findEl(markup, (e) => e.attrs['data-testid'] === 'project-ways-of-working');

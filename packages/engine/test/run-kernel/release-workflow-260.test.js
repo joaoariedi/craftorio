@@ -30,8 +30,9 @@ test('release workflow: the first suite step runs the whole unit suite without a
   const wf = load();
   // #325: the release's version is written first (no agent); #224: then its notes, then the unit suite
   assert.equal(wf.steps[0].type, 'release_version');
-  // #588: a production branch changed by hand stops at its gate first; otherwise the notes
-  assert.deepEqual(wf.steps[0].transitions.map((t) => t.goto), ['production_diverged', 'notes']);
+  // #588: a production branch changed by hand stops at its gate first; #613: then, in Local mode, a remote that is
+  // ahead is asked about; otherwise the notes
+  assert.deepEqual(wf.steps[0].transitions.map((t) => t.goto), ['production_diverged', 'remote_ahead', 'notes']);
   assert.equal(wf.steps[0].transitions.at(-1).when, 'true');
   assert.deepEqual(stepById(wf, 'notes').transitions.map((t) => t.goto), ['unit']);
   const first = wf.steps.find((s) => s.type === 'suite');

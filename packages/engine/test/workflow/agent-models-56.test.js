@@ -96,16 +96,24 @@ test('#56 the built-in agents run on models the providers offer', (t) => {
   assert.deepEqual(notOffered(models), []);
 });
 
-test('#56 the Product Owner registers an issue on Sonnet 5.5', () => {
+test('#56 the Product Owner registers an issue on Opus 5.5', () => {
   const { ISSUE_AGENT } = require('../../domains/po/product-owner');
-  assert.equal(ISSUE_AGENT.model, SONNET);
+  assert.equal(ISSUE_AGENT.model, OPUS);
+});
+
+test('#885 an issue model configured on the Product Owner and its default are both models the providers offer', () => {
+  const { issueModel } = require('../../domains/po/issue-refresh');
+  const configured = issueModel(true, '', { model: SONNET, issueModel: { model: FABLE, effort: 'high' } }).model;
+  const byDefault = issueModel(true, '', { model: SONNET }).model;
+  assert.deepEqual([configured, byDefault], [FABLE, OPUS]);
+  assert.deepEqual(notOffered([configured, byDefault]), []);
 });
 
 test('#56 the Product Owner\'s instructions name the model it registers an issue on', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-models-56-po-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { prompt } = require('../../domains/agents/agents').readAgent(dir, 'product-owner');
-  assert.deepEqual([...new Set(idsIn(prompt))], [SONNET]);
+  assert.deepEqual([...new Set(idsIn(prompt))], [OPUS]);
 });
 
 test('#56 the supervisor of a run whose workflow names no model runs on Sonnet 5.5', (t) => {

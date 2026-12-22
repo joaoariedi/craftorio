@@ -1,27 +1,29 @@
 /* global api */
-// A project's page (Projects › a project, #354): its name, Open folder and Start workflow, then the tabs by
-// subject (the owner's redesign of 2026-11-28, proposal B with C's panel), in this order:
-// - Summary (project-summary.js): the Next steps card below, then a card per tab, each with its "Open";
+// A project's page (Projects › a project, #354): its name, Open folder and Start workflow, then one of its
+// screens. #985: the page has no tabs of its own; the sidebar's items of Understand and Projects (nav-groups.js) are its
+// only top-level navigation and carry the counts (paintProjectNav: data-testid="nav-count-security" the open findings,
+// coloured by the worst one, "nav-count-reports" the reports to update). While the sidebar is collapsed a compact
+// select (data-testid="project-nav-select") offers the same items with the same counts. The screens:
+// - Summary (project-summary.js): the Next steps card below, then a card per screen, each with its "Open";
 // - Runs: the project's runs in the shared run list (run-list.js: paged with an infinite scroll, filters and
 //   search answered by the service, #200);
 // - Code: the City (project-architecture.js, #373: the 3D city and its Analyze) and the Conflict map
 //   (project-conflict-map.js), one at a time behind a two-button switch (data-pv-code, remembered per project);
 //   #155: a Security code finding's "file:line" (data-pv-goto with data-file / data-line) opens it, the file and
-//   line shown over the switch (project-code-file) until another tab is picked or it is closed;
+//   line shown over the switch (project-code-file) until another screen is opened or it is closed;
 // - Quality (project-health.js, #730's Health tab: the Oracle's findings, each of which becomes an issue, with
 //   the git facts folded below);
-// - Security (project-security.js, #154: security tools run on the project, their findings become issues; its
-//   count on the tab is the open findings, coloured by the worst one);
+// - Security (project-security.js, #154: security tools run on the project, their findings become issues);
+// - Probe (project-probe.js, #627: the last probe's report, what it adjusted, and the next probe);
 // - Reports (project-seeds.js, #360: the analysis seeds, once at the end of the Health tab);
 // - Settings: the Project settings (project-settings.js, #741, the one editor of the project's fields, open
 //   here), the Ways of working interview (project-ways-of-working.js, #487), the workflow set and default
 //   (projects/project-workflows.js, #486) and the platform triggers (#568).
-// A tab remembered or asked for by its old name opens its new home: overview → Summary, city and conflicts →
-// Code on that view, health → Quality (#730's architecture and refactor → Summary). The selected tab is
-// remembered per project. The page is the header's project: opening
+// A screen is still called a tab in the code (pv.tab). One remembered or asked for by its old name opens its new
+// home: overview → Summary, city and conflicts → Code on that view, health → Quality (#730's architecture and
+// refactor → Summary). The open screen is remembered per project. The page is the header's project: opening
 // one makes it the app's project, and choosing another in the header switches the page to it.
-// No sidebar entry of its own: Projects stays lit (`menu`). After the new-project wizard's Finish (#642, spec
-// R11) the Summary leads with the Next steps card (project-next-steps, as mock-7 of
+// After the new-project wizard's Finish (#642, spec R11) the Summary leads with the Next steps card (project-next-steps, as mock-7 of
 // craftorio-docs intents/2026-10-31-first-project-onboarding/images, #669: "<name> is ready · <n> workflows" in its head (the count only
 // for a project with its own workflow set), then a grid of entries:
 // next-step-po-issue (#744) → the Product Owner's chat in issue mode on the project (Actions openPoIssue),
@@ -47,11 +49,12 @@
 // (view-registry.js); uses app.js globals ($, esc, state, api, errMsg, showView, openDrawer,
 // noteRunMeta) and showProjects (views/projects/projects.js).
 
-// [id, i18n key of its label]; each tab is data-testid="project-tab-<id>": project-tab-summary, project-tab-runs,
-// project-tab-code, project-tab-quality, project-tab-security, project-tab-reports, project-tab-settings
-const PV_TABS = [['summary', 'project.tab_summary'], ['runs', 'project.tab_runs'], ['code', 'project.tab_code'], ['quality', 'project.tab_quality'], ['security', 'project.tab_security'], ['reports', 'project.tab_reports'], ['settings', 'project.tab_settings']];
+// the page's screens: each one's panel is #project-panel-<id>
+const PV_TABS = ['summary', 'runs', 'code', 'quality', 'security', 'probe', 'reports', 'settings'];
 const PV_TABS_KEY = 'craftorio.projectTabs';
-// the Code tab's two views: [id, i18n key of its label]
+// the areas of the sidebar whose items lead to the project's screens (#985)
+const PV_NAV_AREAS = ['understand', 'projects'];
+// the Code screen's two views: [id, i18n key of its label]
 const PV_CODE_VIEWS = [['city', 'project.city'], ['conflicts', 'project.conflict_map']];
 const PV_CODE_KEY = 'craftorio.projectCodeView';
 // a tab's old name → [its tab, the Code view it opens]
@@ -60,7 +63,7 @@ const PV_TAB_ALIASES = { overview: ['summary'], city: ['code', 'city'], conflict
 // a tab asked for or remembered, by its name or an old one → { tab, code } (code: the Code view it names, or null);
 // anything else → the Summary
 function resolveProjectTab(name) {
-  if (PV_TABS.some(([id]) => id === name)) return { tab: name, code: null };
+  if (PV_TABS.includes(name)) return { tab: name, code: null };
   const [tab, code = null] = PV_TAB_ALIASES[name] || ['summary'];
   return { tab, code };
 }
@@ -90,8 +93,8 @@ const PV_NEXT_STEPS = [
   ['install-deps', 'onboarding.deps_title', 'onboarding.deps_missing', 'onboarding.deps_install', null],
   ['refactors', 'onboarding.next_steps_refactors', null, 'onboarding.next_steps_file_add', null],
   ['idea', 'onboarding.next_steps_idea', 'onboarding.next_steps_idea_text', 'onboarding.open_inbox', null],
-  ['cadence', 'onboarding.next_steps_cadence', 'onboarding.next_steps_cadence_text', 'onboarding.turn_on', null],
-  ['release-ci', 'onboarding.next_steps_release_ci', 'onboarding.next_steps_release_ci_text', 'onboarding.add_to_roadmap', 'onboarding.next_steps_release_ci_reason'],
+  ['cadence', 'onboarding.next_steps_schedule_refactors', 'onboarding.next_steps_cadence_text', 'onboarding.turn_on', null],
+  ['release-ci', 'onboarding.next_steps_release_ci', 'onboarding.next_steps_release_checks', 'onboarding.add_to_roadmap', 'onboarding.next_steps_release_ci_reason_ready'],
   ['screenshots', 'onboarding.next_steps_screenshots', 'onboarding.next_steps_screenshots_text', 'onboarding.add_spike', 'onboarding.next_steps_screenshots_reason'],
 ];
 // #744: the issue the PO filed from the card's "Open the PO", per project: { <projectId>: { issue, url } }
@@ -264,9 +267,9 @@ function nextStepsMarkup(pv) {
     return `<button type="button" class="btn sm" data-next-step="${step}"${testid}${later ? ` disabled aria-disabled="true" title="${reason}"` : ''}>${esc(step === 'refactors' ? fileAndAddLabel(pv) : t(action))}</button>
       ${later ? `<span class="muted small" data-testid="next-step-reason">${reason}</span>` : ''}`;
   };
-  // #850: the release CI step of a project that has a release workflow does not say it needs one (still a later version)
-  const hasRelease = (window.DefaultWorkflow?.chosenWorkflows(pv.project) || pv.project?.workflows || []).some((w) => w?.name === 'release');
-  const reasonOf = (step, later) => (step === 'release-ci' && hasRelease ? 'onboarding.next_steps_release_ci_reason_ready' : later);
+  // Imports include a bundled release workflow even when the project does not publish versions.
+  const release = (window.DefaultWorkflow?.chosenWorkflows(pv.project) || pv.project?.workflows || []).find((w) => w?.name === 'release');
+  const offerRelease = pv.project?.repo && release && release.origin !== 'bundled' && !['release', 'pr+release'].includes(release.ci);
   // #30: the install entry names the exact command (npm ci, --ignore-scripts per the project) and why a try failed
   const depsLine = () => {
     const deps = pv.nextStepDeps || {};
@@ -277,12 +280,14 @@ function nextStepsMarkup(pv) {
   const entry = ([step, title, line, action, later]) => `<li class="pr-next-step" data-testid="next-step-${step}">
       <strong>${esc(t(title))}</strong>
       ${step === 'install-deps' ? depsLine() : line ? `<span class="muted small">${esc(t(line, { name: pv.project?.name || '' }))}</span>` : proposals()}
-      ${button(step, action, reasonOf(step, later))}
+      ${button(step, action, later)}
     </li>`;
   // #744: no refactors step once the proposals are read and there are none (never "File and add 0")
   // #22, #75: no screenshots spike for a project without a user interface (picked or detected)
   // #35: the PO's entry stays first with or without a repository (a project with none has a local backlog)
   const shown = PV_NEXT_STEPS.filter(([step]) => (step !== 'refactors' || !Array.isArray(pv.nextStepProposals) || pv.nextStepProposals.length)
+    && (step !== 'cadence' || pv.nextStepProposals?.length)
+    && (step !== 'release-ci' || offerRelease)
     && (step !== 'screenshots' || hasInterface(pv))
     && (step !== 'accept-workflows' || pv.nextStepAwaiting?.length)
     && (step !== 'install-deps' || ['missing', 'installing', 'failed'].includes(pv.nextStepDeps?.status)));
@@ -326,7 +331,7 @@ function onNextStepClick(step) {
   else if (step === 'idea') showView('inbox');
   else if (step === 'cadence' && state.pv) {
     selectProjectTab(state.pv, 'quality');
-    renderProjectView();
+    redrawMovedPage();
   }
 }
 
@@ -368,8 +373,8 @@ function openProjectView(id, { tab = null, nextSteps: withNextSteps = false, set
   window.CurrentProject?.set(id, { redraw: false });
   showView('project');
 }
-window.Actions.register('openProject', openProjectView); // the Projects cards and the page's tabs ask for it (actions.js)
-// #245: the page's tabs of another module (analyser/city-and-quality: ways of working) redraw it
+window.Actions.register('openProject', openProjectView); // the Projects cards and the page's screens ask for it (actions.js)
+// #245: the page's screens of another module (analyser/city-and-quality: ways of working) redraw it
 window.Actions.register('renderProject', () => renderProjectView());
 
 // mode: 'reset' | 'more' | 'refresh' (run-list.js loadRunListPage)
@@ -429,6 +434,13 @@ function repoLanguageLine(p) {
   return `<p class="small muted" data-testid="project-repo-language">${t('project.repo_language', { language: esc(language), file: '.craftorio/project.yaml' })}</p>`;
 }
 
+// #622: a menu item of Understand or Projects opened before any project is chosen (a new workspace)
+function paintNoProject() {
+  $('#project-head').innerHTML = `<p class="muted" data-testid="project-none">${t('project.no_project_chosen')}</p>`;
+  $('#project-nav').innerHTML = '';
+  for (const id of PV_TABS) $(`#project-panel-${id}`).classList.add('hidden');
+}
+
 function paintProjectHead(pv, p) {
   $('#project-head').innerHTML = `
     <div class="pr-head-info">
@@ -447,33 +459,70 @@ function paintProjectHead(pv, p) {
   if (sync) sync.onclick = () => startSyncFork(p);
 }
 
-// the tabs, each with its count of what waits for the owner
-function paintProjectTabs(pv) {
-  // a tab's count of what waits for the owner (the Reports tab: the seeds to update, from the Summary's read)
-  // (the tab keeps its name for assistive tech and role queries: the count says it in its tooltip)
-  // #154: the Security tab's count is its open findings, in the colour of the worst one
-  // (data-testid: project-tab-count-reports, project-tab-count-security)
-  const badge = (id, n, cls, title) => ` <span class="badge ${cls} pv-tab-count" data-testid="project-tab-count-${id}" aria-hidden="true" title="${esc(title)}">${n}</span>`;
-  const count = (id) => {
-    if (id === 'reports' && pv.staleReports) return badge(id, pv.staleReports, 'warn', t('project_summary.reports_stale', { count: pv.staleReports }));
-    if (id === 'security' && pv.security?.open) return badge(id, pv.security.open, window.ProjectSecurityView?.countTone(pv.security.worst) || 'warn', t('project_security.open_findings', { count: pv.security.open }));
-    return '';
+// #985: what waits for the owner on the project's screens, by tab: { <tab>: { n, cls, title } }, nothing at zero.
+// None when the page still holds another project (the header's changed while another screen was open)
+function projectCounts() {
+  const pv = state.pv;
+  const counts = {};
+  if (!pv || pv.id !== window.CurrentProject?.get()) return counts;
+  if (pv.staleReports) counts.reports = { n: pv.staleReports, cls: 'warn', title: t('project_summary.reports_stale', { count: pv.staleReports }) };
+  // #154: the open findings, in the colour of the worst one
+  if (pv.security?.open) counts.security = { n: pv.security.open, cls: window.ProjectSecurityView?.countTone(pv.security.worst) || 'warn', title: t('project_security.open_findings', { count: pv.security.open }) };
+  return counts;
+}
+
+// #985: the counts on the sidebar's items (the item keeps its name for assistive tech and role queries: the count says
+// it in its tooltip), then the compact select
+function paintProjectNav() {
+  const areas = window.ViewRegistry?.areaItems?.(PV_NAV_AREAS) || [];
+  const counts = projectCounts();
+  const countOf = (item) => (item.view === 'project' && counts[item.tab]) || null;
+  for (const { item, btn } of areas.flatMap((area) => area.items)) {
+    btn.querySelector('[data-testid^="nav-count-"]')?.remove();
+    const c = countOf(item);
+    if (c) btn.insertAdjacentHTML('beforeend', `<span class="nav-badge ${c.cls}" data-testid="nav-count-${item.tab}" aria-hidden="true" title="${esc(c.title)}">${c.n}</span>`);
+  }
+  if (state.view === 'project' && state.pv) paintProjectSelect(areas, countOf);
+}
+
+// the compact select: the element stays and only its options change, so it keeps the focus after a pick
+let pvNavOptions = '';
+function paintProjectSelect(areas, countOf) {
+  const option = ({ key, label, item }) => {
+    const c = countOf(item);
+    return `<option value="${esc(key)}">${esc(c ? `${label} (${c.n})` : label)}</option>`;
   };
-  $('#project-tabs').innerHTML = PV_TABS.map(([id, label]) =>
-    `<button type="button" class="tab${pv.tab === id ? ' active' : ''}" role="tab" data-pv-tab="${id}" data-testid="project-tab-${id}" aria-selected="${pv.tab === id}" aria-controls="project-panel-${id}">${t(label)}${count(id)}</button>`).join('');
+  const options = areas.map((area) => `<optgroup label="${esc(area.name)}">${area.items.map(option).join('')}</optgroup>`).join('');
+  const box = $('#project-nav');
+  const name = t('project.nav_select');
+  if (!box.querySelector('select')) box.innerHTML = window.Select.markup(`data-testid="project-nav-select" data-pv-nav aria-label="${esc(name)}"`, options);
+  const select = box.querySelector('select');
+  if (!select) return;
+  if (pvNavOptions !== options) select.innerHTML = options;
+  pvNavOptions = options;
+  select.setAttribute('aria-label', name);
+  select.value = areas.flatMap((area) => area.items).find((i) => i.lit)?.key || '';
+}
+
+// a pick in the compact select opens the item as a click on it does; true when it was one
+function onProjectNavPick(e) {
+  const select = e.target.closest?.('[data-pv-nav]');
+  if (!select) return false;
+  const picked = window.ViewRegistry.areaItems(PV_NAV_AREAS).flatMap((area) => area.items).find((i) => i.key === select.value);
+  if (picked) window.ViewRegistry.openNavItem(picked.navItem);
+  return true;
 }
 
 function renderProjectView() {
   const pv = state.pv;
-  if (!pv) return;
+  if (!pv) { paintNoProject(); return; }
   const p = pv.project;
   paintProjectHead(pv, p);
-  paintProjectTabs(pv);
-  for (const [id] of PV_TABS) $(`#project-panel-${id}`).classList.toggle('hidden', pv.tab !== id);
+  for (const id of PV_TABS) $(`#project-panel-${id}`).classList.toggle('hidden', pv.tab !== id);
   PROJECT_TAB_PAINTERS[pv.tab]?.(pv, p);
 }
 
-// each tab's painter, called when it is on screen (the page redraws on run events: each one is cheap)
+// each screen's painter, called when it is on screen (the page redraws on run events: each one is cheap)
 const PROJECT_TAB_PAINTERS = {
   summary(pv) {
     loadNextStepProposals(pv);
@@ -511,12 +560,18 @@ const PROJECT_TAB_PAINTERS = {
     window.ProjectSecurity?.onData(noteSummaryData);
     window.ProjectSecurity?.show(pv.id, $('#project-security'));
   },
+  probe(pv, p) { window.ProjectProbe?.show(pv.id, p, $('#project-probe-box')); },
   reports(pv) { window.ProjectSeeds?.show(pv.id, $('#project-seeds')); },
   settings(pv, p) {
     // #741: the one editor of the project's own fields (project-settings.js), open the first time the tab shows
-    window.ProjectSettings?.show(p, $('#project-settings-box'), { open: !!pv.openSettings || !pv.settingsShown });
-    pv.openSettings = false;
-    pv.settingsShown = true;
+    window.ProjectSettings?.onSection?.(noteSettingsSection);
+    // a fresh page paints before its project is read: the asked section waits for it (#622)
+    if (p) {
+      window.ProjectSettings?.show(p, $('#project-settings-box'), { open: !!pv.openSettings || !pv.settingsShown, section: pv.settingsSection });
+      pv.openSettings = false;
+      pv.settingsSection = null;
+      pv.settingsShown = true;
+    }
     // #487: the Ways of working interview (project-ways-of-working.js)
     const wow = $('#pv-ways-of-working');
     wow.disabled = !p?.exists;
@@ -528,48 +583,53 @@ const PROJECT_TAB_PAINTERS = {
   },
 };
 
-// the Summary's reads tell the Reports tab's count ({ id, stale }); the Summary's and the Security tab's own tell
-// the Security tab's ({ id, open, worst }, #154)
+// the Summary's reads tell Reports' count ({ id, stale }); the Summary's and the Security screen's own tell
+// Security's ({ id, open, worst }, #154), also after the person left the page
 function noteSummaryData({ id, stale, open, worst }) {
   const pv = state.pv;
   if (pv?.id !== id) return;
-  const before = `${pv.staleReports}|${pv.security?.open}|${pv.security?.worst}`;
   if (stale !== undefined) pv.staleReports = stale;
   if (open !== undefined) pv.security = { open, worst: worst || null };
-  if (before === `${pv.staleReports}|${pv.security?.open}|${pv.security?.worst}`) return;
-  if (state.view !== 'project') return;
-  // only the tabs: the tab that told it is drawing itself
-  if (pv.tab === 'security') { paintProjectTabs(pv); return; }
-  renderProjectView();
+  paintProjectNav();
 }
 
-// a click that moves the page: a tab, a Summary card's Open (data-pv-goto="<tab>[:<code view>]") or the Code
-// tab's switch; true when it was one
+// #985: the settings opened another of their sections: the sidebar lights its item, the compact select names it
+function noteSettingsSection() {
+  if (state.view !== 'project') return;
+  paintNav();
+  paintProjectNav();
+}
+
+// the page after it moved to another screen without showView: drawn, its item lit in the sidebar and the select
+function redrawMovedPage() {
+  renderProjectView();
+  if (typeof paintNav === 'function') paintNav(); // #622: the menu lights the screen's item
+  paintProjectNav();
+}
+
+// a click that moves the page: a Summary card's Open (data-pv-goto="<tab>[:<code view>]") or the Code screen's
+// switch; true when it was one
 function onProjectNavClick(e) {
   const pv = state.pv;
   if (!pv) return false;
-  const tab = e.target.closest('[data-pv-tab]');
   const go = e.target.closest('[data-pv-goto]');
   const code = e.target.closest('[data-pv-code]');
   const closeFile = e.target.closest('[data-pv-code-file-close]');
   if (closeFile) pv.codeFile = null;
-  else if (tab) {
-    selectProjectTab(pv, tab.dataset.pvTab);
-    pv.codeFile = null;
-  } else if (go) {
+  else if (go) {
     const [to, view] = go.dataset.pvGoto.split(':');
     selectProjectTab(pv, to);
     if (view) selectCodeView(pv, view);
-    // #155: a Security code finding's file and line, shown over the Code tab
+    // #155: a Security code finding's file and line, shown over the Code screen
     pv.codeFile = go.dataset.file ? { file: go.dataset.file, line: Number(go.dataset.line) || 0 } : null;
   }
   else if (code) selectCodeView(pv, code.dataset.pvCode);
   else return false;
-  renderProjectView();
+  redrawMovedPage();
   return true;
 }
 
-// the page's delegated clicks: the Next steps card, the tabs and the Summary's doors, then each tab's own
+// the page's delegated clicks: the Next steps card and the Summary's doors, then each screen's own
 function onProjectPageClick(e) {
   // a proposal's checkbox of the card: its count on File and add (the box keeps its own checked state)
   const pick = e.target.closest('[data-next-refactor]');
@@ -591,23 +651,27 @@ function onProjectPageClick(e) {
   }
   if (onProjectNavClick(e)) return;
   if (window.ProjectSummary?.onClick(e)) return;
+  if (window.ProjectProbe?.onClick(e)) return;
   if (window.ProjectWorkflows?.onClick(e)) return;
   if (!window.ProjectArchitecture?.onClick(e) && !window.ProjectHealth?.onClick(e) && !window.ProjectSecurity?.onClick(e) && !window.ProjectSeeds?.onClick(e)) window.ProjectConflictMap?.onClick(e);
 }
 
 registerView({
   id: 'project',
-  menu: 'projects',
+  // #622 the item lit in the menu: Understand's (a screen, the Code screen's City or Conflict map) or Projects' (the settings)
+  navTab: () => (state.pv?.tab === 'code' ? state.pv.codeView : state.pv?.tab || null),
+  // #985 the settings' section: the one asked for while the project is still being read, else the open one
+  navSection: () => (state.pv?.tab === 'settings' ? state.pv.settingsSection || window.ProjectSettings?.section?.() || 'how' : null),
   markup: () => `
       <section id="view-project" class="view hidden" data-testid="project-page">
         <button id="btn-project-back" class="link-btn back-link" type="button">${t('project.projects')}</button>
         <div id="project-head" class="page-head"></div>
-        <div id="project-tabs" class="tabs page-tabs" role="tablist" aria-label="${t('project.project')}"></div>
-        <div id="project-panel-summary" role="tabpanel" aria-label="${t('project.tab_summary')}" data-testid="project-overview">
+        <div id="project-nav"></div>
+        <div id="project-panel-summary" role="region" aria-label="${t('project.tab_summary')}" data-testid="project-overview">
           <div id="project-next-steps-box"></div>
           <div id="project-summary-box"></div>
         </div>
-        <div id="project-panel-runs" class="hidden" role="tabpanel" aria-label="${t('project.tab_runs')}" data-testid="project-runs-panel">
+        <div id="project-panel-runs" class="hidden" role="region" aria-label="${t('project.tab_runs')}" data-testid="project-runs-panel">
           <div class="pr-toolbar">
             <div id="project-run-filters" class="chips"></div>
             <span class="spacer"></span>
@@ -618,7 +682,7 @@ registerView({
           <p id="project-runs-error" class="error small"></p>
           <div id="project-runs" class="pr-list"></div>
         </div>
-        <div id="project-panel-code" class="hidden" role="tabpanel" aria-label="${t('project.tab_code')}" data-testid="project-code-panel">
+        <div id="project-panel-code" class="hidden" role="region" aria-label="${t('project.tab_code')}" data-testid="project-code-panel">
           <div id="project-code-file"></div>
           <div id="project-code-switch" class="seg pv-code-switch" role="group" aria-label="${t('project.code_view')}"></div>
           <div id="project-panel-city" data-testid="project-city">
@@ -628,18 +692,21 @@ registerView({
             <div id="project-conflicts"></div>
           </div>
         </div>
-        <div id="project-panel-quality" class="hidden" role="tabpanel" aria-label="${t('project.tab_quality')}">
+        <div id="project-panel-quality" class="hidden" role="region" aria-label="${t('project.tab_quality')}">
           <div id="project-panel-health" data-testid="project-health-panel">
             <div id="project-health"></div>
           </div>
         </div>
-        <div id="project-panel-security" class="hidden" role="tabpanel" aria-label="${t('project.tab_security')}" data-testid="project-security-panel">
+        <div id="project-panel-security" class="hidden" role="region" aria-label="${t('project.tab_security')}" data-testid="project-security-panel">
           <div id="project-security"></div>
         </div>
-        <div id="project-panel-reports" class="hidden" role="tabpanel" aria-label="${t('project.tab_reports')}" data-testid="project-reports-panel">
+        <div id="project-panel-probe" class="hidden" role="region" aria-label="${t('nav.item.probe')}" data-testid="project-probe-panel">
+          <div id="project-probe-box"></div>
+        </div>
+        <div id="project-panel-reports" class="hidden" role="region" aria-label="${t('project.tab_reports')}" data-testid="project-reports-panel">
           <div id="project-seeds"></div>
         </div>
-        <div id="project-panel-settings" class="hidden" role="tabpanel" aria-label="${t('project.tab_settings')}" data-testid="project-settings-panel">
+        <div id="project-panel-settings" class="hidden" role="region" aria-label="${t('project.tab_settings')}" data-testid="project-settings-panel">
           <div id="project-settings-box"></div>
           <section class="card pv-wow" data-testid="project-ways-of-working-section">
             <div class="pv-wow-text"><h3>${t('project.ways_of_working')}</h3><p class="small muted">${t('project.ways_of_working_lead')}</p></div>
@@ -653,7 +720,14 @@ registerView({
     // Back: the Projects screen when its front is shipped (the showProjects action), else Home
     $('#btn-project-back').onclick = () => (window.Actions.has('showProjects') ? window.Actions.call('showProjects') : showView('dashboard'));
     $('#view-project').addEventListener('click', onProjectPageClick);
-    $('#view-project').addEventListener('change', (e) => window.ProjectArchitecture?.onChange(e) || window.ProjectHealth?.onChange(e) || window.ProjectSecurity?.onChange(e) || window.ProjectConflictMap?.onChange(e));
+    $('#view-project').addEventListener('change', (e) => onProjectNavPick(e) || window.ProjectProbe?.onChange(e) || window.ProjectArchitecture?.onChange(e) || window.ProjectHealth?.onChange(e) || window.ProjectSecurity?.onChange(e) || window.ProjectConflictMap?.onChange(e));
+    // #985: the item lit and the project may have changed (counts, compact select); a language change draws both again
+    window.addEventListener?.('navigation-view-shown', () => {
+      // the page is kept for the way back, the opened file's notice (#155) is not
+      if (state.pv && state.view !== 'project') state.pv.codeFile = null;
+      paintProjectNav();
+    });
+    window.I18n?.onChange?.(paintProjectNav);
     // a Conflict map row opens from the keyboard too
     $('#view-project').addEventListener('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-pcm-row]')) { e.preventDefault(); window.ProjectConflictMap?.onClick(e); }
@@ -670,11 +744,26 @@ registerView({
       searchTimer = setTimeout(() => { if (state.pv) { state.pv.q = e.target.value.trim(); loadProjectRuns(); } }, 250);
     };
   },
-  show() {
-    // the header's project changed while the page was open: the page switches to it
+  // opts (#622): a menu item's `tab` (a project screen, or an old name: city, conflicts) and `section` (of its Settings)
+  show(opts) {
+    // the header's project changed while the page was open: the page switches to it, on the same tab
+    // and Code view (#622: the selector beside the menu stays on the same screen)
     const current = window.CurrentProject?.get();
-    if (current && state.pv?.id !== current) state.pv = newProjectPage(current);
-    else if (state.pv) {
+    const fresh = current && state.pv?.id !== current;
+    if (fresh) {
+      const before = state.pv;
+      state.pv = newProjectPage(current);
+      if (before && !opts?.tab) {
+        selectProjectTab(state.pv, before.tab);
+        selectCodeView(state.pv, before.codeView);
+      }
+    }
+    if (state.pv && opts?.tab) {
+      selectProjectTab(state.pv, opts.tab);
+      state.pv.codeFile = null; // #155: the opened file's notice goes with the move
+      if (opts.section) { state.pv.openSettings = true; state.pv.settingsSection = opts.section; }
+    }
+    if (!fresh && state.pv) {
       state.pv.nextStepIdeas = undefined; // #22: the Inbox read again on the way back
       state.pv.nextStepKindRead = null; // #75: and the kind (a user interface may have been added)
       state.pv.nextStepAwaiting = undefined; // #40: and the acceptance (accepted on Definitions meanwhile)

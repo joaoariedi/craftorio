@@ -71,3 +71,45 @@ test('a docs/agents file over 200 lines names the split and npm run docs; a scra
   assert.match(problems[0], /^docs\/agents\/long\.md has 213 lines/);
   assert.match(problems[0], /npm run docs/);
 });
+
+// #654: the module hashes' finding ends with [fix: npm run contract] (the engine runs it and commits)
+// only when contract.json and its pin are current: a contract change needs a changeset, a person's.
+// scripts/contract.js builds the contract from the whole engine and holds no injection point, so its
+// four functions are stubbed in the require cache for these two tests (and restored).
+function withContractStub(t, { contract, pin }) {
+  const key = require.resolve('../scripts/contract');
+  const saved = require.cache[key];
+  require.cache[key] = {
+    id: key, filename: key, loaded: true,
+    exports: {
+      currentContract: () => ({ hash: '111111111111', entries: [] }),
+      checkContract: () => contract,
+      checkPin: () => pin,
+      checkModuleHashes: () => 'packages/contract/module-contracts.json is behind the engine modules: run npm run contract',
+    },
+  };
+  t.after(() => { if (saved) require.cache[key] = saved; else delete require.cache[key]; });
+}
+
+const hashesLine = (problems) => problems.filter((p) => p.startsWith('packages/contract/module-contracts.json'));
+
+test('#654 only the module hashes behind: their finding ends with [fix: npm run contract]', (t) => {
+  withContractStub(t, { contract: null, pin: null });
+  const { checkGenerated } = require('../scripts/generated-files');
+  const lines = hashesLine(checkGenerated(ROOT));
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.match(lines[0], /\[fix: npm run contract\]\s*$/);
+});
+
+for (const [what, stub] of [
+  ['contract.json', { contract: 'packages/contract/contract.json is behind the engine: run npm run contract', pin: null }],
+  ['the #590 pin', { contract: null, pin: 'one-front-composition-590.test.js pins the contract hash aaa: run npm run contract' }],
+]) {
+  test(`#654 the module hashes behind with ${what} behind too: no [fix: …] on any contract finding`, (t) => {
+    withContractStub(t, stub);
+    const { checkGenerated } = require('../scripts/generated-files');
+    const problems = checkGenerated(ROOT);
+    assert.equal(hashesLine(problems).length, 1, JSON.stringify(problems));
+    assert.deepEqual(problems.filter((p) => /contract/.test(p) && /\[fix: /.test(p)), [], 'the engine never commits the contract without a changeset');
+  });
+}

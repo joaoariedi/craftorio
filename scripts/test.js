@@ -5,7 +5,7 @@
 //   npm test -w packages/shared        one workspace's tests (`node scripts/test.js --workspace <dir>`:
 //                                      its test/ folder only, no full flow)
 // The files run in parallel, one process each: the concurrency is explicit (CRAFTORIO_TEST_CONCURRENCY,
-// else the CPUs minus one) and printed with what could lower it (an inspector in NODE_OPTIONS forces
+// else twice the engine's CRAFTORIO_TEST_WORKERS, else the CPUs minus one) and printed with what could lower it (an inspector in NODE_OPTIONS forces
 // node --test to one file at a time), so a slow suite inside the app can be compared with a shell (#210).
 // The unit report ends with the five slowest files and their wall time (#305): the suite's wall
 // time is bounded below by its longest file.
@@ -141,7 +141,7 @@ if (agent && !only.length && !process.env[machineSlot.SUITE_SLOT_ENV]) {
     const held = machineSlot.acquireSlotSync(machineSlot.SUITE_SLOT, {
       holder: 'npm test (agent)',
       waitMs: machineSlot.SUITE_MAX_HOLD_MS,
-      onWait: (h) => say(`waiting for the suite slot (run ${h?.holder || '?'}, pid ${h?.pid ?? '?'}): one whole suite at a time on this machine`),
+      onWait: (h, queue) => say(`waiting for the suite slot (run ${h?.holder || '?'}, pid ${h?.pid ?? '?'}): ${machineSlot.lineText(queue)}; one whole suite at a time on this machine`),
     });
     process.on('exit', () => held.release());
     // #528: the test files inherit the slot, so a test taking it (runBaseCheck) never waits on this suite
@@ -152,7 +152,10 @@ if (agent && !only.length && !process.env[machineSlot.SUITE_SLOT_ENV]) {
 }
 
 const cpus = Math.max(os.availableParallelism(), os.cpus().length);
-const concurrency = Math.max(1, Number(process.env.CRAFTORIO_TEST_CONCURRENCY) || cpus - 1);
+// a run's suite gets the engine's test workers (CRAFTORIO_TEST_WORKERS, Settings › Execution, #367); a unit file is a
+// light node process (an E2E worker is a whole app), so twice that many: 19 files at once took 14 GB on a 20-thread machine
+const workers = Number(process.env.CRAFTORIO_TEST_WORKERS) || 0;
+const concurrency = Math.max(1, Number(process.env.CRAFTORIO_TEST_CONCURRENCY) || (workers ? workers * 2 : cpus - 1));
 const inspector = /--(inspect|debug)/.test(process.env.NODE_OPTIONS || '') || process.execArgv.some((a) => /^--(inspect|debug)/.test(a));
 say(`\n== Unit tests (${files.length} file(s)${shard ? `, shard ${shard.index}/${shard.total}` : ''}, concurrency ${concurrency}, availableParallelism ${os.availableParallelism()}, cpus ${os.cpus().length}) ==`);
 if (inspector) say('warning: an inspector is enabled (NODE_OPTIONS or execArgv): node --test runs one file at a time');

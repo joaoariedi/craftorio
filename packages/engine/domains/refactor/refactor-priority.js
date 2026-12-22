@@ -5,7 +5,8 @@
 // and the roadmap's unfinished items: a proposal on files such an item will change goes later (#150).
 // `mock` (and CRAFTORIO_SIMULATION_ONLY, decided by the service) answers with mockPriority: no model
 // call, no cost. Kept out of packages/engine/domains/po/product-owner.js (at its size ceiling): the turn copies callAgent's
-// shape and records its usage with the Product Owner's (recordUsage, checkBudget).
+// shape and records its usage with the Product Owner's (recordUsage, checkBudget). readOnlyTurn is the guarded call of
+// packages/engine/domains/accounts/agent-turn.js (#913): with Accounts v2 on it picks an account and respects its limits.
 // rankProject assembles what the turn reads from the workspace and saves the ranking: the Refactor
 // tab (refactor:prioritize) and the Refactor proposals workflow (#378) both rank through it.
 
@@ -105,7 +106,7 @@ function report({ proposals, unfinished, dangerScores, hotSpots }) {
 async function prioritize({ proposals, unfinished = [], dangerScores = {}, hotSpots = [], mock, backlogDir, projectId, folder, agent, skillsDirs, resolveCommand, budget, language = null, onItem, signal }) {
   if (mock) return { ...mockPriority({ proposals, unfinished, dangerScores }), model: 'simulated', costUsd: 0 };
   const productOwner = require('../po/product-owner');
-  productOwner.checkBudget(budget);
+  await productOwner.checkBudget(budget);
   const res = await runPriorityTurn({ data: report({ proposals, unfinished, dangerScores, hotSpots }), folder, agent, skillsDirs, resolveCommand, language, onItem, signal });
   productOwner.recordUsage(backlogDir, { projectId, model: agent.model, tokens: res.usage, costUsd: res.costUsd || 0, sessionId: res.providerSessionId || null });
   const { extractJson } = require('../../engine/run/outputs');
@@ -154,29 +155,35 @@ async function rankProject({ refactorRoot, backlogDir, projectId, model, mock, o
 }
 
 // One read-only Claude Code turn, as product-owner.js callAgent runs them
-async function runPriorityTurn({ data, folder, agent, skillsDirs, resolveCommand, language, onItem, signal }) {
+function runPriorityTurn({ data, folder, agent, skillsDirs, resolveCommand, language, onItem, signal }) {
+  return readOnlyTurn({ data, folder, agent, skillsDirs, resolveCommand, language, onItem, signal, skills: SKILLS, rules: RULES, schema: PRIORITY_SCHEMA, stepId: STEP_ID, timeoutMs: 15 * 60e3 });
+}
+
+/** One read-only Claude Code turn of the Product Owner in the project's folder: its skills, the language line, the
+ * rules, the data and the answer's schema (#640: po-split-files.js asks its question with it too). */
+async function readOnlyTurn({ data, folder, agent, skillsDirs, resolveCommand, language, onItem = null, signal = null, skills: skillNames, rules, schema, stepId, timeoutMs }) {
   const fs = require('fs');
   const { render } = require('../../engine/run/templates');
-  const { runTurn } = require('../../engine/providers');
+  const { runAgentTurn } = require('../accounts/agent-turn');
   const { resolveSkill, skillPrompt } = require('../agents/skills');
   const { providerArgs, normalize, dedupeFlags } = require('../../engine/capabilities');
   const { PROVIDERS } = require('../workflow/workflow-builder');
   const provider = PROVIDERS.claude;
   if (!resolveCommand(provider.command)) throw new Error(`The Product Owner needs ${provider.command}, which is not installed.`);
   if (!folder || !fs.existsSync(folder)) throw new Error('The project has no folder on this machine: the Product Owner reads its code there.');
-  const skills = SKILLS.map((s) => resolveSkill(skillsDirs, s));
+  const skills = skillNames.map((s) => resolveSkill(skillsDirs, s));
   const readOnly = providerArgs(provider.type, { caps: normalize({ tools: ['read'] }) }).args;
   const extraArgs = dedupeFlags([...readOnly, ...skills.flatMap((skill) => (provider.skill_args || []).map((x) => render(x, { skill_dir: skill.path })))], provider.args || []);
   const prompt = [
     ...skills.map(skillPrompt),
     Language.languageLine({ language }), // #327
-    RULES,
+    rules,
     data,
-    `\n---\nAt the end of your response you MUST include a \`\`\`json block with an object that validates against this JSON Schema:\n\`\`\`json\n${JSON.stringify(PRIORITY_SCHEMA, null, 2)}\n\`\`\``,
+    `\n---\nAt the end of your response you MUST include a \`\`\`json block with an object that validates against this JSON Schema:\n\`\`\`json\n${JSON.stringify(schema, null, 2)}\n\`\`\``,
   ].join('\n\n');
-  return runTurn({
+  return runAgentTurn({
     provider, model: agent.model, effort: agent.effort && agent.effort !== 'default' ? agent.effort : undefined, prompt, cwd: folder, extraArgs,
-    timeoutMs: 15 * 60e3, render, hint: { stepId: STEP_ID, visit: 1, agent: 'product-owner', schema: PRIORITY_SCHEMA },
+    timeoutMs, render, hint: { stepId, visit: 1, agent: 'product-owner', schema },
     onItem: onItem || (() => {}), signal, // #728: the caller's progress and cancel reach the turn
   });
 }
@@ -189,6 +196,7 @@ module.exports = {
   prioritize,
   PRIORITY_SCHEMA,
   rankProject,
+  readOnlyTurn,
   validatePriority,
   withFiles,
 };

@@ -2,7 +2,8 @@
 # software-development-local-hero: the change lands with `merge: local` (#425: from clean_history, which
 # verify_change or the owner's approval goes to); a merge that fails goes to
 # resolve_merge (the developer rebases and resolves on the run's branch), and merge_blocked asks the
-# owner when that cannot go on. Once merged, push_main pushes the local base when the project's push_after_merge
+# owner when that cannot go on; a resolution is checked again by the workflow's suite before the next merge
+# (#671). Once merged, push_main pushes the local base when the project's push_after_merge
 # is on (#630; the engine, #861; #573: off by default, the merge stays local); a push
 # rejected because origin moved goes back to resolve_merge (#370). A step `{ id, fragment: local-merge-pipeline }`
 # gets the body under its id; the step's own keys win (packages/engine/engine/run/load.js, expandFragments).
@@ -30,6 +31,7 @@ steps:
       2. Write the clean commits, oldest first: one per task of the issue (one for the whole issue when it is small).
          Each message follows the project's commit convention: `type(area): subject (#n)` in the repository's content
          language, a short body (why), then the footers the commits had (`Closes #n`, `Co-Authored-By`). Never "wip".
+         {# #703: history-clean.js refuses a longer subject (commitlint's header-max-length, else 50) #}Each subject line has at most {{ commit_subject_max() }} characters, the `(#n)` included.
          Each entry's `through` is the hash of the last original commit it covers (the last entry covers the rest).
       Change nothing yourself: no commit, no rebase, no edit. The orchestrator squashes the branch into your commits
       after your answer and checks the tree stays byte-identical. Answer status: ready with the commits; status: blocked
@@ -61,6 +63,13 @@ steps:
         goto: push_main
         on_error: resolve_merge
 
+  # #671 (owner, 2026-12-11): a resolution is never merged as it is: both sides passed alone, only their combination
+  # is new. It goes to the workflow's suite (its E2E after it when due), whatever the number of files (#578), and
+  # the merge follows through the workflow's own way to it (verify_change, clean_history…): a red suite goes back
+  # to the developer like any red suite, in the same rounds. A resolution that changes behaviour
+  # (`behaviour_changed`) goes through the full checks: the code review first, when the workflow has one (a
+  # resolution that only combines both sides is not reviewed again, as chore.yaml's). A push rejected because
+  # origin moved (#370) comes here too. scripts/workflow-recheck-rule.js (npm run check) keeps every bundled workflow on this path.
   resolve_merge:
     display: Resolve the merge
     # a rebase replays the tests' commits: resolving their conflicts is part of the job
@@ -69,17 +78,19 @@ steps:
       {% if vars.push_rejected and (vars.push_rejected_after or '') == (action_error.at if action_error else '') %}Branch `{{ run_branch or (steps | developer_output).branch }}` was merged into the local `{{ inputs.base_branch }}`, but pushing it
       was rejected: origin/{{ inputs.base_branch }} moved during the run. The engine fetched it and put the local
       {{ inputs.base_branch }} back on origin/{{ inputs.base_branch }} (`{{ vars.push_rejected }}`); your branch still has every commit of the run.
-      Bring the change onto it: on your branch run `git rebase {{ inputs.base_branch }}`, resolve every conflict keeping the
-      intent of both sides (a conflicted test file combines both sides: never drop a test either side added),
-      `git rebase --continue`, run the focused tests of the files you resolved and of the files origin's new commits
-      changed that the change touches, and make sure everything is committed. Never fetch, pull or push: the engine
-      merges and pushes again.
+      Bring the change onto it as for a conflict below: never drop a test either side added, and run the focused
+      tests of the files origin's new commits changed that the change touches too.
       {% else %}Merging branch `{{ run_branch or (steps | developer_output).branch }}` into the local `{{ inputs.base_branch }}` failed:
       {{ action_error.message if action_error else 'unknown error' }}
-      {% endif %}If it is a conflict with the local {{ inputs.base_branch }}: on your branch run
-      `git rebase {{ inputs.base_branch }}`, resolve every conflict keeping the intent of both sides,
-      `git rebase --continue`, run the focused tests of the files you resolved and make sure everything
-      is committed. Never fetch, pull or push.
+      {% endif %}If it is a conflict with the local {{ inputs.base_branch }}: first note the branch's current commit
+      (`git rev-parse HEAD`) and answer it as `previous_head`. Then on your branch run
+      `git rebase {{ inputs.base_branch }}`, resolve every conflict keeping the intent of both sides
+      (a conflicted test file combines both sides), `git rebase --continue`, run the focused tests of the
+      files you resolved and make sure everything is committed; answer the new commit as `head`. Never
+      fetch, pull or push: the run's suite then runs on the result before the engine merges again.
+      In `files_changed`, list only the files where you resolved a conflict. Answer `behaviour_changed: true`
+      when the resolution does more than combine both sides (e.g. you had to adapt the change's logic to
+      what the base now does): the change is then checked in full again.
       If it is anything you cannot fix on your branch (e.g. uncommitted changes where
       {{ inputs.base_branch }} is checked out: the owner's work, do not touch it), change nothing and
       answer blocked: true with the reason.
@@ -90,13 +101,24 @@ steps:
         resolved: { type: boolean }
         blocked:  { type: boolean }
         summary:  { type: string }
+        # the files the resolution touched, the branch's commit before and after it (`git range-diff`
+        # shows the resolution), and whether it changed what the change does
+        files_changed:     { type: array, items: { type: string } }
+        previous_head:     { type: string }
+        head:              { type: string }
+        behaviour_changed: { type: boolean }
     transitions:
       - when: "output.blocked"
         goto: merge_blocked
+      - when: "output.resolved and output.behaviour_changed"
+        if_step: code_review
+        goto: code_review
+        max_visits: 3
+        on_exhausted: merge_blocked
       - when: "output.resolved"
-        merge: local
-        goto: push_main
-        on_error: merge_blocked
+        goto: suite
+        max_visits: 3
+        on_exhausted: merge_blocked
       - when: "true"
         goto: merge_blocked
 
@@ -153,5 +175,9 @@ steps:
         goto: end
         status: failed
         message: "{{ output.summary }}"
+      # #787: a pushed hotfix runs the whole suite on the base right after (fix.yaml, fragments/hotfix-lane.yaml)
+      - when: "inputs.hotfix"
+        if_step: hotfix_verify
+        goto: hotfix_verify
       - when: "true"
         goto: end

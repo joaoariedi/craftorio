@@ -117,7 +117,7 @@ test('roleChip: a workflow\'s `color` wins, and a custom agent\'s name is escape
   assert.match(html, /&lt;b&gt;bot&lt;\/b&gt;/);
 });
 
-test('the run chat colours its agents through AgentColors, not only the name hash', () => {
-  const src = fs.readFileSync(page('views/runchat/runchat.js'), 'utf8');
+test('Activity colours its agents through AgentColors, not only the name hash', () => {
+  const src = fs.readFileSync(page('views/run/run-activity.js'), 'utf8');
   assert.match(src, /AgentColors\.(colorFor|chip)\(/);
 });

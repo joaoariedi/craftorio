@@ -138,6 +138,19 @@ async function resolveBaseRef(repo, base, { remote = true } = {}) {
   return null;
 }
 
+async function localParentRef(repo, parentBranch) {
+  return parentBranch && validBranchName(parentBranch) && await refExists(repo, `refs/remotes/origin/${parentBranch}`)
+    ? `origin/${parentBranch}` : null;
+}
+
+/** Resolve an existing run's base using local refs only. */
+async function resolveWorktreeBaseRef(repo, base, { remote = true, fork = false, parentBranch = null } = {}) {
+  const parent = (fork || remote) && await localParentRef(repo, parentBranch);
+  if (parent) return parent;
+  if (fork && base && await refExists(repo, `refs/remotes/upstream/${base}`)) return `upstream/${base}`;
+  return resolveBaseRef(repo, base, { remote: remote || fork });
+}
+
 const fetchBase = (repo, base) => git(['fetch', '--end-of-options', 'origin', base], repo, { timeout: FETCH_TIMEOUT_MS, auth: true });
 
 /**
@@ -303,7 +316,8 @@ async function syncForkBase(root, base, log = () => {}) {
 async function forkBaseRef(root, base, parentBranch, log) {
   const synced = base ? await syncForkBase(root, base, log) : null;
   if (parentBranch) {
-    if (validBranchName(parentBranch) && await refExists(root, `refs/remotes/origin/${parentBranch}`)) return `origin/${parentBranch}`;
+    const parent = await localParentRef(root, parentBranch);
+    if (parent) return parent;
     log('warn', `worktree (fork): the parent branch "${parentBranch}" is not on origin; starting from the base`);
   }
   return synced || baseRef(root, base, log, { remote: true });
@@ -315,7 +329,8 @@ async function stackRef(root, base, parentBranch, log) {
   if (validBranchName(parentBranch)) {
     await git(['fetch', '--end-of-options', 'origin', parentBranch], root, { timeout: FETCH_TIMEOUT_MS, auth: true })
       .catch((e) => log('warn', `worktree: could not fetch origin/${parentBranch} (${e.message.split('\n')[0]})`));
-    if (await refExists(root, `refs/remotes/origin/${parentBranch}`)) return `origin/${parentBranch}`;
+    const parent = await localParentRef(root, parentBranch);
+    if (parent) return parent;
   }
   log('warn', `worktree: the parent branch "${parentBranch}" is not on origin; starting from the base`);
   return baseRef(root, base, log, { remote: true });
@@ -339,7 +354,7 @@ async function rebaseOrAbort(root, dir, args, onto) {
  * conflict aborts the rebase and throws, leaving the branch as it was. Nothing is pushed to upstream.
  * #807 `fork: false` (a stacked Remote run whose parent merged, by a merge commit or a squash): onto the
  * fetched origin/<base>, the parent's commits never repeated (only those after origin/<parentBranch>).
- * @returns {Promise<{ base: string, commit: string }>} the ref rebased onto and the new HEAD
+ * @returns {Promise<{ base: string, baseCommit: string, commit: string }>} the base and new HEAD
  */
 async function restackOnBase({ repo, dir, base, parentBranch, fork = true, log = () => {} }) {
   checkBase(base);
@@ -355,17 +370,18 @@ async function restackOnBase({ repo, dir, base, parentBranch, fork = true, log =
     if (!await refExists(root, `refs/remotes/origin/${base}`)) throw new Error(`restack: origin/${base} was not found.`);
     onto = `origin/${base}`;
   }
-  const parent = parentBranch && validBranchName(parentBranch) && await refExists(root, `refs/remotes/origin/${parentBranch}`) ? `origin/${parentBranch}` : null;
-  const commit = await rebaseOrAbort(root, dir, parent ? ['--onto', onto, parent] : [onto], onto);
+  const parent = await localParentRef(root, parentBranch);
+  const baseCommit = await git(['rev-parse', onto], root);
+  const commit = await rebaseOrAbort(root, dir, parent ? ['--onto', baseCommit, parent] : [baseCommit], onto);
   log('info', `restack: rebased onto ${onto}${parent ? ` (the commits after ${parent})` : ''}, now at ${commit.slice(0, 8)}`);
-  return { base: onto, commit };
+  return { base: onto, baseCommit, commit };
 }
 
 /**
  * #807: a stacked run follows its parent's branch: fetched, and the run's branch rebased onto its new
  * commits (origin/<parentBranch>); the branch keeps its name. A conflict aborts the rebase and throws;
  * a fetch that fails (the network) is no conflict: logged, nothing moves, the next poll tries again.
- * @returns {Promise<{ base: string, commit: string, moved: boolean }>} the ref rebased onto, the new HEAD, whether it changed
+ * @returns {Promise<{ base: string, baseCommit?: string, commit: string, moved: boolean }>} the base, new HEAD and whether it changed
  */
 async function restackOnParent({ repo, dir, parentBranch, log = () => {} }) {
   if (!validBranchName(parentBranch)) throw new Error(`restack: "${parentBranch}" is not a valid branch name.`);
@@ -379,9 +395,10 @@ async function restackOnParent({ repo, dir, parentBranch, log = () => {} }) {
     log('warn', `restack: could not fetch ${onto} (${String(e?.message || e).split('\n')[0]}); trying again on the next check`);
     return { base: onto, commit: before, moved: false };
   }
-  const commit = await rebaseOrAbort(root, dir, [onto], onto);
+  const baseCommit = await git(['rev-parse', onto], root);
+  const commit = await rebaseOrAbort(root, dir, [baseCommit], onto);
   if (commit !== before) log('info', `restack: rebased onto ${onto}, now at ${commit.slice(0, 8)}`);
-  return { base: onto, commit, moved: commit !== before };
+  return { base: onto, baseCommit, commit, moved: commit !== before };
 }
 
 /**
@@ -437,11 +454,17 @@ async function prepareWorktree({ repo, base, dir, branch = null, log = () => {},
       }
       info.ref = fork ? await forkBaseRef(root, base, parentBranch, log)
         : remote && parentBranch ? await stackRef(root, base, parentBranch, log) : await baseRef(root, base, log, { remote });
+      info.baseRef = info.ref;
       await git(['worktree', 'add', '--detach', dir, info.ref], root);
       info.recreated = !!branch;
     }
   }
   info.commit = await tryGit(['rev-parse', 'HEAD'], dir);
+  if (info.baseRef) info.baseCommit = info.commit;
+  else {
+    info.baseRef = await resolveWorktreeBaseRef(root, base, { remote, fork, parentBranch });
+    if (info.baseRef) info.baseCommit = await tryGit(['rev-parse', '--verify', `${info.baseRef}^{commit}`], root);
+  }
   // #116: where the worktree's git metadata lives (outside its folder for a linked worktree): a sandboxed
   // writing agent (Codex workspace-write) must be allowed to write there to create its branch and commit
   const gitDir = await tryGit(['rev-parse', '--absolute-git-dir'], dir);
@@ -651,7 +674,7 @@ async function mergeLocally({ repo, dir, base, log = () => {}, keepMerges = fals
   // #394 code: base_missing: the workflow's merge_blocked gate says Approve fails again until the base exists
   if (!base || !(await refExists(root, `refs/heads/${base}`))) throw Object.assign(new Error(`local merge: the local branch "${base}" does not exist.`), { code: 'base_missing' });
   const branch = await currentBranch(dir);
-  if (!branch) throw new Error('local merge: the run\'s worktree is not on a branch (detached HEAD): nothing to merge.');
+  if (!branch) throw Object.assign(new Error(`local merge: the run's worktree is on no branch (detached HEAD), so nothing was merged into ${base}. This is a problem of Craftorio, not of your checkout: merging again would fail the same way.`), { code: 'detached_head' });
   if (branch === base) throw new Error(`local merge: the run's worktree is on ${base} itself.`);
   if (await tryGit(['status', '--porcelain', '--untracked-files=no'], dir)) {
     throw new Error(`local merge: the run's worktree has uncommitted changes on ${branch}; commit them first.`);
@@ -791,12 +814,18 @@ function openGate(runDir) {
 
 // What the cleanup may do with a run folder: { exists, live, endedAt, status }. live: no summary.json and
 // either an owner process alive (this one or another app process, #112) or a human gate waiting; or a
-// run that ended paused (#368): Resume continues in its folder, so it stays as it is.
-function runState(runDir) {
+// run that ended paused (#368): Resume continues in its folder, so it stays as it is. #789: a paused
+// run a later run continued (`resumed`, its summary's resumed_by.run_id) stays live as long as that run
+// is (live, paused, or itself resumed by a live one): the chain works in this run's worktree folder.
+function runState(runDir, seen = new Set()) {
   if (!fs.existsSync(runDir)) return { exists: false, live: false, endedAt: 0 };
   const summary = readJson(path.join(runDir, 'summary.json'));
   const endedAt = Date.parse(summary?.finished_at || '') || mtime(path.join(runDir, 'events.jsonl'));
-  if (summary) return { exists: true, live: summary.status === 'paused', endedAt, status: summary.status || null };
+  if (summary) {
+    const by = summary.status === 'resumed' && !seen.has(runDir) && summary.resumed_by?.run_id; // seen: stops a loop
+    const live = summary.status === 'paused' || (!!by && runState(path.join(path.dirname(runDir), path.basename(String(by))), seen.add(runDir)).live);
+    return { exists: true, live, endedAt, status: summary.status || null };
+  }
   return { exists: true, live: ownerAlive(readOwner(runDir)) || openGate(runDir), endedAt, status: null };
 }
 
@@ -948,12 +977,14 @@ module.exports = {
   fastForwardBase,
   isUnder,
   localOrigin,
+  mergeInto,
   prepareBaseWorktree,
   rebaseDir,
   rebaseDirIn,
   removeRunTmp,
   removeScratch,
   resolveBaseRef,
+  resolveWorktreeBaseRef,
   restackOnBase,
   restackOnParent,
   restoreWork,

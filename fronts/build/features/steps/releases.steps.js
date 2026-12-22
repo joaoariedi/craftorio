@@ -9,13 +9,14 @@ const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
-const { openStartPanel } = require('../../../../features/support/run-screen');
+const { execFileSync } = require('child_process');
+const workflows = require('../../../../features/support/workflows');
+const { openStartPanel, runScreenStatus } = require('../../../../features/support/run-screen');
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const stages = (page) => page.getByTestId('roadmap-stage');
 const cutLines = (page) => page.getByTestId('roadmap-cut-line');
-const sidebar = (page) => page.getByRole('navigation');
-const navItem = (page, name) => sidebar(page).getByRole('button', { name: new RegExp(`^${escapeRe(name)}(\\s+\\d+)?$`) });
+const { areaItem, areaScreens } = require('../../../../features/support/area-menu');
 const nextRelease = (page) => page.getByTestId('release-next');
 
 // ---- the Roadmap's cut line ---------------------------------------------------------------------
@@ -74,16 +75,17 @@ Given('the project shipped the release {string} with the issue {string}', async 
   await e2e.window.waitForLoadState('domcontentloaded');
 });
 
+// #622: in the menu of the area shown beside the bar (its screens, top to bottom)
 Then('{string} comes right after {string} in the sidebar', async ({ e2e }, name, previous) => {
   const page = e2e.window;
   const labels = [];
-  for (const button of await sidebar(page).getByRole('button').filter({ visible: true }).all()) {
-    labels.push((await button.innerText()).replace(/\s+\d+$/, '').trim());
+  for (const button of await areaScreens(page).all()) {
+    labels.push((await button.innerText()).split('\n')[0].replace(/\s+\d+$/, '').trim());
   }
   const at = labels.indexOf(previous);
-  expect(at, `"${previous}" in the sidebar (${labels.join(', ')})`).toBeGreaterThanOrEqual(0);
+  expect(at, `"${previous}" in the area's menu (${labels.join(', ')})`).toBeGreaterThanOrEqual(0);
   expect(labels[at + 1], `the entry after "${previous}"`).toBe(name);
-  await expect(navItem(page, name)).toBeVisible();
+  await expect(areaItem(page, name)).toBeVisible();
 });
 
 Then('the Releases list shows the release {string} with its issues, cost and test results', async ({ e2e }, version) => {
@@ -538,4 +540,129 @@ Then("the cut line dialog's error says {string}", async ({ e2e }, text) => {
   const error = cutLineDialog(e2e.window).getByTestId('cut-line-error');
   await expect(error).toBeVisible({ timeout: LOAD_TIMEOUT });
   await expect(error).toContainText(new RegExp(escapeRe(text), 'i'));
+});
+
+// ---- #613: a team's release is made from what the team has, not from a local develop behind origin --------------
+// The seed: the demo project's folder made a real repository that works on `develop` and releases to `main`
+// (.craftorio/project.yaml `branches: { work: develop, production: main }`, #588), with no version yet (no tag).
+// develop holds two issues main lacks (#21, #22); origin is a bare repository of the scenario and a second clone
+// (the team) pushes changes to origin/develop that the demo folder does not have (#31, #32...). The run's mode is
+// the project's (the wizard's pick: its workflows' variant `<mode>-code`, as project-run-defaults.js reads it).
+//
+// What the screens expose (NEW for #613, the developer adds them):
+// - Ship gate: data-testid="ship-goes-up" (#588) lists the changes and the issues between production (main) and the
+//   version, the same list before the first version (no tag: everything develop has that main lacks);
+// - Ship gate: offers "Test again" next to "Ship", and says "N change(s) is/are not in this version" when origin's
+//   work branch has changes the version has not (what origin got while the suites ran is unit-tested: a simulated
+//   run skips every transition `action:`, so neither "Bring them"'s merge nor the fetch before Ship runs here);
+// - after Ship in Remote mode (a pull request to production): the run says "waiting for the team to approve the
+//   version" with a link to that pull request; never the ship_failed gate ("The release was not shipped
+//   completely", "Try again") and never a failed status.
+// Assumptions: the question of a Local run whose origin is ahead is a gate of the release run, before the suites
+// (its title says "the team has N changes you do not have here", its recommended option "Bring them"); a simulated
+// release reads git like a real one in its templates (the repositories are local, nothing goes to a network).
+const ORIGIN_613 = 'origin-613.git';
+const TEAM_613 = 'team-clone-613';
+const SHIP_TIMEOUT = 120000;
+const visibleGate = (page) => page.locator('[data-testid="run-gate"], [data-testid="run-chat-gate"]').filter({ visible: true }).first();
+
+function git613(e2e, cwd, args) {
+  const config = path.join(e2e.scratch, 'empty.gitconfig');
+  if (!fs.existsSync(config)) fs.writeFileSync(config, '');
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: config };
+  return execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.com', '-c', 'core.autocrlf=false', ...args], { cwd, env, encoding: 'utf8' }).trim();
+}
+
+function commit613(e2e, cwd, file, message) {
+  fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+  fs.writeFileSync(path.join(cwd, file), `${message} (simulated data)\n`);
+  git613(e2e, cwd, ['add', '-A']);
+  git613(e2e, cwd, ['commit', '-q', '-m', message]);
+}
+
+Given('the demo project releases develop to main in {string} mode with no version yet, develop holds the issues {string} and {string} main lacks, and origin\\/develop has {int} team change(s) not here', async ({ e2e }, mode, a, b, team) => {
+  const folder = e2e.project.folder;
+  const origin = path.join(e2e.scratch, ORIGIN_613);
+  const clone = path.join(e2e.scratch, TEAM_613);
+  fs.mkdirSync(folder, { recursive: true });
+  git613(e2e, folder, ['init', '-q', '-b', 'main']);
+  fs.mkdirSync(path.join(folder, '.craftorio'), { recursive: true });
+  fs.writeFileSync(path.join(folder, '.craftorio', 'project.yaml'), 'version: 1\nbranches:\n  work: develop\n  production: main\n');
+  git613(e2e, folder, ['add', '-A']);
+  git613(e2e, folder, ['commit', '-q', '-m', 'The demo project']);
+  git613(e2e, folder, ['checkout', '-q', '-b', 'develop']);
+  commit613(e2e, folder, 'src/login.js', `Add the login page (${a})`);
+  commit613(e2e, folder, 'src/logout.js', `Fix the logout redirect (${b})`);
+  fs.mkdirSync(origin, { recursive: true });
+  git613(e2e, origin, ['init', '-q', '--bare', '-b', 'main']);
+  git613(e2e, folder, ['remote', 'add', 'origin', origin]);
+  git613(e2e, folder, ['push', '-q', 'origin', 'main']);
+  git613(e2e, folder, ['push', '-q', '-u', 'origin', 'develop']);
+  git613(e2e, e2e.scratch, ['clone', '-q', '-b', 'develop', origin, clone]);
+  for (let i = 1; i <= team; i++) commit613(e2e, clone, `src/team-${i}.js`, `Team change ${i} (#${30 + i})`);
+  git613(e2e, clone, ['push', '-q', 'origin', 'develop']);
+  const projects = require(path.join(__dirname, '..', '..', '..', '..', 'packages', 'engine', 'domains', 'project', 'projects'));
+  const pick = (name) => ({ name, origin: 'bundled', category: 'build', variant: `${mode}-code` });
+  projects.updateProject(path.join(e2e.scratch, 'workspace', 'projects'), e2e.project.id, { workflows: [pick(workflows.FEATURE.name), pick('fix')] });
+  await e2e.window.reload();
+  await e2e.window.waitForLoadState('domcontentloaded');
+});
+
+// The Releases screen before the first version: what develop holds that main lacks is counted (rl-kpis and the
+// next release), never "0 commits" / "0 issues" ("10 commits" is not "0 commits")
+Then('the Releases screen counts the changes of the first version, not {string} nor {string}', async ({ e2e }, zeroA, zeroB) => {
+  const page = e2e.window;
+  const overview = page.getByTestId('rl-kpis').filter({ visible: true }).first();
+  await expect(overview, 'the Releases screen overview').toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(overview).toContainText(/(^|\D)[1-9]\d* (commits?|changes?)\b/, { timeout: LOAD_TIMEOUT });
+  for (const zero of [zeroA, zeroB]) {
+    const said = new RegExp(`(^|\\D)${escapeRe(zero)}\\b`);
+    await expect(overview).not.toContainText(said);
+    await expect(nextRelease(page)).not.toContainText(said);
+  }
+});
+
+// The question comes before anything is tested: the run waits at it and no suite step (unit, e2e) has started in
+// the run's events (the newest run folder of the workspace, the one just started)
+Then('the run asks before any suite runs, recommending {string}', async ({ e2e }, label) => {
+  const card = visibleGate(e2e.window);
+  await expect(card, 'the run asks a question').toBeVisible({ timeout: SHIP_TIMEOUT });
+  const recommended = card.locator('[data-testid="gate-option"][data-recommended="true"]');
+  await expect(recommended).toHaveCount(1);
+  await expect(recommended.getByRole('radio', { name: new RegExp(`^${escapeRe(label)}`, 'i') })).toBeChecked();
+  const runs = path.join(e2e.scratch, 'workspace', 'runs');
+  const events = (fs.existsSync(runs) ? fs.readdirSync(runs) : [])
+    .map((id) => path.join(runs, id, 'events.jsonl')).filter((f) => fs.existsSync(f))
+    .sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs)[0];
+  expect(events, 'the release run wrote its events').toBeTruthy();
+  const suites = fs.readFileSync(events, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    .filter((e) => e.type === 'step.started' && ['unit', 'e2e'].includes(e.step_id));
+  expect(suites, 'the suites that started before the question').toEqual([]);
+});
+
+// what goes up from production to the version (#588's ship-goes-up): at least one change, and these issues
+Then('the Ship gate lists what goes up to main with the issues {string} and {string}', async ({ e2e }, a, b) => {
+  const card = visibleGate(e2e.window);
+  const goesUp = card.getByTestId('ship-goes-up');
+  await expect(goesUp, 'what goes up').toBeAttached({ timeout: SHIP_TIMEOUT });
+  if (!(await goesUp.isVisible())) await card.getByTestId('gate-details').locator(':scope > summary').click();
+  await expect(goesUp).toBeVisible();
+  await expect(goesUp).not.toContainText(/nothing (new|to ship)/i);
+  for (const issue of [a, b]) await expect(goesUp).toContainText(new RegExp(`${escapeRe(issue)}\\b`));
+});
+
+// After Ship in Remote mode the run waits for the pull request's approval: a wait (its link shown), not a failure
+Then('the run says {string} with the link to the version\'s pull request, not {string} nor {string}', async ({ e2e }, waiting, failed, retry) => {
+  const page = e2e.window;
+  const line = page.getByText(new RegExp(escapeRe(waiting), 'i')).filter({ visible: true }).first();
+  await expect(line, `the run says "${waiting}"`).toBeVisible({ timeout: SHIP_TIMEOUT });
+  // The merged Run banner offers one external link. If approval is the main action, it lives in Details.
+  const banner = page.getByTestId('pr-monitor-card').filter({ visible: true }).first();
+  const link = banner.getByTestId('pr-open-link');
+  if (!await link.isVisible()) await banner.getByTestId('pr-banner-details').click();
+  await expect(link, "the link to the version's pull request").toBeVisible();
+  await expect(link).toHaveAttribute('href', /^https?:\/\/.+\/(?:pull|merge_requests)\/\d+\/?$/);
+  await expect(runScreenStatus(page)).not.toHaveAttribute('data-status', 'failed');
+  await expect(page.getByText(failed).filter({ visible: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: retry, exact: true }).filter({ visible: true })).toHaveCount(0);
 });

@@ -34,3 +34,23 @@ test('chipModel: a one-line tooltip with the active hours and the current idle t
   assert.equal(tooltip, 'last 24 h: 20.9 h active; idle now 12 min');
   assert.doesNotMatch(tooltip, /\n/);
 });
+
+test('the chip displays hourly activity and clears stale bars when the result is empty', async () => {
+  const { loadPage } = require('../agent-chat-page-harness');
+  let result = { empty: false, occupancy: 0.0625, activeHours: 1.5, running: true,
+    rollingHours: [0, 0.5, ...Array(21).fill(0), 1] };
+  const page = await loadPage({ modules: [], api: { getOccupancy: async () => result } });
+  await page.sandbox.OccupancyChip.refresh();
+  const chip = page.$('#occupancy-chip');
+  const chart = chip.querySelector('.occ-hours');
+  assert.equal(chart.getAttribute('aria-hidden'), 'true');
+  const bars = [...chart.querySelectorAll('i')];
+  assert.equal(bars.length, 24);
+  assert.deepEqual([bars[0], bars[1], bars[23]].map((bar) => bar.style.height), ['0%', '50%', '100%']);
+  assert.equal(chip.querySelector('.occ-text b').textContent, '6%');
+
+  result = { empty: true, rollingHours: Array(24).fill(0) };
+  await page.sandbox.OccupancyChip.refresh();
+  assert.equal(chip.querySelector('.occ-hours'), null);
+  assert.match(chip.querySelector('.occ-text').textContent, /—/);
+});

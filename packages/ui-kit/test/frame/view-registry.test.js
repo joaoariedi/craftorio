@@ -68,43 +68,8 @@ test('registerView: without markup or modals, neither main.content nor the body 
   assert.deepEqual(dom.body.html, []);
 });
 
-test('registerView: the nav button carries data-view, data-order and its icon/label, with no title by default', () => {
-  const dom = makeFakeDom();
-  const registerView = load(dom);
-  registerView({ id: 'usage', nav: { label: 'Usage', order: 90, icon: '<svg></svg>' } });
-  const btn = dom.sidebar.children[0];
-  assert.equal(btn.className, 'nav-item');
-  assert.equal(btn.dataset.view, 'usage');
-  assert.equal(btn.dataset.order, '90');
-  assert.equal(btn.title, undefined);
-  assert.equal(btn.innerHTML, '<svg></svg><span>Usage</span>');
-});
-
-test('registerView: a nav title is set on the button when given', () => {
-  const dom = makeFakeDom();
-  const registerView = load(dom);
-  registerView({ id: 'sessions', nav: { label: 'Sessions', order: 10, title: 'Claude Code, Codex and Grok sessions' } });
-  assert.equal(dom.sidebar.children[0].title, 'Claude Code, Codex and Grok sessions');
-});
-
-test('registerView: the nav entry is placed before the first entry with a greater order (Usage between Skills and Analytics)', () => {
-  const dom = makeFakeDom({ navItems: [
-    { dataset: { order: '80' } }, // skills
-    { dataset: { order: '100' } }, // analytics
-  ] });
-  const registerView = load(dom);
-  registerView({ id: 'usage', nav: { label: 'Usage', order: 90 } });
-  assert.deepEqual(dom.sidebar.children.map(idOf), ['80', 'usage', '100']);
-});
-
-test('registerView: with no entry of a greater order, the nav entry lands at the end of the menu (Settings after Analytics)', () => {
-  const dom = makeFakeDom({ navItems: [
-    { dataset: { order: '100' } }, // analytics
-  ] });
-  const registerView = load(dom);
-  registerView({ id: 'settings', nav: { label: 'Settings', order: 110 } });
-  assert.deepEqual(dom.sidebar.children.map(idOf), ['100', 'settings']);
-});
+// #622 the menu is the bar of areas and their lists (nav-groups.js AREAS): where an entry goes and its
+// labels in both languages are checked on the real page, packages/ui-kit/test/frame/renderer-nav-areas-622.test.js.
 
 test('registerView: without a nav entry, the sidebar is not touched', () => {
   const dom = makeFakeDom({ navItems: [{ dataset: { order: '100' } }] });
@@ -241,20 +206,6 @@ test('#329 redrawMarkup: a hidden screen stays hidden and is not shown; a screen
   assert.deepEqual(calls, { hiddenMount: 2, hiddenShow: 0, fixedMount: 1 });
 });
 
-test('#329 the menu label comes from the catalog key nav.<id>, else the entry\'s own text; relabelNav repaints it', () => {
-  const dom = makeLanguageDom();
-  const catalog = { current: { 'nav.settings': 'Settings' } };
-  const w = loadWithLanguage(dom, catalog);
-  w.registerView({ id: 'settings', nav: { label: 'Settings', order: 110 } });
-  w.registerView({ id: 'usage', nav: { label: 'Usage', order: 90 } });
-  const label = (id) => dom.buttons.find((b) => b.dataset.view === id).span.innerHTML;
-  assert.equal(label('settings'), 'Settings');
-  catalog.current = { 'nav.settings': 'Configurações' };
-  w.ViewRegistry.relabelNav();
-  assert.equal(label('settings'), 'Configurações');
-  assert.equal(label('usage'), 'Usage', 'a view without a catalog key keeps its English label');
-});
-
 // Phase 3 of the reorganisation study (#579): Home is the UI kit's and Analytics the analyser front's, so
 // Home registers first and draws an empty `#view-analytics` placeholder; the panel registered later
 // takes the placeholder's place.
@@ -272,7 +223,7 @@ test('a `panel` with a `section` registered after its section drew an empty plac
 test('a `panel` whose section already holds it (the placeholder has children) is left alone', () => {
   const dom = makeFakeDom();
   const drawn = { children: [{}], drawn: [], removed: false, insertAdjacentHTML(_pos, markup) { this.drawn.push(markup); }, remove() { this.removed = true; } };
-  dom.document.getElementById = () => drawn;
+  dom.document.getElementById = (id) => (id === 'view-analytics' ? drawn : null);
   const registerView = load(dom);
   registerView({ id: 'analytics', section: 'dashboard', panel: () => '<div id="view-analytics"></div>' });
   assert.deepEqual(drawn.drawn, []);

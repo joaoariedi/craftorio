@@ -44,8 +44,13 @@ function write(file, data) {
   try { fs.writeFileSync(file, JSON.stringify(data, null, 2)); } catch { /* the folder went away */ }
 }
 
-// Writes the record now and refreshes its heartbeat until release(); the timer never keeps the
-// process alive.
+/**
+ * Writes the record now and refreshes its heartbeat until release(); the timer never keeps the
+ * process alive.
+ * @param {string} file
+ * @param {Record<string, any>} [extra]
+ * @returns {{ file: string, release: () => void }}
+ */
 function hold(file, extra) {
   let data = record(extra);
   write(file, data);

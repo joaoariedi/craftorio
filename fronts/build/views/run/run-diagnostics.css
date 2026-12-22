@@ -1,0 +1,59 @@
+/* Recorded visits and the decisions next to them share the Events scrollport. */
+#run-diagnostics { container-type: inline-size; }
+.rd-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(304px, 1fr); gap: 24px; align-items: start; }
+.rd-grid h3 { margin: 0 0 12px; font-size: 16px; }
+.rd-grid .run-timeline { margin: 0 0 24px; }
+.rd-log { list-style: none; margin: 0; padding: 0; }
+.rd-log li { position: relative; }
+.rd-log li[data-result]::before { content: ""; position: absolute; left: 92px; top: 0; bottom: 0; width: 1px; background: var(--border); pointer-events: none; }
+.rd-log li[data-result]::after { content: ""; position: absolute; left: 89px; top: calc(50% - 4px); width: 8px; height: 8px; background: var(--accent); border-radius: 50%; pointer-events: none; }
+.rd-log li[data-result="success"]::after { background: var(--green); }
+.rd-log li[data-result="failed"]::after { background: var(--red); }
+.rd-log li[data-result="skipped"]::after { background: var(--muted); }
+.rd-step, .rd-turn { font: inherit; border: 0; border-radius: var(--radius); background: transparent; color: inherit; text-align: left; cursor: pointer; width: 100%; }
+.rd-step { display: grid; grid-template-columns: 100px 16px minmax(0, 1fr) 100px 104px 64px 16px; align-items: center; gap: 8px; min-height: 44px; padding: 8px 4px; }
+.rd-step b { font-weight: 500; }
+.rd-step .pill { justify-self: start; }
+.rd-step small, .rd-step time, .rd-stream time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rd-step time:last-of-type { text-align: right; }
+.rd-step svg, .rd-turn svg { width: 16px; height: 16px; color: var(--muted); }
+.rd-turn { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 8px; }
+.rd-step:hover, .rd-turn:hover { background: var(--panel); }
+.rd-step:focus-visible, .rd-turn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.rd-oracle { position: sticky; top: 0; display: flex; flex-direction: column; --rd-height: min(60dvh, 680px); max-height: var(--rd-height); }
+.rd-oracle h3, .rd-stream header { display: flex; align-items: center; gap: 8px; }
+.rd-gate-links .oracle-avatar { display: none; }
+.rd-gate-links .gate-oracle { margin-bottom: 8px; }
+.rd-oracle h3 svg { width: 36px; height: 36px; }
+.rd-stream { overflow-y: auto; padding-right: 8px; min-height: 0; }
+.rd-stream article { border-radius: 4px var(--radius) var(--radius); background: var(--panel); padding: 12px; line-height: 1.5; margin-bottom: 12px; }
+.rd-stream .rd-human { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); margin-left: 12px; border-radius: var(--radius) 4px var(--radius) var(--radius); }
+.rd-stream header { color: var(--accent); justify-content: space-between; margin-bottom: 4px; }
+.rd-stream p { margin: 8px 0; white-space: pre-line; user-select: text; }
+.rd-stream details { margin-top: 4px; }
+.rd-stream summary { cursor: pointer; color: var(--accent); font-size: 12px; padding-block: 4px; }
+.rd-stream ul { padding-left: 16px; }
+.rd-stream details[open] .rd-more, .rd-stream details:not([open]) .rd-less, .rd-preview:has(+ details[open]) { display: none; }
+.rd-oracle .question-history .question-oracle-col { grid-template-columns: minmax(0, 1fr); margin: 0; }
+.rd-oracle .run-oracle-chat .question-oracle-col > .question-talk { grid-column: 1 / -1; }
+.rd-oracle .run-oracle-chat .question-oracle-col > .question-balloons {
+  grid-column: 1 / -1; max-height: calc(var(--rd-height) - 112px); padding: 4px 8px 4px 0; margin: 0;
+}
+.rd-oracle .question-balloons .rd-stream { overflow: visible; padding: 0; }
+.rd-oracle .run-oracle-chat .question-oracle { display: none; }
+.rd-oracle .run-oracle-chat .question-balloons .question-balloon::before { content: none; }
+.rd-oracle .run-oracle-chat .question-balloons .question-balloon { max-width: 100%; overflow-wrap: anywhere; }
+.rd-oracle .run-oracle-chat .question-balloons .question-balloon-answer { width: 100%; }
+.rd-oracle .run-oracle-chat .question-balloons.has-earlier { mask-image: none; }
+@container (max-width: 960px) {
+  .rd-grid { grid-template-columns: minmax(0, 1fr); }
+  .rd-oracle { position: static; }
+}
+@container (max-width: 680px) {
+  .rd-step { grid-template-columns: 100px 16px minmax(0, 1fr) auto 16px; gap: 4px 8px; }
+  .rd-step b { grid-column: 3 / 5; }
+  .rd-step small { grid-area: 2 / 3; }
+  .rd-step .pill { grid-area: 2 / 4; }
+  .rd-step time:last-of-type { grid-area: 2 / 1; text-align: left; }
+  .rd-step svg:last-child { grid-area: 1 / 5 / 3; }
+}

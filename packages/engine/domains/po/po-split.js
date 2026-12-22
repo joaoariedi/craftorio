@@ -99,6 +99,9 @@ function taskParts(tasks) {
  * Why an issue is too big for one run (empty when it is not).
  * complexity: its `complexity:n` label (null without one); history: product-owner runHistory
  * (each run's complexity and hitContext / hitTestTime).
+ * @param {any} issue
+ * @param {{ complexity?: number | null, history?: any[] }} [opts]
+ * @returns {string[]}
  */
 function splitSignals(issue, { complexity = null, history = [] } = {}) {
   const tasks = parentTasks(issue?.body);

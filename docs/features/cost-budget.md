@@ -36,7 +36,9 @@ then the part after the last line.
 
 **A budget that pauses before overspending** (Settings › General › Budget: `budget.dailyUsd` per
 local day, `budget.nightlyUsd` per Night watch night, from its start; empty = no cap). Spending is
-what real runs recorded (their sessions' `cost_usd`, live runs included). The cap stops starts,
+what real runs recorded (their sessions' `cost_usd`, live runs included), plus the real turns of
+the agents that work outside a run: the Oracle (a project import's analyses among them), the
+Product Owner and the Supervisor chat, each counted at the time of its turn (#721). The cap stops starts,
 never runs mid-way or gates. Before a roadmap starts a real item, if what is spent plus the item's
 estimate would pass a cap, the roadmap pauses before it. You get a notification: "Budget reached:
 $X of $Y today; next stage ≈ $Z". The roadmap bar then offers two buttons:
@@ -48,3 +50,9 @@ $X of $Y today; next stage ≈ $Z". The roadmap bar then offers two buttons:
 A run already started finishes, and no human gate is answered. The live roadmap's refills (#164)
 and the Night watch's roadmaps respect the same cap. The top bar shows today's spending next to the
 month's usage, "$38 / $60 today", or tonight's while the Night watch is on.
+
+**The budget and an API account's own limits** (#923). With Accounts v2 on, an API account also has limits of its
+own: a minimum balance to keep (prepaid) or a daily, weekly or monthly cap (postpaid). Both apply, and the first one
+reached stops the work: the budget holds the next start of every account, while an account's limit holds the next
+call of that account only. Neither raises the other: room in the budget does not let an account pass its cap. Settings ›
+Agents and accounts shows what each account spent and has left.

@@ -16,7 +16,8 @@ Feature: Settings › General and About: time zone, languages, workspace folder 
   # 1400x900 window (the size the app opens at in E2E); each section's header says changes are saved
   # automatically.
   # #503: Settings draws its icons with the UI kit's icon set
-  @issue-273 @issue-327 @issue-328 @issue-383 @issue-332 @issue-412 @issue-503
+  # #984: the menu is the sidebar's; the page has none of its own
+  @issue-273 @issue-327 @issue-328 @issue-383 @issue-332 @issue-412 @issue-503 @issue-984
   Scenario: The languages and the time zone are the interface's and the computer's until chosen; the time zone is kept and its list has a search box
     Given the app is open
     When I open "Settings" in the sidebar
@@ -43,6 +44,7 @@ Feature: Settings › General and About: time zone, languages, workspace folder 
     And the time zone list hides "Europe/London"
     And in a 1400x900 window the Settings menu shows "General, Interface, Notifications, Agents & CLIs, Execution, Backlog and roadmap, Budget, Oracle, Data and cache, Advanced, About" without scrolling
     And the "General" settings section is open and says changes are saved automatically
+    And Settings offers its sections only in the sidebar, with "General" open and nothing cut sideways
     And every icon on the screen comes from the kit
 
   # #412: a labelled "Search settings" field (role="searchbox") finds a setting by its name across the
@@ -52,9 +54,18 @@ Feature: Settings › General and About: time zone, languages, workspace folder 
   # the Enter too). One scenario for both cases: one app launch.
   # The first two searches start from a fresh visit (General open): About's release check and Notifications'
   # phone page are drawn only when their section opens, and the search still finds them (#412 review).
-  @issue-412
+  # #984: at the narrowest supported width, typing lists the sections holding a match and one opens by keyboard,
+  # with the sidebar and without it. While the sidebar is collapsed a compact select on the page
+  # (data-testid="settings-nav-select") offers the 11 sections in the sidebar's groups; it goes when the sidebar
+  # returns, the open section unchanged. Listing "" is an empty list: with a name no setting has, the empty state
+  # shows; with an empty field, it does not.
+  # Budget (shell/settings-general): stepDefinitions raised 54 -> 58 for #984: +5 phrases no definition of the suite
+  # says (the sections are only in the sidebar or the compact select; the search lists the sections; a result opened
+  # by keyboard; collapse / expand the sidebar, build/projects'; the app open in a given window, build's), -1 merged
+  # ("Settings search says no setting matches" is the search that lists ""). The title keeps #412's words: the #984 steps walk the same path.
+  @issue-412 @issue-984
   Scenario: Searching Settings by a setting's name opens its section with the setting in view; a name no setting has shows an empty state
-    Given the app is open
+    Given the app is open in a 1100x900 window
     When I open "Settings" in the sidebar
     And I search Settings for "Check for new releases"
     Then the "About" settings section is open and says changes are saved automatically
@@ -65,8 +76,24 @@ Feature: Settings › General and About: time zone, languages, workspace folder 
     When I search Settings for "Developer mode"
     Then the "Advanced" settings section is open and says changes are saved automatically
     And the "Developer mode" setting is in view
-    When I search Settings for "no such setting xyz"
-    Then Settings search says no setting matches
+    And the Settings search for "no such setting xyz" lists the sections ""
+    And the Settings search for "Live roadmap" lists the sections "Backlog and roadmap, Budget"
+    When I open "Budget" from the Settings search results by keyboard
+    Then the "Budget" settings section is open and says changes are saved automatically
+    And the "Live roadmap daily budget in USD" setting is in view
+    And the Settings search for "" lists the sections ""
+    And Settings offers its sections only in the sidebar, with "Budget" open and nothing cut sideways
+    When I collapse the sidebar
+    Then Settings offers its sections only in the compact select, with "Budget" open and nothing cut sideways
+    When I open the "Agents & CLIs" settings tab
+    Then the "Agents & CLIs" settings section is open and says changes are saved automatically
+    And the Settings search for "Developer mode" lists the sections "Advanced"
+    When I open "Advanced" from the Settings search results by keyboard
+    Then the "Advanced" settings section is open and says changes are saved automatically
+    And the "Developer mode" setting is in view
+    And the Settings search for "" lists the sections ""
+    When I expand the sidebar
+    Then Settings offers its sections only in the sidebar, with "Advanced" open and nothing cut sideways
 
   # A run started at 01:14 UTC: 22:14 in São Paulo (UTC-3), 10:14 in Tokyo (UTC+9). The run list's
   # "started" time is data-testid="run-list-started" in its row (#273), and names the zone it is in in its

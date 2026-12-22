@@ -27,7 +27,7 @@ const path = require('path');
 const { expect } = require('@playwright/test');
 const { Given, When, Then } = require('../../../../features/steps/fixtures');
 
-const navItem = (page, name) => page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${name}(\\s+LAB)?(\\s+\\d+)?(\\s+LAB)?$`) }); // #215: a lab screen's LAB flag
+const { openScreen } = require('../../../../features/support/area-menu');
 const inboxCards = (page) => page.getByTestId('inbox-list').getByTestId('inbox-card');
 const inboxCard = (page, title) => inboxCards(page).filter({ hasText: title });
 const openedCard = (page) => page.getByTestId('inbox-card-detail');
@@ -41,7 +41,7 @@ async function capture(page, title, text) {
 }
 
 Given('I captured the idea {string} in the Inbox', async ({ e2e }, title) => {
-  await navItem(e2e.window, 'Inbox').click();
+  await openScreen(e2e.window, 'Inbox'); // #622: its area (Plan), then the screen
   await capture(e2e.window, title, `Notes about ${title}`);
 });
 

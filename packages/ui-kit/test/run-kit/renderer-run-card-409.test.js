@@ -120,6 +120,25 @@ test('#409 "Open run" opens the run on the Run screen (Details) even when the re
   assert.ok(past.includes(RUN_ID) || page.run('state.view') === 'run', `the Run screen opened on ${RUN_ID} (openPastRun: ${past.join(', ') || 'none'}, view: ${page.run('state.view')})`);
 });
 
+test('#409 Arena and Write & Review open their reader first, then View run opens the same run in Overview', async () => {
+  for (const [workflow, reader] of [['ai-arena', 'arena'], ['writer-reviewer', 'duo']]) {
+    const page = await cardPage({ runs: [base({ workflow })], api: { runEvents: async () => [] } });
+    const past = [];
+    page.sandbox.openPastRun = (id) => past.push(id);
+    openRunButton(page).click();
+    await settle();
+    assert.equal(page.run('state.view'), reader);
+    page.run("state.tab = 'activity'; setRunView('chat')");
+    const overview = page.$('#' + reader + '-overview');
+    assert.equal(textOf(overview).trim(), 'View run');
+    assert.ok(!overview.hidden);
+    overview.click();
+    await settle();
+    assert.deepEqual(past, [RUN_ID]);
+    assert.equal(page.run('state.tab'), 'summary');
+  }
+});
+
 // ---- Send to supervisor --------------------------------------------------------------------------------
 
 test('#409 "Send to supervisor" opens the Supervisor\'s chat with the run attached, sends nothing, and leaves the run\'s supervisor drawer closed', async () => {

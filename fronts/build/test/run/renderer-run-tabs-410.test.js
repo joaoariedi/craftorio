@@ -6,18 +6,16 @@
 //
 // Assumed interface (the developer's names are free except where listed):
 // - The FIRST row of section#view-run (a direct child of it, before #run-fail-banner,
-//   #run-pause-banner, #run-chain and #run-gates) holds a role="tablist" (class "tabs") with three
-//   role="tab" (class "tab"): Chat, Details, 3D; Details has aria-selected="true".
+//   #run-pause-banner, #run-chain and #run-gates) holds a role="tablist" (class "tabs") with six
+//   tabs. Overview starts selected.
 // - The run's actions keep their ids (#btn-run-sup, #btn-run-watch, #btn-run-resume, #btn-run-diff,
 //   #btn-run-analytics…) and conditions, but sit in that row (outside the tablist), not in the
 //   Workflow panel (#run-summary).
 // - A live run without a chain: "+ When it finishes…" ([data-chain="edit"]) is in the row, and no
 //   chain banner shows. With a chain, the banner (Edit / Cancel chain) shows after the row.
-// - #412: a live run of this window has "Pause after current step" and "Stop" buttons in that row;
+// - #412: a live run of this window has only "Stop" buttons in that row;
 //   a past / finished run has neither.
-// - The details panel's tabs read Artifacts | Session | Events, and a run opens on Artifacts
-//   (app.js state.tab defaults to 'artifacts').
-// - The run chat's header has the same tablist (Chat selected).
+// - Activity contains the conversation and access to session details.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadApp } = require('@craftorio/ui-kit/test/renderer-app-harness');
@@ -100,11 +98,11 @@ function workflowPanel(html) {
 
 // ---- the tab row --------------------------------------------------------------------------------
 
-// #407: one tab row, Summary · Artifacts · Sessions · Events · Chat · 3D, Artifacts selected
-const RUN_TABS_407 = ['Summary', 'Artifacts', 'Sessions', 'Events', 'Chat', '3D'];
+// #407: one tab row, Overview · Activity · Artifacts · Events · 3D, Overview selected
+const RUN_TABS_407 = ['Overview', 'Activity', 'Deliveries', 'Diagnostics', 'Terminals', '3D'];
 const tabName = (e) => H.visibleText(e.inner).trim().split(/\s+/)[0]; // a count may follow the name
 
-test('#410 #407 Run screen: Summary, Artifacts, Sessions, Events, Chat and 3D are tabs of a role="tablist" (.tabs), Artifacts selected', () => {
+test('#410 #407 Run screen: Overview, Activity, Deliveries, Diagnostics, Terminals and 3D are tabs of a role="tablist" (.tabs), Overview selected', () => {
   const app = loadApp();
   const markup = app.defs.get('run').markup;
   const list = tablist(markup);
@@ -113,9 +111,9 @@ test('#410 #407 Run screen: Summary, Artifacts, Sessions, Events, Chat and 3D ar
   const tabs = H.findAll(list.outer, (e) => e.attrs.role === 'tab');
   assert.deepEqual(tabs.map(tabName), RUN_TABS_407);
   assert.deepEqual(tabs.map((e) => cls(e).includes('tab')), RUN_TABS_407.map(() => true), 'each tab has the .tab class');
-  assert.deepEqual(tabs.map((e) => e.attrs['aria-selected'] || 'false'), ['false', 'true', 'false', 'false', 'false', 'false']);
+  assert.deepEqual(tabs.map((e) => e.attrs['aria-selected'] || 'false'), RUN_TABS_407.map((name) => String(name === 'Overview')));
   assert.equal(list.attrs['aria-label'], 'Run view');
-  assert.equal(tabs[5].attrs['data-testid'], 'run-3d', 'the 3D tab keeps its test id');
+  assert.equal(tabs.at(-1).attrs['data-testid'], 'run-3d', 'the 3D tab keeps its test id');
 });
 
 test('#410 Run screen: the tab row is its first row, above the fail, pause and chain banners and the gate cards', () => {
@@ -133,36 +131,37 @@ test('#410 Run screen: the tab row is its first row, above the fail, pause and c
   }
 });
 
-test('#410 #407 run chat: its header shows the same tablist (Summary … 3D), Chat selected', () => {
-  const app = loadApp();
-  const markup = app.defs.get('runchat').markup;
-  const list = H.findEl(markup, (e) => e.attrs.role === 'tablist');
-  assert.ok(list, 'the run chat has a role="tablist"');
-  assert.equal(cls(list).includes('tabs'), true);
-  const tabs = H.findAll(list.outer, (e) => e.attrs.role === 'tab');
-  assert.deepEqual(tabs.map(tabName), RUN_TABS_407);
-  assert.deepEqual(tabs.map((e) => e.attrs['aria-selected'] || 'false'), ['false', 'false', 'false', 'false', 'true', 'false']);
-  assert.equal(list.attrs['aria-label'], 'Run view');
-  assert.equal(tabs[5].attrs['data-testid'], 'run-3d', 'the 3D tab keeps its test id');
+test('#410 #407 a live run keeps the conversation inside Activity in the same tab row', async () => {
+  const { app } = await runScreen();
+  app.run("switchTab('activity')");
+  await app.settle();
+  assert.equal(app.state().view, 'run');
+  assert.equal(app.state().tab, 'activity');
+  const markup = app.defs.get('run').markup;
+  const activity = H.findEl(markup, byId('run-tab-activity'));
+  assert.equal(activity.attrs['aria-controls'], 'run-activity');
+  assert.equal(H.findEl(markup, byId('run-activity')).attrs['aria-labelledby'], 'run-tab-activity');
+  assert.equal(hasIn(markup, byId('run-mode-chat')), false);
+  assert.equal(hasIn(markup, byId('run-tab-detail')), false);
 });
 
 // ---- the run's actions on the tab row ------------------------------------------------------------
 
-test('#410 Details, a live run: Ask the supervisor, Watch, Review changes and Open in Analytics sit on the tab row, outside the tablist, not in the Workflow panel', async () => {
+test('#410 Details, a live run: Watch, Review changes and Open in Analytics sit on the tab row, outside the tablist, not in the Workflow panel', async () => {
   const { app, html } = await runScreen({ status: 'running', events: [{ type: 'worktree.ready', run_id: 'r1' }] });
   const row = tabRow(html);
   const list = H.findEl(row.outer, (e) => e.attrs.role === 'tablist');
   assert.equal(hasIn(row.outer, byId('run-actions')), true, 'the actions\' box is on the tab row');
-  for (const id of ['btn-run-sup', 'btn-run-watch', 'btn-run-diff', 'btn-run-analytics']) {
+  for (const id of ['btn-run-watch', 'btn-run-diff', 'btn-run-analytics']) {
     assert.equal(hasIn(rowActions(app), byId(id)), true, `#${id} is on the tab row (a button or a ⋮ entry)`);
     assert.equal(hasIn(list.outer, byId(id)), false, `#${id} is not one of the tabs`);
     assert.equal(hasIn(workflowPanel(html), byId(id)), false, `#${id} left the Workflow panel`);
   }
 });
 
-test('#410 Details, a failed run: Resume from step… is on the tab row with Ask the supervisor; no Watch (same conditions as before)', async () => {
+test('#410 Details, a failed run: Resume from step… is on the tab row without the retired supervisor shortcut; no Watch (same conditions as before)', async () => {
   const { app, html } = await runScreen({ status: 'failed', past: true });
-  assert.equal(hasIn(rowActions(app), byId('btn-run-sup')), true, 'Ask the supervisor on the tab row (its ⋮ menu)');
+  assert.equal(hasIn(rowActions(app), byId('btn-run-sup')), false, 'No retired supervisor shortcut');
   assert.equal(hasIn(rowActions(app), byId('btn-run-resume')), true, 'Resume from step… on the tab row (its ⋮ menu)');
   assert.equal(hasIn(html, byId('btn-run-watch')), false, 'no Watch for a run that ended');
   assert.equal(hasIn(workflowPanel(html), byId('btn-run-resume')), false, 'Resume left the Workflow panel');
@@ -178,12 +177,12 @@ test('#410 a failed run: the tab row shows above the fail banner', async () => {
 
 // ---- the chain ---------------------------------------------------------------------------------
 
-test('#410 a live run without a chain: "+ When it finishes…" is on the tab row, and no chain banner shows', async () => {
+test('#410 a live run without a chain: the chain button is named "+ When it finishes…", and no chain banner shows', async () => {
   const { html } = await runScreen({ status: 'running' });
   const row = tabRow(html);
   const link = H.findEl(row.outer, (e) => e.attrs['data-chain'] === 'edit');
   assert.ok(link, '[data-chain="edit"] is on the tab row');
-  assert.match(H.visibleText(link.inner), /When it finishes/);
+  assert.equal(link.attrs['aria-label'], '+ When it finishes…');
   assert.equal(hasIn(html, (e) => cls(e).includes('chain-banner-title')), false, 'no chain banner (no "Chain" title)');
 });
 
@@ -200,15 +199,14 @@ test('#410 a live run with a chain: the chain banner shows below the tab row wit
   assert.equal(hasIn(box.outer, (e) => e.attrs['data-chain'] === 'clear'), true, 'Cancel chain in the banner');
 });
 
-// ---- #412 Stop and Pause on the tab row ---------------------------------------------------------
+// ---- #412 Stop on the tab row ---------------------------------------------------------
 
-test('#412 a live run of this window: "Pause after current step" and "Stop" are on the tab row', async () => {
+test('#412 a live run of this window: only "Stop" is on the tab row', async () => {
   const { html } = await runScreen({ status: 'running' });
   const row = tabRow(html);
   assert.equal(hasIn(row.outer, buttonText('Stop')), true, 'Stop on the tab row');
-  assert.equal(hasIn(row.outer, buttonText('Pause after current step')), true, 'Pause after current step on the tab row');
+  assert.equal(hasIn(row.outer, buttonText('Pause after current step')), false, 'no deferred pause on the tab row');
   assert.equal(H.findEl(row.outer, buttonText('Stop'))?.attrs['data-testid'], 'run-stop');
-  assert.equal(H.findEl(row.outer, buttonText('Pause after current step'))?.attrs['data-testid'], 'run-pause');
 });
 
 test('#412 a past (finished) run: no Stop and no Pause on the tab row', async () => {
@@ -238,29 +236,29 @@ test('#410 a live run with a chain set: no "+ When it finishes…" on the tab ro
   assert.equal(hasIn(tabRow(html).outer, (e) => e.attrs['data-chain'] === 'edit'), false);
 });
 
-// ---- a run opens on Artifacts -------------------------------------------------------------------
+// ---- a run opens on Overview -------------------------------------------------------------------
 // #407 replaced the details panel's own tabs (Artifacts | Session | Events) by the one tab row; that a
-// run opens on Artifacts (selected tab, its tabpanel shown) is checked in renderer-run-tabs-events-407.
+// run opens on Overview (selected tab, its tabpanel shown) is checked in renderer-run-tabs-events-407.
 
-test('#410 a run opens on Artifacts: state.tab defaults to \'artifacts\'', () => {
+test('#410 a run opens on Overview: state.tab defaults to \'summary\'', () => {
   const app = loadApp();
-  assert.equal(app.state().tab, 'artifacts');
+  assert.equal(app.state().tab, 'summary');
 });
 
-test('#410 switching to another run opens it on Artifacts; selecting the same run keeps the tab', async () => {
+test('#410 switching to another run opens it on Overview; selecting the same run keeps the tab', async () => {
   const { app } = await runScreen({ status: 'running' });
   app.run("(() => { const v = newRunView(); v.run = { id: 'r2', status: 'success', startedAt: Date.now() - 60000, finishedAt: Date.now(), workflow: 'software-development', file: 'software-development.yaml', inputs: {} }; state.runs.set('r2', v); })()");
-  app.run("state.tab = 'detail'");
+  app.run("state.tab = 'activity'");
   app.run("selectRun('r1', { open: false })");
-  assert.equal(app.state().tab, 'detail', 'the same run keeps the Session tab');
+  assert.equal(app.state().tab, 'activity', 'the same run keeps the Activity tab');
   app.run("selectRun('r2', { open: false })");
-  assert.equal(app.state().tab, 'artifacts', 'another run opens on Artifacts');
+  assert.equal(app.state().tab, 'summary', 'another run opens on Overview');
   await app.settle();
 });
 
 // this file's own reading of the screen (passes before and after the change): the run's actions render
-test('harness: a live run\'s screen renders its actions (Ask the supervisor, Open in Analytics) somewhere on it', async () => {
+test('harness: a live run\'s screen renders its actions (Open in Analytics) somewhere on it', async () => {
   const { app } = await runScreen({ status: 'running' });
-  assert.equal(hasIn(rowActions(app), byId('btn-run-sup')), true);
+  assert.equal(hasIn(rowActions(app), byId('btn-run-sup')), false);
   assert.equal(hasIn(rowActions(app), byId('btn-run-analytics')), true);
 });

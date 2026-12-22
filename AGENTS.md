@@ -55,13 +55,15 @@ npm run screenshot -- --view backlog --mode kanban --out <dir>   # one screen, s
 - [code-map.md](docs/agents/code-map.md), [test-map.md](docs/agents/test-map.md), [channels.md](docs/agents/channels.md): file roles, tests, channel schemas (`npm run docs`, gitignored).
 - [decisions.md](docs/agents/decisions.md): the owner's decisions. Read before changing behaviour an earlier decision set.
 - [engine.md](docs/agents/engine.md): workflow YAML, sessions and handoff notes, gates, how a run ends, templates. Read before changing the engine or a workflow.
-- [capabilities.md](docs/agents/capabilities.md): agents' tools, isolation per CLI, `gh`/`glab`, read-only agents. Read before changing an agent's tools or a read-only skill.
+- [capabilities.md](docs/agents/capabilities.md): agents' tools, isolation per CLI, `gh`/`glab`, read-only agents.
 - [worktrees.md](docs/agents/worktrees.md): per-run worktrees, branch gotchas. Read before touching worktrees, merges or branches.
 - [storage.md](docs/agents/storage.md): files vs the SQLite index. Read before touching runs, queues, gates or notifications.
 - [testing.md](docs/agents/testing.md): CI, machine-independent tests, mock provider, real CLIs. Read before writing tests.
-- [windows-gotchas.md](docs/agents/windows-gotchas.md): line endings, paths, node-pty, the exe, EBUSY. Read before scripted edits, terminals or packaging.
-- [environment.md](docs/agents/environment.md): Node/npm/Electron, CLIs, workspace layout. Read before installing or upgrading.
+- [windows-gotchas.md](docs/agents/windows-gotchas.md): line endings, paths, node-pty, the exe, EBUSY.
+- [environment.md](docs/agents/environment.md): Node/npm/Electron, CLIs, workspace layout.
 - [renderer.md](docs/agents/renderer.md): the UI and how to check it. Read before changing a screen.
-- [backlog.md](docs/agents/backlog.md): open ideas. Read when planning new work.
+- [backlog.md](docs/agents/backlog.md): open ideas. Read to plan work.
 - [issues.md](docs/agents/issues.md): language, skills, labels. Read before filing an issue.
+- [project-rules.md](docs/agents/project-rules.md): this repo's paths, commands, changesets, test ids, pt-BR copies.
 - [seeds.md](docs/agents/seeds.md): writing an analysis seed.
+- [oracle-drills.md](docs/agents/oracle-drills.md): paid Oracle drills.

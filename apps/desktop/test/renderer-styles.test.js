@@ -29,17 +29,14 @@ test('styles: checkboxes and radios drop the native look app-wide', () => {
   }
 });
 
-// #181, kept by #201's one mould: a gate is a message of the chat's width; with the Artifacts panel open
-// (`.rc-gate.wide`) it spans the conversation's full width until answered, the message stays at a readable
-// width and the right column (Changed files, From the developer, Run files) gets the extra room, stacking
-// under it on a narrow window.
-test('styles: runchat.css\'s .rc-gate with the Artifacts panel spans the full width, its message stays readable', () => {
-  const runchat = sheets.find((s) => s.file.replace(/\\/g, '/') === 'views/runchat/runchat.css').css;
-  assert.match(runchat, /\.rc-gate\.wide\s*\{[^}]*max-width:\s*none/, 'a gate with the Artifacts panel open is not held to the message width');
-  assert.doesNotMatch(runchat, /\.rc-gate\s*\{[^}]*align-self:\s*center/);
-  assert.doesNotMatch(runchat, /\.rc-gate\s*\{[^}]*width:\s*min\(720px/);
-  assert.match(runchat, /\.rc-gate \.rc-b\.run-gate-wide\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*760px\)\s*minmax\(260px,\s*1fr\)/, 'the message column keeps a readable width, the rest goes to Artifacts');
-  assert.match(runchat, /@media \(max-width:\s*1100px\)\s*\{\s*\.rc-gate \.rc-b\.run-gate-wide\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/, 'stacks to one column on a narrow window');
+// #181: the inline gate now owns both the artifacts and Oracle layouts.
+test('styles: the inline run gate shares available space and stacks both side panels on narrow screens', () => {
+  const run = sheets.find((s) => s.file.replace(/\\/g, '/') === 'views/run/run.css').css;
+  assert.match(run, /\.run-gates\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0/);
+  assert.match(style, /\.run-gate-wide\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*minmax\(260px,\s*380px\)/);
+  assert.match(style, /@media \(max-width:\s*1100px\)\s*\{\s*\.run-gate-wide\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(run, /\.run-gates \.run-advised\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*3fr\)\s*minmax\(0,\s*2fr\)/);
+  assert.match(run, /@container run-view \(max-width:\s*760px\)\s*\{\s*\.run-gates \.run-advised\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
 });
 
 // #181: a gate's choice buttons (run chat, Run screen, Write & Review) sit side by side in one

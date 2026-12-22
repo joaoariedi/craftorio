@@ -12,13 +12,8 @@ const edge = (a, b, line) => ({ from: `${D}/${a}/x.js`, to: `${D}/${b}/y.js`, li
 const ring = [edge('backlog', 'run', 3), edge('run', 'workspace', 4), edge('workspace', 'backlog', 5)];
 const frozen = ['backlog -> run', 'run -> workspace', 'workspace -> backlog'];
 
-test('the current tree passes and its list is sorted', () => {
-  assert.deepEqual(checkModuleCycle({ root: ROOT }), []);
-  const list = readFrozen(ROOT);
-  assert.ok(list.length > 0);
-  assert.deepEqual(list, [...list].sort());
-  assert.equal(render(list), `${JSON.stringify(list, null, 2)}\n`);
-});
+// #661: the cases of this repository's own state are the rule's, run by npm run check (and the run's check step);
+// what stays here proves the rule catches each thing, on a fixture.
 
 test('a listed ring passes; requires outside a cycle are not edges', () => {
   const graph = [...ring, edge('agents', 'run', 9)];

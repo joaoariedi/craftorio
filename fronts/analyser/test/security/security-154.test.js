@@ -6,7 +6,8 @@
 //   one whose marker the project lacks "not_applicable"; a CLI the E2E hook hides is "not_installed" with its
 //   install command or prose; a commit after a run makes its tools stale;
 // - security:run merges the tools' results into 7 findings (the same vulnerability named by its tools) and a
-//   second run makes them known; a hidden CLI is skipped, the others still run;
+//   second run makes them known; a hidden CLI is skipped, the others still run; #600: another workspace opened
+//   meanwhile gets none of them;
 // - security:createIssue files one issue for the findings the same upgrade fixes, labelled `security`, and
 //   never files them twice; with `prioritize` the issue is planned on the roadmap in a "Security" stage;
 // - a filed finding whose issue closed is fixed (security:findings);
@@ -14,8 +15,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { setupWorkspace } = require('@craftorio/engine/domains/workspace/workspace');
 const roadmaps = require('@craftorio/engine/domains/roadmap/roadmap');
 const { makeService, gitRepo, roadmapIssue } = require('@craftorio/engine/test/service/helpers');
 
@@ -105,6 +108,20 @@ test('#154 security:run merges the tools into findings; a second run makes them 
   tools = await call('security:tools');
   assert.deepEqual({ state: rowOf(tools, 'gitleaks').state, commitsSince: rowOf(tools, 'gitleaks').commitsSince }, { state: 'stale', commitsSince: 1 });
   assert.equal(rowOf(tools, 'platform-alerts').state, 'ok', 'the alerts do not follow the commits');
+});
+
+test('#600 another workspace opened while the tools run: the findings stay in the workspace the run started in', async (t) => {
+  const { service, call, ws } = await setup(t);
+  const second = fs.mkdtempSync(path.join(os.tmpdir(), 'security-600-'));
+  t.after(() => fs.rmSync(second, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const running = call('security:run'); // started here; it still brings the default branch up to date
+  service.setWorkspace(setupWorkspace(second, { persist: false }));
+  const out = await running;
+  assert.deepEqual({ status: out.ran.map((r) => r.status), open: out.counts.open }, { status: ['ok', 'ok', 'ok', 'ok'], open: 7 });
+  const written = fs.readdirSync(second, { recursive: true }).map(String).filter((f) => f.split(path.sep)[0] === 'security');
+  assert.deepEqual(written, [], 'nothing of it in the workspace just opened');
+  service.setWorkspace(setupWorkspace(ws.root, { persist: false }));
+  assert.equal((await call('security:findings')).counts.open, 7);
 });
 
 test('#154 a CLI that is not installed: its install command or prose, skipped by Run all while the others run', async (t) => {

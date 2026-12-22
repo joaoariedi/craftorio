@@ -71,7 +71,8 @@ test('#143 Usage: by default the month cost of each CLI and the run\'s row read 
   assert.match(x.claude, /900k\s*tokens/);
   assert.match(x.codex, /300k\s*tokens/);
   assert.match(x.runRow, FIGURE);
-  for (const key of ['claude', 'codex', 'runRow']) assert.doesNotMatch(x[key], /\$/, key);
+  assert.match(x.runRow, /tokens\s*≈ \$0\.93/);
+  for (const key of ['claude', 'codex']) assert.doesNotMatch(x[key], /\$/, key);
 });
 
 test('#143 header: by default the usage counter reads in tokens', async (t) => {
@@ -89,10 +90,22 @@ test('#143 Usage: a model\'s row has its tokens (input + output) with its US$ be
   assert.match(x.model, /\$0\.93/);
 });
 
-test('#143 Usage with Dollars: the month cost, the run\'s row and the counter read in US$ as today', async (t) => {
+test('#143 Usage with Dollars: the month cost and run\'s row read in US$ while the header shows today\'s tokens', async (t) => {
   const x = await usageTexts(t, { costUnit: 'dollars' });
-  for (const key of ['claude', 'runRow', 'counter']) {
+  assert.match(x.counter, /Today\s+1[.,]2M\s*tok.*1 run/);
+  for (const key of ['claude', 'runRow']) {
     assert.match(x[key], /\$0\.93/, key);
     assert.doesNotMatch(x[key], /tokens/, key);
   }
 });
+
+// #820: the Run screen's total (input + output), in the Tokens column and in each CLI's badge
+for (const costUnit of ['tokens', 'dollars']) {
+  test(`#820 Usage in ${costUnit}: a recent run's row never counts the cache as its tokens`, async (t) => {
+    const { runRow } = await usageTexts(t, { costUnit });
+    assert.match(runRow, /1[.,]2M/);
+    assert.match(runRow, /claude 900k/i);
+    assert.match(runRow, /codex 300k/i);
+    assert.doesNotMatch(runRow, /5[.,]7M|4[.,]4M|1[.,]3M/);
+  });
+}

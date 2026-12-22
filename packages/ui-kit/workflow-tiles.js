@@ -1,7 +1,6 @@
 // @ts-check
-// #267: the workflow tiles the new-project wizard (fronts/build/views/projects/project-wizard-workflows.js, its
-// answers in project-wizard.js) and the project's Settings › Workflows rows
-// (fronts/analyser/views/project/project-settings.js) draw alike:
+// #267: the workflow tiles of the project's Settings › Workflows rows
+// (fronts/analyser/views/project/project-settings.js; their look: workflow-tiles.css):
 // - ICONS: the answers' icons (the kit's icon names, icons.js, #503), by question and value (mode, ci, release,
 //   tests, kind);
 // - iconOf(kind, value): a workflow row's tile icon name: what the variant tests first (feature, fix: its title says the

@@ -7,6 +7,8 @@
 // #467 `ensureRunPrCloses`: once a `wip_guard` step answers with its pr_url, the PR/MR's description closes the run's
 // issues (packages/engine/engine/pr-closing.js). #612 with the agent's `pr_text` parts the engine writes the whole
 // body itself (`runPrBody`, run/pr-footer.js buildPrBody) and sets it from a file through the platform's REST API.
+// #616 the body also carries the run's evidence (`runPrEvidence`, run/pr-evidence.js): written into the first body,
+// replaced in the description read on a later round (pr-closing.js `evidence`).
 
 'use strict';
 
@@ -16,6 +18,7 @@ const Language = require('@craftorio/shared/language');
 const secretScan = require('../secret-scan');
 const { runClosingIssues } = require('./closing-issues');
 const { buildPrBody, prTemplate } = require('./pr-footer');
+const { evidenceFingerprint, withEvidenceSection } = require('./pr-evidence');
 
 const methods = {
   // #425 `squash_history: true` (the clean_history step, run by the merge agent): after its turn the engine
@@ -91,12 +94,17 @@ const methods = {
     const refs = this.ctx.vars?.issue_stays_open ? runClosingIssues({ issues: this.issues, inputs: this.inputs, vars: {} }, { repo: url }) : [];
     const dir = path.join(this.runDir, 'pr');
     const written = path.join(dir, 'pr-body.md');
-    const body = fs.existsSync(written) ? null : runPrBody(this, output, issues, refs);
-    if ((!issues.length && !body) || !this.machine.ensurePrCloses) return output;
     const log = (level, message) => this.emitEvent('log', { level, step_id: step.id, message: `${step.id}: ${message}` });
+    // #616: the run's evidence (screens before and after, commands): a section of the body, null when unchanged
+    const evidence = await runPrEvidence(this, url, log);
+    const built = fs.existsSync(written) ? null : runPrBody(this, output, issues, refs);
+    const body = built && evidence ? withEvidenceSection(built, evidence.section) : built;
+    if ((!issues.length && !body && !evidence) || !this.machine.ensurePrCloses) return output;
     const ofUrl = (/** @type {string} */ m) => m.startsWith('could not ') && m.includes(` ${url}`);
     try {
-      const r = await this.machine.ensurePrCloses({ url, issues, dir, ...(body ? { body } : {}) });
+      const r = await this.machine.ensurePrCloses({ url, issues, dir, ...(body ? { body } : evidence ? { evidence: evidence.section } : {}) });
+      evidence?.saved();
+      if (r.evidence) log('info', `the evidence section of ${url} was ${r.evidence}`);
       if (body) {
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(written, body);
@@ -110,6 +118,7 @@ const methods = {
       log('warn', message);
       prTextFailuresSave(this, [...prTextFailuresRead(this).filter((m) => !ofUrl(m)), message]);
     }
+    evidence?.report();
     return output;
   },
 
@@ -141,6 +150,59 @@ function prTextFailuresSave(run, list) {
   } catch { /* the warning was logged already */ }
 }
 
+// #616: the run's evidence for the body of the PR/MR at `url` (run/pr-evidence.js through the machine adapter: the
+// images published, the section written) → { section, saved(), report() }, null when there is nothing new to say (the
+// same evidence as the last publication, runDir/pr/evidence.json) or no adapter for it (a simulated run).
+// saved(): the body was set, the fingerprint is kept (not after warnings: the next visit publishes again); report(): what could not be published (no permission, no
+// network) is logged and said again at the end of the run (pr/failures.json), the text published without it.
+/** @param {any} run @param {string} url @param {(level: string, message: string) => void} log */
+async function runPrEvidence(run, url, log) {
+  if (!run.machine?.publishPrEvidence || !run.runDir) return null;
+  const result = run.ctx?.steps?.evidence?.output;
+  const evidence = Array.isArray(result?.evidence) ? result.evidence : [];
+  const note = typeof result?.note === 'string' ? result.note : '';
+  // the project's on | text | off (run/setup.js resolveRunSettings), null: by the repository's visibility
+  const setting = run.runSettings?.pr_evidence ?? null;
+  const file = path.join(run.runDir, 'pr', 'evidence.json');
+  const key = evidenceFingerprint({ runDir: run.runDir, evidence, note, setting, prUrl: url });
+  let last = null;
+  try { last = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { last = null; }
+  if (last?.key === key) return null;
+  /** @type {{ section?: string, published?: string[], warnings?: string[], skipped?: string }} */
+  let r;
+  try {
+    r = await run.machine.publishPrEvidence({
+      runDir: run.runDir,
+      dir: run.worktree?.dir || null,
+      prUrl: url,
+      setting,
+      language: Language.issuesLanguage({ language: run.languageSetting?.() || null }),
+      evidence,
+      ...(note ? { note } : {}),
+    });
+  } catch (e) {
+    r = { section: '', published: [], warnings: [`could not publish: ${String(e?.message || e).split('\n')[0]}`] };
+  }
+  if (!r || r.skipped) return null;
+  const prefix = `the evidence of ${url}: `;
+  const warnings = (r.warnings || []).map((w) => `${prefix}${w}`);
+  return {
+    section: String(r.section || ''),
+    // a publication with warnings (push refused, no network) is not kept: the next visit of the PR tries again
+    saved() {
+      try {
+        if (warnings.length) { fs.rmSync(file, { force: true }); return; }
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ key, url, published: r.published || [], warnings }, null, 2));
+      } catch { /* published again next time */ }
+    },
+    report() {
+      for (const w of warnings) log('warn', w);
+      prTextFailuresSave(run, [...prTextFailuresRead(run).filter((m) => !m.startsWith(prefix)), ...warnings]);
+    },
+  };
+}
+
 // #612: the PR/MR body from the agent's `pr_text` parts (the run's pr_footer choice, language, template), null without them
 /** @param {any} run @param {any} output @param {number[]} issues @param {number[]} refs */
 function runPrBody(run, output, issues, refs) {
@@ -148,12 +210,15 @@ function runPrBody(run, output, issues, refs) {
   if (!parts || typeof parts !== 'object' || !String(parts.summary || '').trim()) return null;
   const footer = run.ctx?.pr_footer || { enabled: true };
   const on = footer.enabled !== false;
+  const ci = run.ctx?.inputs?.ci ?? run.inputs?.ci;
+  const ciOnPrs = ci !== 'none' && ci !== 'release' && output.ci_status !== 'untested';
   let costUsd = null;
   try { costUsd = on && footer.cost === true ? run.runCostUsd() : null; } catch { costUsd = null; }
   return buildPrBody({
     parts,
     issues,
     refs,
+    ciOnPrs,
     language: Language.issuesLanguage({ language: run.languageSetting?.() || null }),
     template: prTemplate(run.worktree?.dir || run.ctx?.worktree_dir),
     runId: on ? run.runId : '',

@@ -1,36 +1,48 @@
-/* Settings screen (views/settings/settings.js): a page of sections, as the project's Settings (#267). The menu on
-   the left (its items are style.css's .sec-nav-item, one line here: an icon and a name, #412) under three captions
-   and the "Search settings" field, the open section beside it (its header with the "saved automatically" note);
-   at a narrow window the menu is a row of pills above the section. The shared rows (.s-group, .s-row, .switch)
-   are in style.css. */
-.settings { display: flex; height: 100%; }
-.settings-nav { width: 264px; flex: none; overflow: auto; padding: 28px 12px 28px 20px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
-.settings-nav h1 { margin-bottom: 4px; padding-left: 10px; }
-.settings-nav-group { margin: 12px 0 4px; padding-left: 10px; }
-.settings-tab.active { font-weight: inherit; }
-/* #412: one-line items, so the 11 sections fit a 900px window; the search filters them (hidden) */
-.settings-nav .sec-nav-item { padding: 6px 10px; }
-.settings-nav .sec-nav-icon { grid-row: auto; }
-.settings-nav .settings-tab[hidden], .settings-nav-group[hidden] { display: none; }
-/* the field is style.css's .list-search (theme, focus ring), full width in the menu */
-.settings-search { flex: none; width: 100%; max-width: none; margin: 6px 0 2px; }
-.settings-search-empty { margin: 6px 0 0; padding-left: 10px; }
+/* Settings screen (views/settings/settings.js): a page of sections, the open one under the "Search settings" field
+   (style.css's .list-search) and its results. #984: the app's submenu is the only section menu; while the sidebar is
+   collapsed a compact select stands in for it. The shared rows (.s-group, .s-row, .switch) are in style.css. */
+.settings { display: flex; flex-direction: column; height: 100%; }
+.settings-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 20px 40px 0; }
+.settings-sections { display: none; }
+.shell.menu-collapsed .settings-sections { display: block; }
+.settings-sections select { width: 280px; max-width: 100%; }
+.settings-sections select:focus-visible, .settings-search-results .btn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.settings-search-empty { width: 100%; margin: 0; }
+.settings-search-results { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.settings-search-results[hidden] { display: none; }
 .settings-page .sec-head .settings-saved { margin-top: 4px; }
-.settings-body { flex: 1; min-width: 0; overflow: auto; padding: 28px 40px; }
-.settings-page { max-width: 880px; }
+.settings-body { flex: 1; min-height: 0; overflow: auto; padding: 20px 40px 28px; }
+.settings-page { max-width: 1040px; }
 .settings-title { font-size: 18px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 0 0 4px; }
 .settings-page .sec-head { margin-bottom: 4px; }
 /* a group's caption, quiet (as the project's Settings' groups) */
 .settings-page .s-subtitle { margin: 22px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .settings-page .help-more p { margin: 0; }
+/* #931 Advanced › Experimental features (settings-experimental.js): a whole row is the switch's label */
+.set-exp .s-row { cursor: pointer; }
+.set-exp .s-row:has(input:disabled) { cursor: default; }
+.set-exp .s-label > .set-exp-name { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 13px; }
+.set-exp-beta { color: var(--accent); font-family: inherit; }
+.set-exp .s-label > .set-exp-reason.warn { color: var(--yellow); }
+.set-exp .s-label > .set-exp-error { color: var(--red); margin: 2px 0 0; }
+.set-exp-note { margin: 0 0 12px; }
 @media (max-width: 1180px) {
-  .settings { flex-direction: column; }
-  .settings-nav { width: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; overflow: visible; padding: 16px 20px 12px; border-right: none; border-bottom: 1px solid var(--border); }
-  .settings-nav h1 { width: 100%; margin: 0 0 4px; padding-left: 0; }
-  .settings-search { width: 100%; margin: 0 0 4px; }
-  .settings-search-empty { width: 100%; margin: 0 0 4px; padding-left: 0; }
-  .settings-nav-group { display: none; }
-  .settings-body { padding: 20px 24px; }
+  .settings-head { padding: 16px 24px 0; }
+  .settings-body { padding: 16px 24px 20px; }
+}
+/* #929 a phone's window on Agents and accounts only: the app's submenu gives its width to the page (as when it is
+   collapsed, the compact select stands in for it, and the bar shows the runs and the Oracle) and the margins shrink;
+   the other pages keep today's layout. The navigation folds the menu too (view-registry.js foldMenu, so Expand and the
+   bar say so); these rules hold before that script runs, and give way when the owner opens the menu (.menu-kept-open) */
+@media (max-width: 720px) {
+  .shell:not(.menu-kept-open):has(.view:not(.hidden) [data-spage="agents"].acv2-page:not(.hidden)) > .sidebar,
+  .shell:not(.menu-kept-open):has(.view:not(.hidden) [data-spage="agents"].acv2-page:not(.hidden)) .project-selector { display: none; }
+  .shell:not(.menu-kept-open):has(.view:not(.hidden) [data-spage="agents"].acv2-page:not(.hidden)) > .area-project { width: var(--rail-width); padding: 0; justify-content: center; }
+  .shell:not(.menu-kept-open):has(.view:not(.hidden) [data-spage="agents"].acv2-page:not(.hidden)) .settings-sections { display: block; }
+  .shell:not(.menu-kept-open):has(.view:not(.hidden) [data-spage="agents"].acv2-page:not(.hidden)) .nav-rail .rail-queue,
+  .shell:not(.menu-kept-open):has(.view:not(.hidden) [data-spage="agents"].acv2-page:not(.hidden)) .nav-rail .rail-oracle { display: flex; }
+  .settings:has([data-spage="agents"].acv2-page:not(.hidden)) .settings-head { padding: 12px 12px 0; }
+  .settings:has([data-spage="agents"].acv2-page:not(.hidden)) .settings-body { padding: 12px 12px 16px; }
 }
 /* Settings › Execution › Oracle: the wake-up kinds, two columns of checkboxes (#123) */
 .oracle-wake-kinds { display: grid; grid-template-columns: repeat(2, max-content); gap: 4px 14px; }

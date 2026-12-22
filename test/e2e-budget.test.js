@@ -141,20 +141,8 @@ function fixture(files = {}) {
 
 // The budget on the repository
 
-test('#219 e2e-suites.json gives every suite a budget of scenarios and step definitions', () => {
-  const wrong = readSuites()
-    .filter((s) => !s.budget || !Number.isInteger(s.budget.scenarios) || !Number.isInteger(s.budget.stepDefinitions)
-      || s.budget.scenarios < 1 || s.budget.stepDefinitions < 1)
-    .map((s) => `${s.front}/${s.suite}: ${JSON.stringify(s.budget)}`);
-  assert.deepEqual(wrong, []);
-});
-
-test('#219 npm run check passes the repository: no suite is above its budget', async () => {
-  const lines = await e2eRuleLines(ROOT);
-  assert.deepEqual(lines, []);
-});
-
-// The budget rule on a fixture
+// #661: the cases of this repository's own state are the rule's, run by npm run check (and the run's check step);
+// what stays here proves the rule catches each thing, on a fixture.
 
 test('#219 npm run check passes suites exactly at their budget', async () => {
   assert.deepEqual(await e2eRuleLines(fixture()), []);

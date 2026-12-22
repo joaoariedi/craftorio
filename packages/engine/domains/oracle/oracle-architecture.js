@@ -176,7 +176,7 @@ function mockReport(model) {
  */
 async function analyze(/** @type {{ project: any, model: any, mock?: boolean, oracle: any, agent: any, onItem?: Function|null }} */ { project, model, mock, oracle, agent, onItem = null }) {
   if (mock) return { report: mockReport(model), costUsd: 0, tokens: {}, simulated: true };
-  const refused = oracle.budgetRefusal();
+  const refused = await oracle.budgetRefusal();
   if (refused) return { refused };
   // a fresh session each time: usage.jsonl reads a null startReason as a resumed one (#280)
   const res = await oracle.oneTurn({ prompt: analysisPrompt({ project, model }), model: agent.model, effort: agent.effort, onItem, startReason: 'architecture' });

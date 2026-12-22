@@ -102,7 +102,7 @@ test('#581 a scheduled release with -rc.N tags: both the schedule and the releas
     '      - run: npm publish --tag next',
   ].join('\n') + '\n';
   const out = await analyzeReleaseProcess(folderWith(t, { '.github/workflows/train.yml': text }), { tags: ['v2.0.0-rc.1', 'v2.0.0', 'v2.1.0-rc.1'] });
-  assert.equal(out.flow, 'rc-stable');
+  assert.equal(out.flow, 'train');
   assert.equal(out.pieces.schedule, true);
   assert.equal(out.pieces.releaseCandidates, true);
 });

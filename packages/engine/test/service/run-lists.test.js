@@ -159,3 +159,30 @@ test('projects:runs pages a project\'s own runs the same way, newest first, excl
   assert.equal(res.hasMore, true);
   assert.equal(res.project.id, p.id);
 });
+
+test('runs:list { homeDay } returns the selected calendar day and project beyond the page limit', async (t) => {
+  const { api, service } = makeService(t);
+  const ws = service.workspace();
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'run-lists-home-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const project = await api['projects:create']({ name: 'Dashboard project', folder });
+  const homeDay = { projectId: project.id, today: '2026-12-01', zone: 'America/Sao_Paulo' };
+  const start = (id, startedAt, fields) => addFinishedRun(ws, id, { startedAt, projectId: project.id, mock: false, ...fields });
+
+  start('previous-day', '2026-12-01T02:59:59.000Z');
+  start('first-today', '2026-12-01T03:00:00.000Z');
+  start('last-today', '2026-12-02T02:59:59.000Z');
+  start('next-day', '2026-12-02T03:00:00.000Z');
+  start('simulated', '2026-12-01T04:00:00.000Z', { mock: true });
+  start('unassigned', '2026-12-01T05:00:00.000Z', { projectId: null });
+
+  const real = await api['runs:list']({ limit: 1, homeDay, showSim: false });
+  assert.deepEqual(real.runs.map((row) => row.runId), ['next-day']);
+  assert.deepEqual(real.homeDay.map((row) => row.startedAt).sort(), [
+    '2026-12-01T03:00:00.000Z', '2026-12-02T02:59:59.000Z',
+  ]);
+  assert.ok(real.homeDay.every((row) => row.projectId === project.id && !('sessions' in row)));
+  const withSim = await api['runs:list']({ limit: 1, homeDay, showSim: true });
+  assert.ok(withSim.homeDay.some((row) => row.startedAt === '2026-12-01T04:00:00.000Z'));
+  assert.equal((await api['runs:list']({ limit: 1 })).homeDay, undefined);
+});

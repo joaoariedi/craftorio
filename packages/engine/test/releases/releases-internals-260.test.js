@@ -303,6 +303,36 @@ test('shipGuard: only the owner\'s answer ships, and never a local base that mov
   assert.throws(() => run.shipGuard(step), (e) => !e.fatal && /has commits this run did not check/.test(e.message));
 });
 
+// #613 Local mode: origin's work branch got commits neither the version nor the local base has (the push of the
+// local base would be refused): Ship is refused before the merge, the local base intact; Test again brings them
+test('shipGuard (#613): in Local mode with origin ahead Ship is refused before the merge (origin_ahead), the local base intact; Remote is not checked', (t) => {
+  const f = fixture(t);
+  const run = new WorkflowRun({ file: workflowFile(t, SHIP_WORKFLOW(GATE())), inputs: { repo_path: f.repo }, mock: true, runsDir: tmp(t, 'ship-runs-') });
+  const step = { id: 'ship' };
+  run.mock = false;
+  run.machine = machineActions.real();
+  const wt = path.join(f.dir, 'wt');
+  git(f.repo, 'worktree', 'add', '-q', '--detach', wt, 'main');
+  run.worktree = { repo: f.repo, dir: wt, base: 'main' };
+  run.ctx.steps.ship = { answeredBy: 'user' };
+  run.shipGuard(step); // origin has nothing the version lacks
+  // a teammate pushes to origin/main; the person's clone fetched it
+  const other = path.join(f.dir, 'other');
+  git(f.dir, 'clone', '-q', f.origin, other);
+  commit(other, 'team.txt', 'team\n', 'feat: the team change');
+  git(other, 'push', '-q', 'origin', 'main');
+  git(f.repo, 'fetch', '-q', 'origin');
+  const localBefore = git(f.repo, 'rev-parse', 'refs/heads/main');
+  assert.throws(() => run.shipGuard(step), (e) => e.code === 'origin_ahead' && /origin\/main has 1 commit/.test(e.message) && /nothing was merged or pushed/.test(e.message));
+  assert.equal(git(f.repo, 'rev-parse', 'refs/heads/main'), localBefore, 'the local base is not changed');
+  run.worktree = { ...run.worktree, remote: true };
+  run.shipGuard(step); // Remote/Fork: the version was made on origin's branch, the local base is not compared
+  // release.yaml: ship_failed's Test again brings origin's changes and runs the suites again
+  const wf = loadWorkflow(path.join(__dirname, '..', '..', '..', '..', 'workflows', 'release.yaml'));
+  const again = wf.steps.find((s) => s.id === 'ship_failed').transitions.find((tr) => /choice == 'test_again'/.test(String(tr.when)));
+  assert.deepEqual([again?.goto, /git merge .*origin\//.test(String(again?.action))], ['unit', true]);
+});
+
 test('a simulated Ship pushes nothing: the action is skipped and the summary says simulated (#260)', { timeout: 60000 }, async (t) => {
   const f = fixture(t);
   const pushedBefore = git(f.origin, 'rev-parse', 'refs/heads/main');

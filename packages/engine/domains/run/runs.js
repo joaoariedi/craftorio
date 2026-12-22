@@ -7,11 +7,13 @@
 //
 // Each run also has a display title and the PR it opened (#84, packages/engine/domains/run/run-pr.js): the owner's title is
 // in runs/<id>/meta.json, and a resumed run inherits both from the run it resumes. The other way
-// (#384), a run that a later run resumed carries `resumedBy: { runId, status }`, derived as it is listed.
+// (#384), a run that a later run resumed carries `resumedBy: { runId, status }`, derived as it is listed;
+// #789: markResumed also records it on the resumed run (a paused one then lists as `resumed`).
 //
 // With the service's index open (packages/engine/domains/workspace/store.js) listRuns reads unchanged runs from it (`indexRun`,
 // `rebuildIndex`, `runSummaries` for Usage and Analytics); deleting index.db loses nothing.
 // The run lists use listRunsAsync (#200: async stats, never blocking the process) and findRun (one run).
+// #975: a log is read once (run-log.js): a changed run costs what its log grew; the asynchronous ones read it in slices.
 
 const fs = require('fs');
 const path = require('path');
@@ -27,9 +29,15 @@ const {
   walkFiles,
 } = require('./run-artifacts');
 const { readRunSummary } = require('./run-record');
+const {
+  eachEvent,
+  light,
+  lightEvents,
+} = require('../../engine/run-log');
 const { sessionsOfEvents, upgradeRunRecord } = require('@craftorio/shared/run-record');
 const { runCost } = require('@craftorio/shared/session-cost');
 const { breakingRun } = require('../../engine/conventional-commits');
+const { once } = require('../../engine/read-once');
 
 // #288: a breaking run (summary.json's, else its input or a breaking issue): the run screen's badge
 function runIsBreaking(summary, inputs, issues) {
@@ -78,11 +86,12 @@ function fromEvents(file) {
   const key = `${st.mtimeMs}:${st.size}`;
   const hit = derived.get(file);
   if (hit?.key === key) return hit;
-  const all = readEvents(file);
+  let all = [];
+  try { all = light.read(file); } catch { /* gone, or not readable: no events */ }
   const events = all.filter((e) => e.type !== 'session.stream');
   // the sessions' latest snapshots in the current shape (#350: each turn's own cost, #233, #277 from
   // the turns' usage items)
-  const upgraded = upgradeRunRecord({ events: all.filter((e) => e.type !== 'session.stream' || e.item?.kind === 'usage') }).events;
+  const upgraded = upgradeRunRecord({ events: all }).events;
   const merged = events.findLast((e) => e.type === 'worktree.merged');
   const localMerge = merged ? { branch: merged.branch, base: merged.base, commit: merged.commit } : null;
   // the supervisor's latest recovery from a failed merge/action ("went back to develop at 00:10 because ...")
@@ -101,6 +110,16 @@ function fromEvents(file) {
   const out = { key, sessions: sessionsOfEvents(upgraded), progress: trailOf(events), localMerge, recovery, pr: prOfEvents(events), childRuns: [...children.values()], error, prMonitor };
   derived.set(file, out);
   return out;
+}
+
+// #975: what reading a run takes from its log and from the logs of the runs it resumes, read in slices beforehand
+async function warmRun(runsDir, runId, depth = 0) {
+  const file = path.join(runsDir, path.basename(String(runId)), 'events.jsonl');
+  let key = null;
+  try { const st = await fs.promises.stat(file); key = `${st.mtimeMs}:${st.size}`; } catch { return; }
+  if (derived.get(file)?.key !== key) { await light.warm(file); fromEvents(file); }
+  const from = firstEvent(file)?.resumed_from?.run_id;
+  if (from && depth <= 20) await warmRun(runsDir, from, depth + 1);
 }
 
 // A resumed run without a PR or a title of its own shows those of the run it resumes (the chain,
@@ -125,21 +144,34 @@ function runTitle(runsDir, runId, { issues, task, inputs } = {}) {
 /** The PR a finished run (or the run it resumes) opened: { number, url } or null. */
 const runPr = (runsDir, runId) => fromChain(runsDir, runId, chainPr);
 
-function readEvents(file) {
+function readEvents(file, strict = false) {
   try {
     return fs.readFileSync(file, 'utf8').split('\n').map((l) => { try { return l ? JSON.parse(l) : null; } catch { return null; } }).filter(Boolean);
-  } catch { return []; }
+  } catch (error) {
+    if (strict) throw error;
+    return [];
+  }
 }
 
 // The first line of events.jsonl (workflow.started) without reading a large file.
 function firstEvent(file) {
+  let fd;
   try {
-    const fd = fs.openSync(file, 'r');
-    const buf = Buffer.alloc(64 * 1024);
-    const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    fs.closeSync(fd);
-    return JSON.parse(buf.toString('utf8', 0, n).split('\n')[0]);
-  } catch { return null; }
+    fd = fs.openSync(file, 'r');
+    const chunks = [];
+    while (true) {
+      const buf = Buffer.allocUnsafe(64 * 1024);
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (!n) break;
+      const bytes = buf.subarray(0, n);
+      const end = bytes.indexOf(10);
+      chunks.push(end < 0 ? bytes : bytes.subarray(0, end));
+      if (end >= 0) break;
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch { return null; } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
 }
 
 const TOKEN_KEYS = ['input', 'output', 'cache_read', 'cache_write', 'reasoning'];
@@ -343,31 +375,36 @@ function currentRow(runsDir, id, row, sig, live) {
 
 const statSignature = async (dir) => `${(await Promise.all(SIG_FILES.map((f) => fs.promises.stat(path.join(dir, f))
   .then((st) => `${st.mtimeMs}:${st.size}`, () => '-')))).join('|')}|${READ_VERSION}`;
+const LIST_BATCH = 64;
 const nextTick = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * listRuns without blocking the process (#200), newest first: the folders' signatures are read with
- * async stats, and a run read again (changed, or not indexed yet) lets other work in after it.
+ * async stats and their rows with them, LIST_BATCH at a time (#983: all the rows at once held the thread
+ * for 40 ms with 2,000 runs), and a run read again (changed, or not indexed yet) lets other work in after it.
  * `live`: ids of the runs this process runs (see LIVE_REREAD_MS).
  */
 async function listRunsAsync(runsDir, { live } = {}) {
   let ids = [];
   try { ids = await fs.promises.readdir(runsDir); } catch { return []; }
-  const sigs = [];
-  for (let i = 0; i < ids.length; i += 64) sigs.push(...await Promise.all(ids.slice(i, i + 64).map((id) => statSignature(path.join(runsDir, id)))));
   const store = storeFor(runsDir);
-  const rows = store ? store.runEntries() : new Map();
+  const known = store ? store.runIds() : new Set();
   const list = [];
-  for (let i = 0; i < ids.length; i++) {
-    const row = currentRow(runsDir, ids[i], rows.get(ids[i]), sigs[i], live);
-    if (row) { list.push(row); continue; }
-    const s = storeFor(runsDir); // the workspace may have changed meanwhile
-    list.push(s ? indexRunIn(s, runsDir, ids[i]) : readRun(runsDir, ids[i]));
-    await nextTick();
+  for (let i = 0; i < ids.length; i += LIST_BATCH) {
+    const batch = ids.slice(i, i + LIST_BATCH);
+    const sigs = await Promise.all(batch.map((id) => statSignature(path.join(runsDir, id))));
+    for (const [n, id] of batch.entries()) {
+      const row = currentRow(runsDir, id, storeFor(runsDir)?.runEntry(id), sigs[n], live);
+      if (row) { list.push(row); continue; }
+      await warmRun(runsDir, id);
+      const s = storeFor(runsDir); // the workspace may have changed meanwhile
+      list.push(s ? indexRunIn(s, runsDir, id) : readRun(runsDir, id));
+      await nextTick();
+    }
   }
   if (store && storeFor(runsDir) === store) {
     const present = new Set(ids);
-    const gone = [...rows.keys()].filter((id) => !present.has(id));
+    const gone = [...known].filter((id) => !present.has(id));
     if (gone.length) store.deleteRuns(gone);
   }
   return withResumedBy(list.filter(Boolean).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))));
@@ -385,6 +422,27 @@ function withResumedBy(list) {
   }
   if (!latest.size) return list;
   return list.map((r) => (latest.has(r.runId) ? { ...r, resumedBy: resumeLink(latest.get(r.runId)) } : r));
+}
+
+// #789: a paused run that a later run resumed records it once that run started: the event
+// `workflow.resumed` { resumed_by: { run_id, at } } at the end of its events.jsonl and the same
+// `resumed_by` in its summary.json, whose status turns from `paused` to `resumed` (continued, no longer
+// waiting for the person). Returns the event written, null for any other run: a failed or interrupted
+// one keeps its files as they are (#799: the run resumed from is only read), its resumer derived as
+// it is listed (#384 resumedBy).
+function markResumed(runsDir, runId, byRunId, at = new Date().toISOString()) {
+  const dir = path.join(runsDir, path.basename(String(runId)));
+  const file = path.join(dir, 'summary.json');
+  let summary;
+  try { summary = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  if (summary?.status !== 'paused') return null;
+  const resumedBy = { run_id: String(byRunId), at };
+  const next = { ...summary, status: 'resumed', resumed_by: resumedBy };
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(next, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
+  const event = { ts: at, run_id: path.basename(dir), type: 'workflow.resumed', resumed_by: resumedBy };
+  fs.appendFileSync(path.join(dir, 'events.jsonl'), `${JSON.stringify(event)}\n`);
+  return event;
 }
 
 function findOne(runsDir, id, live) {
@@ -465,17 +523,22 @@ async function rebuildIndexAsync(runsDir, { pauseMs = 0 } = {}) {
     if (storeFor(runsDir) !== store) return count;
     const row = store.runEntry(id);
     if (row?.info && row.sig === sig) continue;
+    await warmRun(runsDir, id);
+    if (storeFor(runsDir) !== store) return count;
     if (indexRunIn(store, runsDir, id)) count++;
     await pause();
   }
   if (storeFor(runsDir) !== store) return count;
   const present = new Set(ids);
-  const gone = [...store.runEntries().keys()].filter((id) => !present.has(id) && !fs.existsSync(path.join(runsDir, id)));
+  const gone = [...store.runIds()].filter((id) => !present.has(id) && !fs.existsSync(path.join(runsDir, id)));
   if (gone.length) store.deleteRuns(gone);
   return count;
 }
 
-function listRuns(runsDir) {
+// #975: one answer that lists the runs more than once reads them once (engine/read-once.js), each asker its own array
+/** @type {(runsDir: string) => any} */
+const listRuns = (runsDir) => [...once(`runs of ${runsDir}`, () => listRunsNow(runsDir))];
+function listRunsNow(runsDir) {
   let ids = [];
   try { ids = fs.readdirSync(runsDir); } catch { return []; }
   const store = storeFor(runsDir);
@@ -581,9 +644,28 @@ function runScratch(runDir) {
 const ACTIVITY_TEXT = 4000;
 const ACTIVITY_INPUT = 600;
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s);
-function runEvents(runDir, { activity = false } = {}) {
-  const events = readEvents(path.join(runDir, 'events.jsonl'));
-  if (!activity) return events.filter((e) => e.type !== 'session.stream');
+function runEvents(runDir, { activity = false, raw = false, strict = false } = {}) {
+  if (!raw && !activity) {
+    // #975: read once, then what the log grew
+    try { return lightEvents(runDir).filter((e) => e.type !== 'session.stream'); } catch (e) {
+      if (strict) throw e;
+      return [];
+    }
+  }
+  const events = readEvents(path.join(runDir, 'events.jsonl'), strict);
+  return raw ? events : activityOf(events);
+}
+
+/** runEvents of a log of any size without holding the thread (#975): the run chat's, read in slices. */
+async function runEventsAsync(runDir, { activity = false } = {}) {
+  const file = path.join(runDir, 'events.jsonl');
+  if (!activity) { await light.warm(file); return runEvents(runDir); }
+  const events = [];
+  await eachEvent(file, (e) => { events.push(e); }).catch(() => {});
+  return activityOf(events);
+}
+
+function activityOf(events) {
   const out = [];
   let thinking = null; // the thinking event being merged, while the same turn keeps thinking
   for (const e of events) {
@@ -610,10 +692,12 @@ function runEvents(runDir, { activity = false } = {}) {
 
 module.exports = {
   findRun,
+  firstEvent,
   indexRun,
   kindOf,
   listRuns,
   listRunsAsync,
+  markResumed,
   projectOf,
   readChain,
   readRun,
@@ -621,10 +705,12 @@ module.exports = {
   rebuildIndexAsync,
   runArtifacts,
   runEvents,
+  runEventsAsync,
   runPr,
   runScratch,
   runsForProject,
   runSummaries,
   runTitle,
+  warmRun,
   writeChain,
 };

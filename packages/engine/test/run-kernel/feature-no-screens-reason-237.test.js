@@ -3,10 +3,12 @@
 // unless develop says why nothing a person sees changes (`no_screens_reason`), which the UI reviewer
 // then reads. The views-folder derivation (derive_views) stays out of feature.yaml: `views/<view>/` is
 // this repository's convention, not every project's.
+require('../../domains/run').useRunComposition(); // the template filters of the run's domains
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
 const { loadWorkflow, evalExpr, render } = require('../../engine/workflow');
+const { afterCapture } = require('../helpers/after-capture');
 
 const wf = loadWorkflow(path.join(__dirname, '..', '..', '..', '..', 'workflows', 'feature.yaml'));
 const step = (id) => wf.steps.find((s) => s.id === id);
@@ -32,9 +34,7 @@ test('#237 feature: no_screens_reason goes on, in develop and in testid_check', 
 });
 
 test('#237 feature: the UI reviewer reads the reason', () => {
-  const ui = wf.agents.ui_reviewer ? step('code_review') : null;
-  assert.ok(ui);
-  const text = JSON.stringify(step('code_review'));
-  assert.match(text, /nothing a person sees changes: \{\{ steps\.develop\.output\.no_screens_reason \| trim \}\}/);
-  assert.equal(typeof render, 'function');
+  const state = afterCapture(wf, scope({ no_screens_reason: 'Only a data-testid changed.' }));
+  assert.equal(evalExpr(step('code_review').agent_when.ui_reviewer, state), true);
+  assert.match(render(step('code_review').prompt, { ...state, agent: 'ui_reviewer' }), /nothing a person sees changes: Only a data-testid changed\./);
 });

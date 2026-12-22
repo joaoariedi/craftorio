@@ -116,6 +116,19 @@ function historyOf(runs, workflow, { issues = [], prices = {} } = {}) {
     .filter((r) => Object.keys(r.steps).length || Object.keys(r.tokens).length);
 }
 
+/**
+ * historyOf, each workflow's past runs read once (#975): for a plan's or a roadmap's many estimates from the same runs.
+ * @param {any[] | null | undefined} runs @param {{ issues?: any[] | null, prices?: object }} [options]
+ */
+function historyReader(runs, { issues = [], prices = {} } = {}) {
+  const read = new Map();
+  return (workflow) => {
+    const file = fileOf(workflow);
+    if (!read.has(file)) read.set(file, historyOf(runs, workflow, { issues, prices }));
+    return read.get(file);
+  };
+}
+
 // The input of `inputs` that changes step `id`, if any (the test step reads both test inputs).
 function inputsOfStep(id) {
   if (isTestStep(id)) return ['unit_tests', 'e2e_tests'];
@@ -160,10 +173,11 @@ function perPointOf(past, field, inputs) {
  * a duration). `item`: { workflow, inputs, issues } (issues with their labels), or `complexity` given.
  * @param {any} item
  * @param {any[] | null | undefined} runs
- * @param {{ issues?: any[] | null, prices?: object, complexity?: number | null }} [options]
+ * @param {{ issues?: any[] | null, prices?: object, complexity?: number | null, history?: ReturnType<typeof historyReader> | null }} [options]
+ *   `history`: a historyReader of the same runs, issues and prices, for many estimates
  */
-function estimateItem(item, runs, { issues = [], prices = {}, complexity = null } = {}) {
-  const past = historyOf(runs, item?.workflow, { issues, prices });
+function estimateItem(item, runs, { issues = [], prices = {}, complexity = null, history = null } = {}) {
+  const past = history ? history(item?.workflow) : historyOf(runs, item?.workflow, { issues, prices });
   if (!past.length) return null;
   const inputs = item?.inputs || {};
   // the item's issues with their labels from the backlog (a roadmap item keeps only number and title;
@@ -241,13 +255,14 @@ function actualTime(item, runById) {
  */
 function withEstimates(roadmap, runs, { issues = [], prices = {} } = {}) {
   const runById = new Map((runs || []).map((r) => [r.runId, r]));
+  const history = historyReader(runs, { issues, prices });
   return {
     ...roadmap,
     stages: roadmap.stages.map((s) => {
       // #421 #555: a release entry whose run has not started yet: that run's estimate (its planned card, the Roadmap's By release)
       if (s.kind === 'release') return s.runId ? s : { ...s, estimate: estimateItem({ workflow: RELEASE_WORKFLOW }, runs, { prices, complexity: 1 }) };
       const items = (s.items || []).map((x) => {
-        const estimate = estimateItem(x, runs, { issues, prices });
+        const estimate = estimateItem(x, runs, { issues, prices, history });
         const actualUsd = actualCost(x, runById, prices);
         const time = actualTime(x, runById);
         const tokens = actualTokens(x, runById);
@@ -296,6 +311,7 @@ module.exports = {
   estimateItem,
   HISTORY,
   historyOf,
+  historyReader,
   STEP_FACTORS,
   stepMinutes,
   withEstimates,

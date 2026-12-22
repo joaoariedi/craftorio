@@ -1,3 +1,4 @@
+const { readSections } = require('./reading-steps.js');
 // #566 the Documents screen as one simple flow (fronts/plan/views/docs/docs.js, docs-primary.js, docs-review.js,
 // docs-signoff.js; proposal craftorio-docs assets/issues/documents-simple-flow/proposta.md and its mockup.html):
 // - one main button per state, the same for the Intention, the Spec and the Plan: none while the writer writes or the
@@ -182,13 +183,13 @@ test('#566 while the writer writes the draft the screen says it is writing and a
   assert.match(s, ABOUT, `no approximate time in: "${s}"`);
 });
 
-test('#566 while the reviewer reads there is no main button and the screen says the reviewer is reading, with about how long', async () => {
+test('#566 while the internal review runs the screen only says the document is being prepared', async () => {
   const app = await editorApp();
-  await open(app, 'intent', [DRAFT_STARTED, DRAFT_FINISHED, REVIEW_STARTED]);
+  await open(app, 'intent', [DRAFT_STARTED, DRAFT_FINISHED, { ...REVIEW_STARTED, step_id: 'automatic_review' }]);
   const s = said(app);
   assert.deepEqual(mainButtons(app), []);
-  assert.match(s, /\breview/i, `the screen says: "${s}"`);
-  assert.match(s, ABOUT, `no approximate time in: "${s}"`);
+  assert.match(s, /Preparing the document/);
+  assert.doesNotMatch(s, /review/i);
 });
 
 // ---- true states: reading the code is not writing -------------------------------------------------------
@@ -209,34 +210,24 @@ test('#566 in pt-BR while the writer only reads the code the screen does not say
   assert.doesNotMatch(s, /escrevendo/i, `a tela diz: "${s}"`);
 });
 
-// ---- notes to resolve ---------------------------------------------------------------------------------
-test('#566 with notes to resolve the one main button is "Apply the 3 recommended" (the major notes)', async () => {
-  const app = await editorApp();
-  await open(app, 'intent', [review(NOTES), EDIT_GATE]);
-  assert.deepEqual(mainButtons(app), ['Apply the 3 recommended']);
-});
-
-test('#566 in pt-BR with notes to resolve the one main button is "Aplicar as 3 recomendadas"', async () => {
-  const app = await editorApp({ lang: 'pt-BR' });
-  await open(app, 'intent', [review(NOTES), EDIT_GATE]);
-  assert.deepEqual(mainButtons(app), ['Aplicar as 3 recomendadas']);
-});
-
-test('#566 each note answers with Apply or "Leave as it is", never Discard', async () => {
-  const app = await editorApp();
-  await open(app, 'intent', [review(NOTES), EDIT_GATE]);
-  const quiet = quietButtons(app);
-  const count = (label) => quiet.filter((b) => b === label).length;
-  // a note may be drawn in more than one place: each drawn note has its pair
-  assert.equal(count('Leave as it is') > 0 && count('Leave as it is') === count('Apply'), true, `the quiet buttons: ${quiet.join(' | ')}`);
-  assert.equal(quiet.includes('Discard'), false, `a Discard is still drawn: ${quiet.join(' | ')}`);
+test('#829 an internal verdict leaves no score or note to act on, in either language', async () => {
+  for (const [lang, label] of [
+    ['en', 'Approve the intention and write the spec'],
+    ['pt-BR', 'Aprovar a intenção e escrever a spec'],
+  ]) {
+    const app = await editorApp({ lang });
+    await open(app, 'intent', [review(NOTES), EDIT_GATE]);
+    assert.deepEqual(mainButtons(app), [label]);
+    assert.equal(app.el('#docs-verdict').innerHTML, '');
+    assert.equal(NOTES.some((note) => editorText(app).includes(note.text)), false);
+  }
 });
 
 // ---- ready to approve: one verb, saying both things it does --------------------------------------------
 for (const [doc, label] of [
   ['intent', 'Approve the intention and write the spec'],
   ['spec', 'Approve the spec and write the plan'],
-  ['plan', 'Approve the plan and create 4 issues'],
+  ['plan', 'Approve the plan'], // #746 approving the plan only saves it (its issues are created after, from the preview)
 ]) {
   test(`#566 a reviewed ${doc} with nothing to resolve has the one main button "${label}"`, async () => {
     const app = await editorApp({ doc });
@@ -245,42 +236,22 @@ for (const [doc, label] of [
   });
 }
 
-// ---- the review failed ------------------------------------------------------------------------------------
-test('#566 when the review failed the one main button is "Review again", "go on without a review" a quiet one beside it', async () => {
+test('#829 a failed internal review exposes no manual review actions while the run is preparing', async () => {
   const app = await editorApp();
   await open(app, 'intent', [DRAFT_STARTED, DRAFT_FINISHED, REVIEW_STARTED, REVIEW_FAILED]);
-  assert.deepEqual(mainButtons(app), ['Review again']);
-  const quiet = quietButtons(app);
-  assert.equal(quiet.some((b) => /without a review/i.test(b)), true, `the quiet buttons: ${quiet.join(' | ')}`);
+  assert.deepEqual(mainButtons(app), []);
+  assert.doesNotMatch(quietButtons(app).join(' '), /review again|without a review/i);
 });
 
-test('#566 in pt-BR when the review failed the screen says "O rascunho está inteiro" and offers "Revisar de novo"', async () => {
-  const app = await editorApp({ lang: 'pt-BR' });
-  await open(app, 'intent', [DRAFT_STARTED, DRAFT_FINISHED, REVIEW_STARTED, REVIEW_FAILED]);
-  assert.deepEqual(mainButtons(app), ['Revisar de novo']);
-  assert.equal(editorText(app).includes('O rascunho está inteiro'), true, `a tela: "${editorText(app).slice(0, 400)}"`);
-});
-
-// the engine's real path: the failed review goes on to the edit gate (write-doc.yaml `on_error: edit`)
-test('#566 a failed review followed by the edit gate offers "Review again" enabled, which answers the gate, and "Go on without a review" enabled', async () => {
+test('#829 an older run that continued after a failed review can sign directly at its edit gate', async () => {
   const app = await editorApp();
   await open(app, 'intent', [DRAFT_STARTED, DRAFT_FINISHED, REVIEW_STARTED, REVIEW_FAILED, REVIEW_TO_EDIT, EDIT_GATE]);
   const main = buttons(app).filter((b) => b.primary);
-  assert.deepEqual(main.map((b) => [b.text, b.disabled]), [['Review again', false]]);
-  const goOn = buttons(app).find((b) => !b.primary && /without a review/i.test(b.text));
-  assert.equal(goOn ? goOn.disabled : 'missing', false);
+  assert.deepEqual(main.map((b) => [b.text, b.disabled]), [['Approve the intention and write the spec', false]]);
+  assert.doesNotMatch(quietButtons(app).join(' '), /review again|without a review/i);
   stubConfirm(app, true);
   await clickButton(app, main[0]);
-  assert.deepEqual(app.apiCalls.filter(([n]) => n === 'resolveApproval').map(([, args]) => (Array.isArray(args) ? args[1] : args?.[1])), ['review_again']);
-});
-
-test('#566 going on without a review after a failed review leads to the approve, with no new review asked', async () => {
-  const app = await editorApp();
-  await open(app, 'intent', [DRAFT_STARTED, DRAFT_FINISHED, REVIEW_STARTED, REVIEW_FAILED, REVIEW_TO_EDIT, EDIT_GATE]);
-  const goOn = buttons(app).find((b) => !b.primary && /without a review/i.test(b.text));
-  await clickButton(app, goOn);
-  assert.deepEqual(mainButtons(app), ['Approve the intention and write the spec']);
-  assert.equal(app.apiCalls.some(([n]) => n === 'resolveApproval'), false);
+  assert.deepEqual(app.callsTo('resolveApproval').map((args) => args[1]), ['accept']);
 });
 
 // ---- approving writes the next document only when the run really ended well --------------------------------
@@ -295,7 +266,7 @@ async function approveThenEnd(app, status) {
   stubConfirm(app, true);
   const [main] = buttons(app).filter((b) => b.primary);
   assert.equal(main?.text, 'Approve the intention and write the spec');
-  await clickButton(app, main);
+  await readSections(app); await require('./reading-steps.js').pressReading(app, 'approve');
   await endRun(app, status);
 }
 const listReads = (app) => app.apiCalls.filter(([n]) => n === 'listDocItems').length;
@@ -334,7 +305,7 @@ for (const [status, how] of [['failed', 'the merge was blocked and stopped as fa
     stubConfirm(app, true);
     const [main] = buttons(app).filter((b) => b.primary);
     assert.equal(main?.text, 'Approve the intention and write the spec');
-    await clickButton(app, main);
+    await readSections(app); await require('./reading-steps.js').pressReading(app, 'approve');
     const readsBefore = listReads(app);
     await endRun(app, status);
     assert.equal(startedRuns(app), 0);
@@ -409,10 +380,10 @@ test('#566 the steps on top are exactly Intention · Spec · Plan · Roadmap, ea
   assert.deepEqual(steps.map((s) => s.state.length > 0), [true, true, true, true]);
 });
 
-test('#566 in pt-BR the steps on top are Intenção · Spec · Plano · Roadmap, no Construção, Entregue or Manter', async () => {
+test('#566 in pt-BR the steps on top are Intent · Spec · Plan · Roadmap, no Construção, Entregue or Manter', async () => {
   const app = await editorApp({ doc: 'spec', lang: 'pt-BR' });
   await open(app, 'spec');
-  assert.deepEqual(stepsOf(app).map((s) => s.name), ['Intenção', 'Spec', 'Plano', 'Roadmap']);
+  assert.deepEqual(stepsOf(app).map((s) => s.name), ['Intent', 'Spec', 'Plan', 'Roadmap']);
 });
 
 test('#566 a click on an approved step only shows its document: nothing is approved, written or answered', async () => {

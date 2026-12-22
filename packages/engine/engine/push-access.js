@@ -39,7 +39,8 @@ function gitSaidLine(text) {
 }
 
 // a URL (or a line of text holding URLs) without their user:password@ (a token embedded in an HTTPS remote), for the logs
-const safeUrl = (text) => String(text || '').replace(/\b([a-z][\w+.-]*:\/\/)[^@/\s]+@/gi, '$1');
+// (#1000: up to the last `@` before the path, as the user may be an e-mail)
+const safeUrl = (text) => String(text || '').replace(/\b([a-z][\w+.-]*:\/\/)[^/\s]+@/gi, '$1');
 
 // #198: the SSH URL of a repository URL (git@host:path.git), '' when it names no host and path
 function sshUrlOf(url) {

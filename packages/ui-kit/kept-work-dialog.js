@@ -132,8 +132,8 @@ async function keptWorkDialog(kept) {
   }
   try {
     const simulate = typeof simulationMode === 'function' && simulationMode();
-    const { runId } = await api.resumeRun(kept.runId, kept.stoppedAt, undefined, simulate);
-    showRun(runId, { running: true });
+    const started = await resumeAsked([kept.runId, kept.stoppedAt, undefined, simulate]); // #691
+    if (started) showRun(started.runId, { running: true });
   } catch (e) {
     // refused (e.g. the run is active again): the dialog says why and offers the other steps
     showToast(t('kept_work_dialog.could_not_resume_the_run'), errMsg(e));

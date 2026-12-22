@@ -161,7 +161,7 @@ Feature: Backlog Product Owner
     Given the app is open
     And the workspace has a backend fork project "ai-memory" whose backlog has the open issue "Expose the cache metrics"
     When I open "Backlog" in the sidebar
-    And I choose the project "ai-memory" in the header
+    And I choose the project "ai-memory" beside the menu
     And I open the Product Owner
     And I click the suggested question "Analyze the backlog and propose runs"
     Then the Product Owner answers
@@ -199,7 +199,7 @@ Feature: Backlog Product Owner
     Given the app is open
     And the workspace has a backend fork project "ai-memory" whose backlog has the open issue "Expose the cache metrics"
     When I open "Backlog" in the sidebar
-    And I choose the project "ai-memory" in the header
+    And I choose the project "ai-memory" beside the menu
     And I open the Product Owner
     And I click the suggested question "Analyze the backlog and propose runs"
     Then the Product Owner answers
@@ -241,7 +241,7 @@ Feature: Backlog Product Owner
       | Fix the footer alignment    | open  | ui     |
       | Show the loading icon       | open  | ui     |
     When I open "Backlog" in the sidebar
-    And I choose the project "recipes" in the header
+    And I choose the project "recipes" beside the menu
     And I open the Product Owner
     And I click the suggested question "Analyze the backlog and propose runs"
     Then the Product Owner answers
@@ -261,7 +261,7 @@ Feature: Backlog Product Owner
       | title                     | state | labels       |
       | Rewrite the recipe search | open  | complexity:8 |
     When I open "Backlog" in the sidebar
-    And I choose the project "recipes" in the header
+    And I choose the project "recipes" beside the menu
     And I open the Product Owner
     And I click the suggested question "Analyze the backlog and propose runs"
     Then the Product Owner answers
@@ -276,23 +276,31 @@ Feature: Backlog Product Owner
   # project is added to the demo workspace with its own synced backlog; the Product Owner moves to it
   # when the header's project changes. The question is typed (not filled), as a person types it.
   # journey (#220): text left unsent in demo-app is not in billing-service's box, and its question carries only its text
-  @issue-26
-  Scenario: Text left unsent in one project's question box is not in another project's box, and a question asked there carries only that project's text
+  # #885: the model that writes issues is the project's own too: set in demo-app, billing-service stays on the default
+  @issue-26 @issue-885
+  Scenario: Text left unsent in one project's question box is not in another project's box, a question asked there carries only that project's text, and each project keeps its own issue writing model
     Given the app is open
     And the workspace has a second project "billing-service" whose backlog has the open issue "Refund a failed payment"
     When I open "Backlog" in the sidebar
-    And I choose the project "demo-app" in the header
+    And I choose the project "demo-app" beside the menu
     And I open the Product Owner
+    Then the Product Owner's settings show the issue writing model "Opus 5.5", with an approximate cost per issue beside each model
+    When I set the issue writing model to "Fable 5.2" in the Product Owner's settings
     And I type "Página inicial com o ingrediente" in the Product Owner's question box
     And I close the Product Owner
-    And I choose the project "billing-service" in the header
+    And I choose the project "billing-service" beside the menu
     And I open the Product Owner
-    Then the Product Owner's question box is empty
+    Then the Product Owner's question box holds ""
+    And the Product Owner's settings show the issue writing model "Opus 5.5", with an approximate cost per issue beside each model
     When I type "Mostrar o feedback do reembolso" in the Product Owner's question box
     And I send my question to the Product Owner
     Then the Product Owner answers
     And my last question to the Product Owner reads exactly "Mostrar o feedback do reembolso"
     And no question to the Product Owner mentions "Página inicial"
+    When I close the Product Owner
+    And I choose the project "demo-app" beside the menu
+    And I open the Product Owner
+    Then the Product Owner's settings show the issue writing model "Fable 5.2", with an approximate cost per issue beside each model
 
   @issue-26
   Scenario: After a failed turn the question stays in the same project's box

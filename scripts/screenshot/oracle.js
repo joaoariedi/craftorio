@@ -16,6 +16,7 @@ const path = require('path');
 // answer, an action card waiting for Do it, a delegation to the Product Owner with its cost, a card
 // requested by an issue body (shown as such), a card done under the Night watch (with Undo) and one
 // that failed; the Night watch on until the next 07:00, one run watched and one muted.
+// The last message is a gate analysis with an expandable base check (#714).
 const ORACLE_STATES = ['empty', 'conversation', 'answering', 'error', 'paused', 'unavailable', 'unread', 'attachment', 'actions'];
 const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 function demoOracle(ws, workspace, which, runId) {
@@ -43,7 +44,15 @@ function demoOracle(ws, workspace, which, runId) {
     messages.push({ id: 'm3', ts: at(2), role: 'user', text: 'And which runs failed this week?', screen: 'Dashboard' });
     messages.push({ id: 'm4', ts: at(1), role: 'system', error: true, text: 'The Oracle could not answer: claude exited with code 1 (the session could not be resumed).' });
   }
-  if (which === 'actions') messages.push(...demoOracleActions(dir, at, run));
+  if (which === 'actions') {
+    messages.push(...demoOracleActions(dir, at, run), {
+      id: 'gate-analysis', ts: at(0), role: 'oracle', kind: 'gate-analysis', runId: run, approvalId: 'suite-2',
+      text: 'The same queue test fails on the base and on this branch. The branch diff changes the router and leaves the queue untouched.',
+      model: 'claude-haiku-5-5', costUsd: 0.002,
+      baseProof: { verdict: 'red on base', command: 'node --test ./test/queue.test.js',
+        output: 'Check of main (9a81df4537c2): node --test ./test/queue.test.js\n\nResult: fail (exit code 1), 0.8 s.\n\n✖ drains the queue\nAssertionError: queue is empty' },
+    });
+  }
   fs.writeFileSync(path.join(dir, 'messages.jsonl'), `${messages.map((m) => JSON.stringify(m)).join('\n')}\n`);
   fs.writeFileSync(path.join(dir, 'memory.md'), '- UI issues need UI acceptance criteria and screenshots.\n- Use the validated mode for UI changes.\n- Reply in Portuguese; everything for the product stays in English.\n');
   const spent = which === 'paused' ? 2.4 : 3.12;

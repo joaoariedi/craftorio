@@ -76,6 +76,7 @@ function importedRepo(t) {
   git(OWNER, 'config', 'user.name', OWNER[0]);
   git(OWNER, 'config', 'user.email', OWNER[1]);
   git(OWNER, 'remote', 'add', 'origin', 'https://github.com/ana-souza/shop.git');
+  write('.mailmap', `${OWNER[0]} <${OWNER[1]}> <${OWNER_WORK[1]}>\n`);
   commit(CARLA, 'README.md', 'Initial import');
   commit(OWNER, 'src/app.py', 'owner straight 1');
   git(OWNER, 'tag', 'v0.1.0');
@@ -108,7 +109,7 @@ async function interviewed(t) {
 
 const questionOf = (out, id) => (out.questions || []).find((q) => q.id === id) || null;
 
-test('#844 authors are people: 5 git identities of 3 people count 3 authors', async (t) => {
+test('#844 and #723 git mailmap and e-mail aliases give 3 authors', async (t) => {
   const out = await interviewed(t);
   assert.equal(out.evidence.team.numbers.authors, 3, `evidence.team: ${JSON.stringify(out.evidence.team.numbers)}`);
   const modeAuthors = out.evidence.mode?.numbers?.authors;

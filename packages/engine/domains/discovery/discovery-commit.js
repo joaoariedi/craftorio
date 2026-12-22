@@ -235,15 +235,17 @@ async function commitCard({ dir, projectId, cardId, split, platform, repo, exec 
     return { preview: true, commands, issues: [], card };
   }
   let known = repo ? await backlog.repoLabels({ platform, repo, exec }) : null;
-  // #277: the card's type label is created when the repository lacks it (refused: skipped like any other)
-  if (known && cardTypeLabel(card)) known = await ensureLabel({ platform, repo, label: IssueTypes.labelOf(IssueTypes.cardIssueType(card)), exec, known, optional: true });
+  // #277: the card's type label is created when the repository lacks it (refused: skipped like any other);
+  // #580 only on a repository that already uses `type:` labels, else the issues are filed without one
+  const typed = !known || IssueTypes.usesTypeLabels(known);
+  if (known && typed && cardTypeLabel(card)) known = await ensureLabel({ platform, repo, label: IssueTypes.labelOf(IssueTypes.cardIssueType(card)), exec, known, optional: true });
   const skipped = new Set();
   const issues = [];
   const failed = [];
   for (const [index, issue] of wanted.entries()) {
     if (failed.length) { failed.push({ title: issue.title, error: 'Not filed: an issue before it failed.' }); continue; }
     const body = issueBody({ card, issue, index, total: wanted.length, siblings: issues.map((i) => i.number), issuesLanguage });
-    let labels = issueLabels(card, issue);
+    let labels = issueLabels(card, issue).filter((l) => typed || !IssueTypes.typeOfLabel(l));
     if (known) { labels.filter((l) => !known.includes(l)).forEach((l) => skipped.add(l)); labels = labels.filter((l) => known.includes(l)); }
     const file = path.join(folder, `${at}-issue-${index + 1}.md`);
     try {
@@ -285,7 +287,8 @@ function simulatedExec({ backlogDir, projectId, platform, repo }) {
   const flag = (args, name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
   const flags = (args, name) => args.filter((_, i) => args[i - 1] === name);
   return async (_cli, args) => {
-    if (args[0] === 'label') return JSON.stringify([...KINDS, ...[1, 2, 3, 4, 5].map((n) => `complexity:${n}`)].map((name) => ({ name })));
+    // #580: the simulated repository uses `type:` labels, so a simulated filing keeps its type
+    if (args[0] === 'label') return JSON.stringify([...KINDS, ...[1, 2, 3, 4, 5].map((n) => `complexity:${n}`), ...IssueTypes.ISSUE_TYPES.map(IssueTypes.typeLabel)].map((name) => ({ name })));
     if (args[0] !== 'issue' || args[1] !== 'create') return '';
     const data = backlog.readBacklog(backlogDir, projectId);
     if (!data) throw new Error('Sync the backlog first: a commit files into the synced backlog.');

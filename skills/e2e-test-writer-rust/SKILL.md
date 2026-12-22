@@ -1,6 +1,6 @@
 ---
 name: e2e-test-writer-rust
-description: Writes end-to-end BDD scenarios (Given/When/Then) for Rust projects with the framework the project already uses (cucumber-rs); default cucumber-rs run by cargo test (+ fantoccini or thirtyfour for a web UI). Development runs write them and check that they compile (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
+description: Writes end-to-end BDD scenarios (Given/When/Then) for Rust projects with the framework the project already uses (cucumber-rs, cargo integration tests); a project with no E2E suite gets none (nothing installed). Development runs write them and check that they compile (pending, run at release); the E2E release workflow runs the whole suite and reports each result.
 uses: [e2e-scenarios, long-commands]
 summary: "E2E/BDD framework detection, feature folder, the parse check of a development run and the release run's commands"
 used_by: "test writer, E2E runner"
@@ -24,10 +24,10 @@ Unset: leave the runner's default.
   no browser): `cargo test -p <crate> --test <runner> --no-run` builds the runner and its step
   definitions; check that every step phrase of the new scenarios has a matching `#[given]`,
   `#[when]` or `#[then]`. Each is reported `pending`; the E2E release workflow runs the suite.
-- **No E2E framework yet**: default to **cucumber-rs**: a `[[test]] name = "e2e", harness = false`
-  in the crate's `Cargo.toml`, `tests/e2e.rs` with the `World` and the steps, feature files in
-  `tests/features/`. Record the assumption in `e2e_note`; add the dev-dependency with
-  `cargo add --dev cucumber` and commit `Cargo.toml`/`Cargo.lock`.
+- **No E2E suite in the project** (none of the above, #577): add no dev-dependency and
+  write no scenarios. Say so in `e2e_note` ("no E2E suite: none written"); each criterion is `skipped` with
+  that reason. Adding a framework is the owner's choice (an issue of its own), never a side effect
+  of a test.
 - A web UI: `fantoccini` or `thirtyfour` if the project has one (a WebDriver must be running);
   when no browser can run, the UI scenarios are `skipped` (environment).
 - Builds use the project's shared target (the `CARGO_TARGET_DIR` already set, see

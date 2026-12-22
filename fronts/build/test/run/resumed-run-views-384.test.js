@@ -108,9 +108,9 @@ function chatEvents(runId) {
 async function openChat(page, runId) {
   page.sandbox.openRunChat({ runId, workflow: 'software-development', running: false });
   await settle(20);
-  const note = page.$('#rc-messages').querySelector('[data-testid="run-chat-finished"]');
+  const note = page.$('#run-activity').querySelector('[data-testid="run-chat-finished"]');
   assert.equal(note === null, false, `the finished note of ${runId} is drawn`);
-  return note;
+  return page.$('#run-screen-title');
 }
 
 test('#384 Chat: the finished note of a past failed run links the run that resumed it; another run opened next has no stale link', async () => {

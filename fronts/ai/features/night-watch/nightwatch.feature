@@ -112,7 +112,7 @@ Feature: Night watch
     And the Night watch ended 2 hours ago
     And the step "test" cost US$ 1.00 in each of 6 finished runs on "claude-sonnet-5-5", then US$ 1.50 in each of the last 3 on "claude-sonnet-5-5"
     When I reload the app
-    And I open "Home" in the sidebar
+    And I open "Night watch" in the sidebar
     Then the morning summary flags "test: +50% cost over 3 runs"
     And the regression of "test" links to its last 3 runs
     When I open the newest run behind the regression of "test"
@@ -124,7 +124,7 @@ Feature: Night watch
     And the Night watch ended 2 hours ago
     And the step "test" cost US$ 1.00 in each of 6 simulated runs on "claude-sonnet-5-5", then US$ 1.50 in each of the last 3 on "claude-sonnet-5-5"
     When I reload the app
-    And I open "Home" in the sidebar
+    And I open "Night watch" in the sidebar
     Then the morning summary is shown
     And the morning summary flags no regression
 
@@ -134,7 +134,7 @@ Feature: Night watch
     And the Night watch ended 2 hours ago
     And the step "test" cost US$ 1.00 in each of 6 finished runs on "claude-sonnet-5-5", then US$ 1.50 in each of the last 3 on "claude-opus-5-5"
     When I reload the app
-    And I open "Home" in the sidebar
+    And I open "Night watch" in the sidebar
     Then the morning summary is shown
     And the morning summary flags no regression
 

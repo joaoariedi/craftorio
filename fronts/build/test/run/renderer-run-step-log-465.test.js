@@ -24,6 +24,8 @@ async function runScreen(events) {
   for (const ev of events) emit(ev);
   app.run("state.runId = 'r1'; showView('run')");
   await app.settle(30);
+  // Overview now mounts the step cards only after the steps control opens.
+  app.run("document.getElementById('run-step-details').open = true; renderSteps()");
   assert.deepEqual(app.errors.map((e) => String(e.message)), [], 'the page drew without errors');
   return app;
 }

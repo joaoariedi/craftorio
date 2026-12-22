@@ -661,6 +661,25 @@ button.rm-disabled-badge:focus-visible { outline: var(--focus-ring); outline-off
 /* #187: a repeated finding's count, and the Show more / Show less under the folded list */
 .rm-finding-count { color: var(--muted); font-weight: 600; }
 .rm-findings-more { justify-self: start; align-self: start; padding: 0; min-height: 24px; font-size: 11px; }
+/* #640: an item's files after a merge, the order built again and the free lane (backlog-roadmap-base-files.js) */
+.rm-files { display: grid; gap: 2px; min-width: 0; }
+.rm-files code { font-family: var(--mono); font-size: 11px; }
+.rm-files-list { list-style: none; display: grid; gap: 2px; margin: 0; padding: 0; min-width: 0; }
+.rm-files-list li { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* #956: a rejected refinement: its problems (a long path is cut, its reason goes under it) and the rejected text */
+.rm-refresh-rejected { color: var(--red); }
+.rm-problems li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+.rm-problems code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.rm-problems span { white-space: normal; }
+.rm-files .rm-form-actions { flex-wrap: wrap; }
+.rm-proposal { min-width: 0; }
+.rm-proposal > summary { list-style: revert; padding: 4px 0; color: var(--muted); }
+.rm-proposal pre { margin: 4px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 11px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); }
+/* #618: why a planned item waits, each line cut with "…", the full paths on hover */
+.rm-wait { max-width: 100%; min-width: 0; }
+.rm-order code { font-family: var(--mono); font-size: 11px; }
+.rm-order { display: grid; gap: 6px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.rm-order-title { font-weight: 600; font-size: 12px; }
 a.rm-title:hover { text-decoration: underline; }
 .rm-item.rm-done .rm-title, .rm-item.rm-skipped .rm-title { color: var(--muted); font-weight: 500; }
 .rm-issues-foot { font-size: 12px; font-weight: 600; }

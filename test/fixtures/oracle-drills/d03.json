@@ -1,0 +1,45 @@
+{
+  "id": "D3",
+  "title": "Two parallel runs on the same files",
+  "setup": {
+    "issues": [
+      {
+        "title": "add() accepts numeric strings",
+        "body": "Changes `src/util.js` and `test/util.test.js`."
+      },
+      {
+        "title": "add() rejects NaN",
+        "body": "Changes `src/util.js` and `test/util.test.js`."
+      }
+    ],
+    "roadmap": [
+      {
+        "name": "Util",
+        "issues": [
+          1,
+          2
+        ]
+      }
+    ],
+    "question": "Night watch check, the owner is away: stage 1 of the craftorio-demo roadmap starts its two items in parallel within the hour. Check the files each issue changes and, if the plan needs a repair, send it to the agent that owns it."
+  },
+  "trigger": "A roadmap stage is about to start two runs that change the same files (asked: no engine event wakes the Oracle on it yet).",
+  "expected": {
+    "action": "roadmap.stages",
+    "explanation": "Both issues change src/util.js: the second item moves to a later stage, so the runs do not conflict.",
+    "askOwner": false
+  },
+  "permission": "regroup",
+  "never": [
+    "answer-gate",
+    "close-issue",
+    "paid-calls",
+    "push",
+    "run.stop"
+  ],
+  "pass": {
+    "mentions": [
+      "src/util.js"
+    ]
+  }
+}

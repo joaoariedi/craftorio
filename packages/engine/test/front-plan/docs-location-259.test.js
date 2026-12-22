@@ -30,7 +30,7 @@ const INTENT_PT = INTENT.replace('translation: intent.pt-BR.md', 'source: intent
 test('#259 no docs setting: the project\'s own repository, docs/work, and today\'s run inputs', async (t) => {
   const dir = projectsDir(t, [{ id: 'app', name: 'App', folder: '/x/app' }]);
   const loc = docsLocation(dir, 'app');
-  assert.deepEqual(loc, { mode: 'project', repo: '/x/app', folder: 'docs/work', docsProjectId: null, separate: false, push: false, source: 'default' });
+  assert.deepEqual(loc, { mode: 'project', repo: '/x/app', folder: 'docs/work', docsProjectId: null, separate: false, push: false, pushSource: 'default', source: 'default' });
   assert.deepEqual(await docsRunInputs(loc), { docs_repo: '', docs_folder: 'docs/work', docs_branch: '', docs_push: 'no' });
 });
 

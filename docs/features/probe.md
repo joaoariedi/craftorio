@@ -26,3 +26,24 @@ Code & Build (#598). Goes the whole way on a throwaway copy, merges nothing and 
 
 A mistake is a discovery: every step goes on. The three step types are ordinary machine steps any workflow may
 use. A project trigger `{ on: config_changed, workflow: probe }` starts it again when its settings or CI files change.
+
+### Where you see it
+
+- **The offer**: right after "Activate project", over the project's page. It says what the probe does (it runs your
+  tests, in the copy), that nothing changes in your project, and the last probe's time and cost, or that they are not
+  known yet. With a remote repository, a box (off) opens a test pull request: your team may get a notice. "Leave it
+  for later" starts nothing. A new empty project is not offered it.
+- **The launch**, from the offer, the Probe screen or the Start panel: a circle goes to the live runs' indicator, which
+  pulses with the number of live runs, then the Oracle says where the run is. With reduced motion, only the number and the words.
+- **The question**: while **guard** waits, the probe's row in the live runs' panel shows it; a click opens it on the run.
+- **Understand › Probe**: the last report. One sentence, then each step (what happened, its time, the time in the queue
+  apart, what to do), what was broken before, what nobody noticed and the comparison. "Run again" starts another one, and
+  the screen says whether the `config_changed` trigger is declared and on.
+
+### What it adjusts
+
+When a real probe ends, the test and checks commands that worked replace the saved ones that differ. The screen says
+how many it adjusted and, opened, shows both commands and an **Undo**; a command you put back is not adjusted again while neither changes. It leaves alone: an empty
+command, `off`, one you changed while it ran, and everything after a simulated probe. The install and build commands
+are only shown. Saving the project's settings keeps an adjustment or an Undo made while they were open, unless you edited
+that command there. How changes land, when you publish and whether the AI merges are decisions: shown, never changed.

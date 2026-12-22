@@ -1,17 +1,6 @@
-// #513: the Run screen at 1366 px, the most common laptop width. The Events layout
-// (views/run/run.css `.run-layout-events`) gave the Sessions column its 240px minimum there, so the
-// session cards spilled into the next column (status pill, "Detail", the in / out tokens); the
-// Events table's fixed time and "View JSON" columns cut "12:51:03" to "12:51:…" and the button at
-// the right edge; and the tab row (tabs, breadcrumb, badges, actions on one line) left the run's name
-// about 68 px ("atualiza…").
-// Seams: the whole page (packages/ui-kit/test/agent-chat-page-harness.js: index.html parsed into
-// mini-dom, every page script loaded), a past run opened through openPastRun, its Events tab
-// clicked; then the rendered markup measured with no browser by packages/ui-kit/test/css-layout.js
-// (style.css and views/run/run.css cascaded onto it, a fixed width per character), as #443 does.
-// The window: 1366 px wide, the app's sidebar (style.css `.sidebar`) on the left; the Run screen's
-// grid columns are resolved here from its grid-template-columns (px, fr and minmax(px, fr) tracks),
-// and the tab row's room is shared the way flexbox does once the items that may shrink are at their
-// minimum (the row is short of room at this width, so every one of them is).
+// #513: measure the Run screen at 1366px with the real page and css-layout. Events gets
+// a full row. Check the session cards and the summary in their current tabs as well.
+// Within the header grid, only the actions share the first row with the run name.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const I18n = require('@craftorio/shared/i18n');
@@ -69,8 +58,10 @@ async function openEvents(lang = 'pt-BR') {
 function measured(page) {
   const doc = parseHtml(`<div class="app"><main class="main">${page.$('#view-run').outerHTML}</main></div>`);
   const all = elements(doc);
-  const sheet = styleSheet(SHEETS);
-  return { all, sheet, L: layoutOf(sheet) };
+  const shell = styleSheet(['style.css'], { viewport: WINDOW });
+  const width = mainWidth(shell, WINDOW);
+  const sheet = styleSheet(SHEETS, { viewport: WINDOW, container: width });
+  return { all, sheet, width, L: layoutOf(sheet) };
 }
 
 function px(v) {
@@ -94,13 +85,16 @@ const columnGap = (sheet, selector) => {
   return px(g.split(/\s+/).pop());
 };
 
-const sidebarWidth = (sheet) => {
-  const side = elements(parseHtml('<div class="app"><nav class="sidebar"></nav></div>')).find((e) => e.tag === 'nav');
-  const w = px(sheet.computed(side).width);
-  assert.ok(w, 'style.css .sidebar has a px width');
+// the width of a column of the shell; a token (`var(--area-menu-width)`) is read from style.css `:root`
+const shellWidth = (sheet, cls) => {
+  const [el] = elements(parseHtml(`<nav class="${cls}"></nav>`));
+  const { width } = sheet.computed(el);
+  const token = /^var\((--[\w-]+)\)$/.exec(width);
+  const w = px(token ? declared(sheet, ':root', token[1]) : width);
+  assert.ok(w > 0, `style.css .${cls} width should resolve to pixels at this viewport: ${width}`);
   return w;
 };
-const mainWidth = (sheet) => WINDOW - sidebarWidth(sheet);
+const mainWidth = (sheet, viewport) => viewport - shellWidth(sheet, 'nav-rail') - shellWidth(sheet, 'sidebar');
 
 // grid-template-columns resolved for `width` px: px tracks, fr tracks and minmax(<px>, <fr>) tracks
 function gridColumns(template, width, gap) {
@@ -136,29 +130,51 @@ function gridColumns(template, width, gap) {
   return out;
 }
 
-function eventsColumns(all, sheet) {
+function panelColumns(all, sheet, width) {
   const layout = all.find((e) => e.attrs.id === 'run-layout');
-  return { layout, cols: gridColumns(sheet.computed(layout).gridTemplateColumns, mainWidth(sheet), 1) };
+  return { layout, cols: gridColumns(sheet.computed(layout).gridTemplateColumns, width, 1) };
 }
 
-test('#513 at 1366 px, no element of the Events tab\'s three columns comes out wider than its column (pt-BR)', async () => {
+test('#513 at 1366 px the Events, Sessions and Summary panels fit their columns (pt-BR)', async () => {
   const page = await openEvents();
-  const { all, sheet, L } = measured(page);
-  const { layout, cols } = eventsColumns(all, sheet);
-  const panels = layout.children.filter((c) => c.tag && sheet.computed(c).display !== 'none');
-  assert.equal(panels.length, 3, 'the Events tab shows three columns');
-  const found = panels.flatMap((p, i) => L.overflows(p, cols[i]).map((x) => `column ${i + 1} (${Math.round(cols[i])}px): ${x}`));
-  assert.deepEqual(found, [], `at ${WINDOW} px the columns are ${cols.map(Math.round).join(' / ')} px; wider than their box:\n${found.join('\n')}`);
+  for (const [tab, names] of [['events', ['detail-panel']], ['activity', ['detail-panel']], ['summary', ['config']]]) {
+    if (tab !== 'events') {
+      page.$('#run-tab-' + tab).click();
+      await settle(20);
+    }
+    if (tab === 'activity') {
+      page.$('[data-activity-sessions]').click();
+      await settle(20);
+      const { all, L } = measured(page);
+      for (const [id, width] of [['sessions', 372], ['tab-detail', 744]]) {
+        const pane = all.find(e => e.attrs.id === id);
+        assert.deepEqual(L.overflows(pane, width), [], id);
+      }
+      page.$('#run-session-close').click();
+    }
+    const { all, sheet, width, L } = measured(page);
+    const { layout, cols } = panelColumns(all, sheet, width);
+    const panels = shown(sheet, layout);
+    assert.equal(cols.length, 1, tab + ' grid tracks');
+    assert.equal(panels.length, names.length, tab + ' visible panels');
+    for (const [i, panel] of panels.entries()) {
+      assert.ok(panel.classes.has(names[i]), tab + ' shows ' + names[i]);
+      const width = cols[i % cols.length];
+      const found = L.overflows(panel, width);
+      assert.deepEqual(found, [], `${tab} / ${names[i]} (${Math.round(width)}px):\n${found.join('\n')}`);
+    }
+  }
 });
 
 for (const [lang, button] of [['pt-BR', 'Ver JSON'], ['en', 'View JSON']]) {
   test(`#513 the Events table shows a row's whole time and its whole "${button}" button at 1366 px (${lang})`, async () => {
     const page = await openEvents(lang);
-    const { all, sheet, L } = measured(page);
-    const { cols } = eventsColumns(all, sheet);
+    const { all, sheet, width, L } = measured(page);
+    const { cols } = panelColumns(all, sheet, width);
     const table = all.find((e) => e.tag === 'table' && e.classes.has('run-events-table'));
     assert.ok(table, 'the Events table');
-    const tableWidth = cols[2] - 32; // .detail-panel has no padding, .tab-body.run-events 16px each side
+    assert.equal(cols.length, 1, 'the table takes the whole row');
+    const tableWidth = cols[0] - 32; // .detail-panel has no padding, .tab-body.run-events 16px each side
     // a header cell's width: css-layout never matches :nth-child, so its run.css rule is read by its selector
     const thWidth = (n) => {
       const v = declared(sheet, `.run-events-table th:nth-child(${n})`, 'width');
@@ -213,7 +229,7 @@ function maxContent(sheet, el) {
 
 test(`#513 at 1366 px the tab row leaves the run's name at least ${NAME_MIN_CHARS} characters (pt-BR, Events tab)`, async () => {
   const page = await openEvents();
-  const { all, sheet, L } = measured(page);
+  const { all, sheet, width, L } = measured(page);
   const row = all.find((e) => e.classes.has('run-tab-row'));
   const title = all.find((e) => e.attrs.id === 'run-screen-title');
   const crumb = all.find((e) => e.classes.has('run-breadcrumb'));
@@ -221,10 +237,13 @@ test(`#513 at 1366 px the tab row leaves the run's name at least ${NAME_MIN_CHAR
   assert.ok(row && title && crumb && name, 'the tab row, its title, the breadcrumb and the run\'s name');
   assert.ok(textOf(name).includes('Atualizar a tela'), `the name is the run's title: "${textOf(name)}"`);
   // the row: every item but the title keeps its content (flex: none); the title takes what is left
-  const rowItems = shown(sheet, row);
-  const rowContent = mainWidth(sheet) - (px(sheet.computed(row).padL) || 0) - (px(sheet.computed(row).padR) || 0);
+  assert.equal(sheet.computed(row).display, 'grid');
+  assert.equal(declared(sheet, '#view-run .run-tabs-line', 'grid-column'), '1 / -1');
+  assert.equal(declared(sheet, '#view-run .run-tabs-line', 'grid-row'), '-2 / -1');
+  const rowItems = shown(sheet, row).filter((item) => !item.classes.has('run-tabs-line'));
+  const rowContent = width - (px(sheet.computed(row).padL) || 0) - (px(sheet.computed(row).padR) || 0);
   const others = rowItems.filter((c) => c !== title).reduce((a, c) => a + maxContent(sheet, c), 0);
-  const titleBox = Math.max(rowContent - others - columnGap(sheet, '.run-tab-row') * (rowItems.length - 1), px(sheet.computed(title).minWidth) || 0);
+  const titleBox = Math.max(rowContent - others - columnGap(sheet, '#view-run .run-tab-row') * (rowItems.length - 1), px(sheet.computed(title).minWidth) || 0);
   // the title: the breadcrumb, then its badges and marks
   const titleItems = shown(sheet, title);
   const beside = titleItems.filter((c) => c !== crumb).reduce((a, c) => a + floorOf(L, sheet, c), 0);

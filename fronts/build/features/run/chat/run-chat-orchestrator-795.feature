@@ -41,9 +41,17 @@ Feature: The run's Chat shows the orchestrator working
     Then once it ends, the orchestrator's message for "Run suite (Unit)" shows that it passed
     And the orchestrator's message for "Run suite (Unit)" shows the tail of its log with "pass 42"
 
-  @issue-795
-  Scenario: A failed suite's orchestrator message says it failed, with the number of failing tests
+  # #697: a test that fails in the whole round, passes when rerun alone on the same commit and that the
+  # project already knows as flaky no longer stops the run: the run goes on and its screen names the
+  # flaky test it met. The suite's second round is the simulation's new mock result `flaky`
+  # (test/simulated-flaky.test.js, known flaky, met 3 times earlier this week), see
+  # fronts/build/features/steps/run-chat-orchestrator.steps.js. A flaky test that fails alone too stays
+  # a real failure: an engine unit test, no walk of its own here.
+  @issue-795 @issue-697
+  Scenario: A failed suite's orchestrator message says it failed, with the number of failing tests, and a known flaky test met next does not stop the run
     Given the app is open
-    When I start a simulated Feature run with the task "Add a /health endpoint" whose "Run suite (Unit)" fails once
+    When I start a simulated Feature run with the task "Add a /health endpoint" whose "Run suite (Unit)" fails once, then meets a known flaky test
     And I switch the run to its chat
     Then once it ends, the orchestrator's message for "Run suite (Unit)" shows that it failed with 1 failing test
+    When I open the run's "Overview" tab
+    Then the run went on past the flaky test "test/simulated-flaky.test.js", saying it "passed alone", "4th time this week"

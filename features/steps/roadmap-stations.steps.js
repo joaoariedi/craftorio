@@ -249,15 +249,18 @@ Then('the {string} station of the roadmap item {string} says {string} and not {s
 When('I open the run from the {string} station of the roadmap item {string}', async ({ e2e }, name, title) => {
   const station = await visibleStation(e2e.window, title, name);
   await station.getByRole('button', { name: new RegExp(`\\b${escapeRe(name)}\\b`) }).click();
-  await expect(e2e.window.getByTestId('run-side-column').filter({ visible: true }).first()).toBeVisible({ timeout: LOAD_TIMEOUT });
+  await expect(e2e.window.getByTestId('run-progress-row').filter({ visible: true }).first()).toBeVisible({ timeout: LOAD_TIMEOUT });
 });
 
 // the Run screen's progress row (fronts/build/views/run/run-header.js runStationsHtml): a station
-// data-testid="run-station" data-step="<group>", its round in its title ("Develop · round 2")
+// data-testid="run-station" data-step="<group>", its round in its tooltip ("Develop · round 2")
 Then('the Run screen\'s {string} station says {string} and not {string}', async ({ e2e }, name, yes, no) => {
   const station = e2e.window.locator(`[data-testid="run-station"][data-step="${name}"]`).filter({ visible: true });
   await expect(station, `the Run screen's "${name}" station`).toHaveCount(1, { timeout: LOAD_TIMEOUT });
   await expect(station).toHaveAttribute('data-state', 'running');
-  await expect(station).toHaveAttribute('title', new RegExp(`${escapeRe(yes)}$`, 'i'));
-  await expect(station).not.toHaveAttribute('title', new RegExp(escapeRe(no), 'i'));
+  await station.hover();
+  const tip = station.getByRole('tooltip');
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText(new RegExp(escapeRe(yes) + '$', 'i'));
+  await expect(tip).not.toContainText(new RegExp(escapeRe(no), 'i'));
 });

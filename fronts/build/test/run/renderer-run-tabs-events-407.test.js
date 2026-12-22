@@ -1,9 +1,9 @@
 // #407 acceptance tests (written before the code): the Run screen (fronts/build/views/run/run.js,
 // run-header.js) with ONE tab row, a way back to the Runs list, the Events as a table, and the
 // "Saved to issue" date in the interface language.
-// - One tab row: a single role="tablist" on the Run screen whose tabs read Summary, Artifacts,
-//   Sessions, Events, Chat, 3D; every role="tab" has aria-controls naming an element with
-//   role="tabpanel"; a run still opens on Artifacts (the only selected tab, its panel shown).
+// - One tab row: a single role="tablist" on the Run screen whose tabs read Overview, Activity, Deliveries and comparison,
+//   Diagnostics, 3D; every role="tab" has aria-controls naming an element with
+//   role="tabpanel"; a run still opens on Overview (the only selected tab, its panel shown).
 // - Way back: a breadcrumb "Runs › …" in the header; its "Runs" opens the Runs list
 //   (Workflows › Runs: state.view 'workflows', state.workflowsTab 'runs').
 // - Events as a table: one table row per event (time, translated type label with the raw code in a
@@ -21,7 +21,7 @@
 //   [data-testid="run-events-chip"]  each type filter chip (a button), text "Steps" / "Sessions" / "Logs" / "Actions" (a count may follow)
 //   [data-testid="run-events-search"] the events' search box (an <input>; filters on `input`)
 //   [data-testid="run-events-count"] the "showing N of M" text
-// The events' panel is the element the Events tab's aria-controls names. Assumptions: "Saved to
+// The events' panel is the element the Diagnostics tab's aria-controls names. Assumptions: "Saved to
 // issue" reads run.issueSaves (as engine runs:readRun returns it), seeded here on the opened run;
 // a row's "View JSON" button reads "View JSON" in English. pt-BR is applied the way Settings does
 // (InterfaceLanguage.apply) once the run is open.
@@ -73,7 +73,7 @@ async function openRun(lang = 'en', byRun = {}) {
   const view = page.$('#view-run');
   assert.equal(view === null, false, 'the Run screen (#view-run) is on the page');
   assert.equal(page.run('state.view'), 'run', 'openPastRun shows the Run screen');
-  assert.equal(page.run('state.events.length'), EVENTS.length, 'the run\'s events were replayed');
+  assert.equal(page.run('state.events.length'), all[RUN_ID].length, 'the run\'s events were replayed');
   return page;
 }
 
@@ -96,16 +96,16 @@ function isHidden(el) {
   return false;
 }
 
-/** Clicks the Events tab and returns the panel its aria-controls names. */
+/** Clicks the Diagnostics tab and returns the panel its aria-controls names. */
 async function openEvents(page) {
-  const tab = tabNamed(page, /^events\b/i);
-  assert.equal(tab === null, false, 'the Run screen has an Events tab');
+  const tab = tabNamed(page, /^diagnostics\b/i);
+  assert.equal(tab === null, false, 'the Run screen has an Diagnostics tab');
   tab.click();
   await settle(10);
   const id = tab.getAttribute('aria-controls');
-  assert.equal(typeof id === 'string' && id.length > 0, true, 'the Events tab has aria-controls');
+  assert.equal(typeof id === 'string' && id.length > 0, true, 'the Diagnostics tab has aria-controls');
   const panel = page.document.getElementById(id);
-  assert.equal(panel === null, false, `#${id} (the Events tab's panel) exists`);
+  assert.equal(panel === null, false, `#${id} (the Diagnostics tab's panel) exists`);
   return panel;
 }
 
@@ -116,11 +116,11 @@ const countText = (panel) => flat(panel.querySelector('[data-testid="run-events-
 
 // ---- one tab row ------------------------------------------------------------------------------------
 
-test('#407 one tab row: the Run screen has exactly one role="tablist", with Summary, Artifacts, Sessions, Events, Chat and 3D', { timeout: 60000 }, async () => {
+test('#407 one tab row: the Run screen has exactly one role="tablist", with Overview, Activity, Deliveries and comparison, Events and 3D', { timeout: 60000 }, async () => {
   const page = await openRun('en');
   assert.equal(tablists(page).length, 1, 'one tablist on the Run screen');
   const names = tablists(page)[0].querySelectorAll('[role="tab"]').map((t) => flat(t).toLowerCase());
-  for (const want of ['summary', 'artifacts', 'sessions', 'events', 'chat', '3d']) {
+  for (const want of ['overview', 'activity', 'deliveries and comparison', 'diagnostics', '3d']) {
     assert.equal(names.some((n) => n === want || n.startsWith(`${want} `)), true, `a tab reads "${want}" (tabs: ${names.join(' | ')})`);
   }
 });
@@ -128,7 +128,7 @@ test('#407 one tab row: the Run screen has exactly one role="tablist", with Summ
 test('#407 one tab row: every role="tab" has aria-controls naming an element with role="tabpanel"', { timeout: 60000 }, async () => {
   const page = await openRun('en');
   const all = tabs(page);
-  assert.equal(all.length >= 6, true, `six tabs or more (found ${all.length})`);
+  assert.equal(all.length, 6, `six tabs (found ${all.length})`);
   const broken = all.filter((t) => {
     const id = t.getAttribute('aria-controls');
     const panel = id ? page.document.getElementById(id) : null;
@@ -137,14 +137,23 @@ test('#407 one tab row: every role="tab" has aria-controls naming an element wit
   assert.deepEqual(broken, [], 'tabs without a role="tabpanel" behind their aria-controls');
 });
 
-test('#407 one tab row: a run opens on Artifacts, the only selected tab, its panel shown', { timeout: 60000 }, async () => {
+test('#407 one tab row: a run opens on Overview, the only selected tab, its panel shown', { timeout: 60000 }, async () => {
   const page = await openRun('en');
   const selected = tabs(page).filter((t) => t.getAttribute('aria-selected') === 'true').map((t) => flat(t).toLowerCase().replace(/\s*\d+$/, ''));
-  assert.deepEqual(selected, ['artifacts']);
-  const tab = tabNamed(page, /^artifacts\b/i);
+  assert.deepEqual(selected, ['overview']);
+  const tab = tabNamed(page, /^overview\b/i);
   const panel = panelOf(page, tab);
-  assert.equal(panel === null, false, 'the Artifacts tab names its panel (aria-controls)');
-  assert.equal(isHidden(panel), false, 'the Artifacts panel shows');
+  assert.equal(panel === null, false, 'the Overview tab names its panel (aria-controls)');
+  assert.equal(isHidden(panel), false, 'the Overview panel shows');
+  const activity = tabNamed(page, /^activity$/i);
+  const activityPanel = panelOf(page, activity);
+  assert.equal(isHidden(activityPanel), true);
+  panel.querySelector('[data-testid="run-overview-activity"]').click();
+  await settle(10);
+  assert.equal(activity.getAttribute('aria-selected'), 'true');
+  assert.equal(isHidden(activityPanel), false);
+  await openEvents(page);
+  assert.equal(isHidden(activityPanel), true);
 });
 
 // ---- way back ---------------------------------------------------------------------------------------
@@ -235,22 +244,24 @@ test('#407 pt-BR: the "Saved to issue" date follows the interface language (dd/m
   assert.doesNotMatch(text, /\b3\/4\/2026\b|\b[AP]M\b/, text);
 });
 
-test('#407 pt-BR: the single tab row has six tabs, none of them in English (Summary, Artifacts, Sessions, Events)', { timeout: 60000 }, async () => {
+test('#407 pt-BR: the single tab row has six tabs, none of them in English (Overview, Activity, Deliveries and comparison, Events)', { timeout: 60000 }, async () => {
   const page = await openRun('pt-BR');
   assert.equal(tablists(page).length, 1, 'one tablist on the Run screen');
   const names = tablists(page)[0].querySelectorAll('[role="tab"]').map((t) => flat(t).replace(/\s*\d+$/, ''));
   assert.equal(names.length, 6, names.join(' | '));
-  assert.deepEqual(names.filter((n) => /^(summary|artifacts|sessions|events)$/i.test(n)), []);
+  assert.ok(names.some(name => /terminais/i.test(name)));
+  assert.equal(names[1], 'Atividade');
+  assert.deepEqual(names.filter((n) => /^(overview|activity|deliveries and comparison|diagnostics|artifacts|sessions|events)$/i.test(n)), []);
 });
 
 test('#407 pt-BR: the events\' chips are translated (not Steps, Sessions, Actions)', { timeout: 60000 }, async () => {
   const page = await openRun('pt-BR');
-  const tab = tabs(page).find((t) => /^eventos\b/i.test(flat(t))) || null;
-  assert.equal(tab === null, false, `an "Eventos" tab (tabs: ${tabs(page).map((t) => flat(t)).join(' | ')})`);
+  const tab = tabs(page).find((t) => /^diagnóstico\b/i.test(flat(t))) || null;
+  assert.equal(tab === null, false, `an "Diagnóstico" tab (tabs: ${tabs(page).map((t) => flat(t)).join(' | ')})`);
   tab.click();
   await settle(10);
   const panel = panelOf(page, tab);
-  assert.equal(panel === null, false, 'the Eventos tab names its panel (aria-controls)');
+  assert.equal(panel === null, false, 'the Diagnóstico tab names its panel (aria-controls)');
   const chips = panel.querySelectorAll('[data-testid="run-events-chip"]').map((c) => flat(c).replace(/\s*\d+$/, ''));
   assert.equal(chips.length >= 4, true, `four chips or more (found: ${chips.join(' | ')})`);
   assert.deepEqual(chips.filter((c) => /^(steps|sessions|actions)$/i.test(c)), []);
@@ -270,7 +281,7 @@ async function openOther(page, id) {
   assert.equal(page.run('state.view'), 'run', 'the Run screen shows the other run');
 }
 
-test('#407 events: two runs with the same number of events, the Events tab shows the rows of the run on screen', { timeout: 60000 }, async () => {
+test('#407 events: two runs with the same number of events, the Diagnostics tab shows the rows of the run on screen', { timeout: 60000 }, async () => {
   const page = await openRun('en', { [OTHER_ID]: OTHER_EVENTS });
   let panel = await openEvents(page);
   assert.equal(rowsOf(panel).some((r) => /deps-407 installed/.test(flat(r))), true, 'the first run\'s log row');
@@ -320,8 +331,8 @@ test('#407 pt-BR: session.opened, session.closed, session.message_sent and sessi
   const enLabels = typeLabels(await openEvents(en));
   const pt = await openRun('pt-BR', { [OTHER_ID]: SESSION_EVENTS });
   await openOther(pt, OTHER_ID);
-  const tab = tabs(pt).find((t) => /^eventos\b/i.test(flat(t))) || null;
-  assert.equal(tab === null, false, 'an "Eventos" tab');
+  const tab = tabs(pt).find((t) => /^diagnóstico\b/i.test(flat(t))) || null;
+  assert.equal(tab === null, false, 'an "Diagnóstico" tab');
   tab.click();
   await settle(10);
   const ptLabels = typeLabels(panelOf(pt, tab));
@@ -333,20 +344,138 @@ test('#407 pt-BR: session.opened, session.closed, session.message_sent and sessi
   }
 });
 
-test('#407 run chat: Summary, Sessions and Events open the Run screen on that tab', { timeout: 60000 }, async () => {
-  for (const name of ['summary', 'sessions', 'events']) {
-    const page = await openRun('en');
-    page.run('openRunChat({ runId: __runId, workflow: \'feature\' })');
+test('#407 the archived conversation and its sibling tabs stay on the same run', { timeout: 60000 }, async () => {
+  const page = await openRun('en');
+  for (const name of ['activity', 'deliveries and comparison', 'diagnostics', 'activity', 'overview']) {
+    const tab = tabNamed(page, new RegExp(`^${name}\\b`, 'i'));
+    tab.click();
     await settle(20);
-    assert.equal(page.run('state.view'), 'runchat', 'the run chat shows');
-    const chatTab = page.$('#view-runchat').querySelectorAll('[role="tab"]').find((t) => new RegExp(`^${name}\\b`, 'i').test(flat(t))) || null;
-    assert.equal(chatTab === null, false, `the run chat's "${name}" tab`);
-    chatTab.click();
-    await settle(20);
-    assert.equal(page.run('state.view'), 'run', `"${name}" opens the Run screen`);
-    const selected = tabs(page).filter((t) => t.getAttribute('aria-selected') === 'true').map((t) => flat(t).toLowerCase().replace(/\s*\d+$/, ''));
-    assert.deepEqual(selected, [name], `the Run screen opens on "${name}"`);
-    const panel = panelOf(page, tabNamed(page, new RegExp(`^${name}\\b`, 'i')));
-    assert.equal(panel !== null && !isHidden(panel), true, `the "${name}" panel shows`);
+    assert.equal(page.run('state.view'), 'run');
+    assert.equal(page.run('state.runId'), RUN_ID);
+    assert.equal(page.run('selectedView().past'), true);
+    const selected = tabs(page).filter((t) => t.getAttribute('aria-selected') === 'true');
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0], tab);
+    assert.equal(isHidden(panelOf(page, tab)), false);
   }
+});
+
+test('Overview follows visit outcomes and only shows a merge when it was recorded', { timeout: 60000 }, async () => {
+  const page = await openRun('en', { [RUN_ID]: [
+    EVENTS[0],
+    ev(2, 'step.started', { step_id: 'develop', visit: 1, step_type: 'check' }),
+    ev(3, 'step.finished', { step_id: 'develop', visit: 1, output: { status: 'skipped' }, duration_ms: 800 }),
+    ev(4, 'step.started', { step_id: 'develop', visit: 2, step_type: 'suite' }),
+    ev(5, 'step.finished', { step_id: 'develop', visit: 2, output: { kind: 'suite', passed: 21, failed: 0 }, duration_ms: 900 }),
+    ev(6, 'worktree.merged', { commit: 'ab345678901234567890' }),
+    ev(7, 'workflow.finished', { status: 'success' }),
+  ] });
+  const panel = page.$('#run-overview');
+  assert.match(flat(panel), /ab3456789/);
+  assert.match(flat(panel), /21 passed/);
+  assert.match(flat(panel.querySelector('[data-overview="0"]')), /Skipped/);
+  assert.match(flat(panel.querySelector('[data-overview="1"]')), /Succeeded/);
+  assert.equal(page.run('selectedView().trail.steps[0].status'), 'done', 'the shared trail stays intact');
+});
+
+test('Overview reports failed checks, retries and hung suites without an error field', { timeout: 60000 }, async () => {
+  const page = await openRun('en', { [RUN_ID]: [
+    EVENTS[0],
+    ev(2, 'step.started', { step_id: 'develop', visit: 1, step_type: 'check' }),
+    ev(3, 'step.finished', { step_id: 'develop', visit: 1, output: { status: 'fail' }, duration_ms: 800 }),
+    ev(4, 'step.started', { step_id: 'develop', visit: 2, step_type: 'check' }),
+    ev(5, 'step.finished', { step_id: 'develop', visit: 2, output: { status: 'pass' }, duration_ms: 900 }),
+    ev(6, 'step.started', { step_id: 'review', visit: 1, step_type: 'suite' }),
+    ev(7, 'step.finished', { step_id: 'review', visit: 1, output: { kind: 'suite', status: 'hang' }, duration_ms: 900 }),
+    ev(8, 'workflow.finished', { status: 'failed' }),
+  ] });
+  const panel = page.$('#run-overview');
+  assert.match(flat(panel.querySelector('[data-overview="0"]')), /Failed/);
+  assert.match(flat(panel.querySelector('[data-overview="1"]')), /Succeeded/);
+  assert.match(flat(panel.querySelector('[data-overview="2"]')), /Failed/);
+  assert.match(flat(panel), /ran again/);
+  panel.querySelector('[data-overview="1"]').focus();
+  page.run("selectedView().trail.steps.push({step:'publish',visit:1,status:'running'});RunOverview.render(selectedView())");
+  assert.equal(page.run('document.activeElement.dataset.overview'), '1');
+});
+
+test('Overview maps machine outcomes like the run chat without interpreting agent decisions as checks', { timeout: 60000 }, async () => {
+  const visits = [['test_ids', 'missing'], ['secret_scan', 'error'], ['suite', 'unexpected'], ['agent', 'revise']];
+  const page = await openRun('en', { [RUN_ID]: [EVENTS[0], ...visits.flatMap(([step, status], i) => [
+    ev(2 + 2 * i, 'step.started', { step_id: step, step_type: step }),
+    ev(3 + 2 * i, 'step.finished', { step_id: step, output: { kind: step, status }, duration_ms: 800 }),
+  ])] });
+  const panel = page.$('#run-overview');
+  visits.forEach(([step], i) => {
+    assert.match(flat(panel.querySelector('[data-overview="' + i + '"]')), step === 'agent' ? /Succeeded/ : /Failed/, step);
+  });
+});
+
+// #822: a step that ended without an error but routed on a failure: the badge follows its result, not the step's status
+for (const [step, field, results] of [
+  ['ci', 'ci_status', [['failed', /Failed/], ['pending', /Waiting|Pending/], ['success', /Succeeded/]]],
+  ['review', 'verdict', [['changes_requested', /Sent back|Changes requested/i], ['approved', /Succeeded/]]],
+]) {
+  test(`#822 Recent activity: each ${step} visit's badge follows its ${field}`, { timeout: 60000 }, async () => {
+    const page = await openRun('en', { [RUN_ID]: [EVENTS[0], ...results.flatMap(([result], i) => [
+      ev(2 + 2 * i, 'step.started', { step_id: step, visit: i + 1, step_type: 'agent' }),
+      ev(3 + 2 * i, 'step.finished', { step_id: step, visit: i + 1, output: { [field]: result }, duration_ms: 800 }),
+    ])] });
+    const badges = results.map((_, i) => flat(page.$('#run-overview').querySelector(`[data-overview="${i}"] [data-testid="status-label"]`)));
+    results.forEach(([result, label], i) => assert.match(badges[i], label, `visit ${i + 1} (${result}) of: ${badges.join(' | ')}`));
+  });
+}
+
+// #822: every answer the bundled workflows' reviews give when they send the change back, and a CI that never ran
+for (const [name, type, output, label] of [
+  ['feature.yaml, the reviewer', 'agent', { results: { reviewer: { verdict: 'changes_requested' }, ui_reviewer: { verdict: 'approved' } } }, 'Sent back'],
+  ['feature.yaml, the second reviewer', 'agent', { results: { reviewer: { verdict: 'approved' }, second_reviewer: { verdict: 'changes_requested' } } }, 'Sent back'],
+  ['feature.yaml, all approved', 'agent', { results: { reviewer: { verdict: 'approved' }, second_reviewer: { verdict: 'approved' } } }, 'Succeeded'],
+  ['fix.yaml, not approved', 'agent', { approved: false, findings: ['a.js:1: wrong'] }, 'Sent back'],
+  ['fix.yaml, approved', 'agent', { approved: true, findings: [] }, 'Succeeded'],
+  ['a human gate that was rejected', 'human_approval', { approved: false }, 'Succeeded'],
+  ['a CI that did not run', 'agent', { ci_status: 'untested' }, 'Not run'],
+]) {
+  test(`#822 Recent activity and Diagnostics: ${name} reads "${label}"`, { timeout: 60000 }, async () => {
+    const page = await openRun('en', { [RUN_ID]: [
+      EVENTS[0],
+      ev(2, 'step.started', { step_id: 'code_review', visit: 1, step_type: type }),
+      ev(3, 'step.finished', { step_id: 'code_review', visit: 1, output, duration_ms: 800 }),
+    ] });
+    assert.equal(flat(page.$('#run-overview').querySelector('[data-overview="0"] [data-testid="status-label"]')), label);
+    tabNamed(page, /^diagnostics\b/i).click();
+    await settle(20);
+    assert.equal(flat(page.$('#run-diagnostics').querySelector('[data-rd-step="0"] [data-testid="status-label"]')), label);
+  });
+}
+
+test('Merged PR fills one shared receipt with its recorded details and opens Deliveries', { timeout: 60000 }, async () => {
+  const page = await openRun('en', { [RUN_ID]: [
+    EVENTS[0],
+    ev(2, 'step.finished', { step_id: 'develop', output: { files_changed: ['a.js', 'b.js'] } }),
+    ev(3, 'pr.monitor', { state: 'merged', number: 734, url: 'https://github.com/acme/app/pull/734' }),
+    ev(4, 'step.finished', { step_id: 'pr_monitor', output: { commit: 'ab34567890123456' } }),
+    ev(5, 'workflow.finished', { status: 'success' }),
+  ] });
+  const monitor = page.$('#run-pr-monitor');
+  assert.match(flat(monitor), /#734/);
+  assert.match(flat(monitor), /ab3456789/);
+  const links = monitor.querySelectorAll('[data-pr-open]');
+  assert.equal(links.length, 1);
+  assert.match(flat(links[0]), /#734/);
+  assert.equal(links[0].dataset.prOpen, 'https://github.com/acme/app/pull/734');
+  monitor.querySelector('.rb-trigger').click();
+  assert.equal(monitor.querySelector('.rb-expanded').hidden, false);
+  assert.ok(monitor.querySelector('.pr-open-link'));
+  assert.equal(flat(page.$('#run-overview .ro-result')), '');
+  for (const name of ['activity', 'deliveries and comparison', 'diagnostics']) {
+    tabNamed(page, new RegExp('^' + name, 'i')).click();
+    await settle(20);
+    assert.equal(monitor.querySelectorAll('.ro-receipt').length, 1);
+    assert.match(flat(monitor), /ab3456789/);
+    assert.ok(monitor.querySelector('[data-overview="artifacts"]'));
+  }
+  monitor.querySelector('[data-overview="artifacts"]').click();
+  await settle(20);
+  assert.equal(page.run('state.tab'), 'artifacts');
 });

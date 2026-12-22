@@ -12,14 +12,53 @@ function tmp(t) {
   return path.join(dir, 'agents');
 }
 
-// A copy of the bundled workflows, so a test can add/break a file without touching workflows/.
+// A small workflows folder written here (#661: not a copy of the bundled ones, whose agents change with the product),
+// so a test can add or break a file. The writer is picked at the start (templated provider and model), writer_2 is fixed.
+const FIXTURE_WORKFLOWS = {
+  'issue.yaml': `apiVersion: craftorio/v1
+kind: Workflow
+metadata:
+  name: issue
+agents:
+  code_analyzer: { provider: claude, model: claude-sonnet-5-5, session: ephemeral }
+  issue_writer: { provider: claude, model: claude-sonnet-5-5, session: ephemeral }
+steps:
+  - id: write
+    agent: issue_writer
+    prompt: "write the issue"
+`,
+  'write-doc.yaml': `apiVersion: craftorio/v1
+kind: Workflow
+metadata:
+  name: write-doc
+inputs:
+  writer_provider: { type: string, default: claude }
+  writer_model: { type: string, default: claude-opus-5-5 }
+providers:
+  claude:
+    type: claude-code
+    command: claude
+    args: ["-p", "--model", "{{ model }}"]
+agents:
+  writer:
+    provider: "{{ inputs.writer_provider }}"
+    model: "{{ inputs.writer_model }}"
+    session: persistent
+  writer_2:
+    provider: claude
+    model: claude-sonnet-5-5
+    session: ephemeral
+  reviewer: { provider: claude, model: claude-sonnet-5-5, session: ephemeral }
+steps:
+  - id: write
+    agent: writer
+    prompt: "write"
+`,
+};
 function tmpWorkflows(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workflows-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const src = path.join(__dirname, '..', '..', '..', '..', 'workflows');
-  for (const f of fs.readdirSync(src).filter((x) => /\.ya?ml$/i.test(x))) {
-    fs.copyFileSync(path.join(src, f), path.join(dir, f));
-  }
+  for (const [name, text] of Object.entries(FIXTURE_WORKFLOWS)) fs.writeFileSync(path.join(dir, name), text);
   return dir;
 }
 
@@ -206,113 +245,12 @@ test('listAgents(dir, { workflowsDir }) lists every agent of every workflow afte
   assert.equal(list[1].id, 'product-owner');
   assert.equal(list[2].id, 'oracle');
 
-  const workflowIds = list.slice(3).map((x) => x.id);
-  // #648: ai-arena, writer-reviewer and issue-tracker are aliases now (write-doc, issue)
-  assert.deepEqual(workflowIds, [
-    'workflow:analyze-project.yaml:cartographer',
-    'workflow:analyze-project.yaml:analyst',
-    'workflow:backlog-refresh.yaml:refresher',
-    'workflow:chore.yaml:developer',
-    'workflow:chore.yaml:reviewer',
-    'workflow:chore.yaml:ci_pusher',
-    // #285: the ci workflow's developer, its read-only lint agent and its PR pusher
-    'workflow:ci.yaml:developer',
-    'workflow:ci.yaml:validator',
-    'workflow:ci.yaml:ci_pusher',
-    'workflow:deps.yaml:developer',
-    'workflow:deps.yaml:builder',
-    'workflow:deps.yaml:ci_pusher',
-    'workflow:feature.yaml:developer',
-    'workflow:feature.yaml:reviewer',
-    'workflow:feature.yaml:second_reviewer',
-    'workflow:feature.yaml:ci_pusher',
-    'workflow:feature.yaml:ui_reviewer',
-    'workflow:feature.yaml:test_writer',
-    'workflow:feature.yaml:mapper',
-    'workflow:feature.yaml:builder',
-    'workflow:feature.yaml:verifier',
-    'workflow:feature.yaml:evidence',
-    'workflow:feature.yaml:healer',
-    'workflow:fix.yaml:developer',
-    'workflow:fix.yaml:reviewer',
-    'workflow:fix.yaml:verifier',
-    'workflow:fix.yaml:ci_pusher',
-    'workflow:issue.yaml:code_analyzer',
-    'workflow:issue.yaml:issue_writer',
-    'workflow:issue.yaml:issue_filer',
-    // #625: the mockups' designer (a new screen) and the visual kit's mapper
-    'workflow:mockup-generate.yaml:designer',
-    // #837: the export of the mockups to the repository by PR
-    'workflow:mockups-export.yaml:developer',
-    'workflow:mockups-export.yaml:ci_pusher',
-    // #281: the perf workflow
-    'workflow:perf.yaml:test_writer',
-    'workflow:perf.yaml:developer',
-    'workflow:perf.yaml:reviewer',
-    'workflow:perf.yaml:builder',
-    'workflow:perf.yaml:ci_pusher',
-    // #421: the review of a PR a person opened: the code reviewer and the UI Reviewer
-    'workflow:pr-review.yaml:reviewer',
-    'workflow:pr-review.yaml:ui_reviewer',
-    // #598: the probe's unblocker (a short turn when a step is stuck), its harmless change and its pull request
-    'workflow:probe.yaml:unblocker',
-    'workflow:probe.yaml:developer',
-    'workflow:probe.yaml:ci_pusher',
-    'workflow:refactor.yaml:test_writer',
-    'workflow:refactor.yaml:developer',
-    'workflow:refactor.yaml:reviewer',
-    'workflow:refactor.yaml:builder',
-    // #130: Remote / Fork + PR end through pr-pipeline, whose ci step needs a ci_pusher
-    'workflow:refactor.yaml:ci_pusher',
-    'workflow:release.yaml:developer',
-    'workflow:release.yaml:reviewer',
-    // #224: the release notes' summary line and pt-BR translation (a real run's notes step)
-    'workflow:release.yaml:notes_writer',
-    'workflow:release.yaml:ci_pusher',
-    'workflow:retrospective.yaml:retro',
-    // #287: the revert workflow
-    'workflow:revert.yaml:reverter',
-    'workflow:revert.yaml:developer',
-    'workflow:revert.yaml:tester',
-    'workflow:revert.yaml:issue_keeper',
-    'workflow:revert.yaml:ci_pusher',
-    // #702: sdlc-record is one record_docs machine step (no agent); sdlc-test has its own agents
-    'workflow:sdlc-release.yaml:recorder',
-    'workflow:sdlc-test.yaml:ui_reviewer',
-    'workflow:sdlc-test.yaml:summarizer',
-    'workflow:sdlc-test.yaml:issue_filer',
-    'workflow:security.yaml:dependency_fixer',
-    'workflow:security.yaml:code_fixer',
-    'workflow:security.yaml:reviewer',
-    'workflow:security.yaml:ci_pusher',
-    'workflow:sync-fork.yaml:developer',
-    'workflow:sync-fork.yaml:ci_pusher',
-    'workflow:test-backfill.yaml:test_writer',
-    'workflow:test-backfill.yaml:developer',
-    'workflow:test.yaml:test_writer',
-    'workflow:test.yaml:issue_filer',
-    'workflow:ui-kit-map.yaml:kit_mapper',
-    'workflow:write-doc.yaml:writer',
-    'workflow:write-doc.yaml:writer_2',
-    'workflow:write-doc.yaml:writer_3',
-    'workflow:write-doc.yaml:writer_4',
-    'workflow:write-doc.yaml:writer_5',
-    'workflow:write-doc.yaml:reviewer',
-    'workflow:write-doc.yaml:issue_filer',
-  ]);
-
-  const testWriter = list.find((x) => x.id === 'workflow:feature.yaml:test_writer');
-  assert.equal(testWriter.key, 'test_writer');
-  assert.equal(testWriter.name, 'Test writer');
-  assert.deepEqual(testWriter.workflow, { file: 'feature.yaml', name: 'feature' });
-  assert.equal(testWriter.readOnly, true);
-  assert.equal(testWriter.session, 'persistent');
-  assert.ok(testWriter.skills.includes('unit-test-writer'), 'the templated skill name resolves to its family');
-  assert.ok(testWriter.steps.includes('test'), 'the step that runs it is listed');
-
-  // the fan-out step of write-doc's Arena mode (`agents: [writer, writer_2, ...]`) lists each writer
-  const writer2 = list.find((x) => x.id === 'workflow:write-doc.yaml:writer_2');
-  assert.ok(writer2.steps.includes('compete'));
+  // the list is built from the folder: every agent of every file, files by name, agents in the file's order (#661)
+  const yaml = require('js-yaml');
+  const expected = fs.readdirSync(workflowsDir).filter((x) => /\.ya?ml$/i.test(x)).sort()
+    .flatMap((file) => Object.keys(yaml.load(fs.readFileSync(path.join(workflowsDir, file), 'utf8')).agents || {}).map((id) => `workflow:${file}:${id}`));
+  assert.ok(expected.length > 0);
+  assert.deepEqual(list.slice(3).map((x) => x.id), expected);
 });
 
 // #203 regression (34a48ee): a skill wrapped in a Liquid condition (`{% if inputs.unit_tests ==

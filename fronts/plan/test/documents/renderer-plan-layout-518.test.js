@@ -5,9 +5,7 @@
 //   writer.", so the empty state showed twice. It shows once.
 // - Mockups with no kit: "Generate the project's UI kit" and "Draw a draft without a kit" are a .btn holding an
 //   icon and a label; without .btn-icon (style.css: inline-flex with a 6 px gap) the icon touched its label.
-// - The editor's item head (docs.css .docs-itemhead) wraps a long name above the six steps, but a short name keeps
-//   its 240 px column: the editor's visual baselines (features/__screenshots__/671-editor, 329-review, 1126 px wide)
-//   were drawn with it, and a narrower column moved the steps left (the e2e job failed on them).
+// - Documents keeps the steps on one line without reserving a second column for the title.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -63,23 +61,29 @@ function docsDecl(selector, prop) {
   const values = bodies.flatMap((b) => b.split(';').map((d) => d.split(':')).filter(([p]) => p.trim() === prop).map(([, ...v]) => v.join(':').trim()));
   return values.at(-1) ?? '';
 }
-// a length of these rules in px: "240px", "0", "min(240px, 100%)" in a `width` px wide box
-function lengthPx(value, width) {
-  const min = /^min\((.+),(.+)\)$/.exec(value);
-  if (min) return Math.min(lengthPx(min[1].trim(), width), lengthPx(min[2].trim(), width));
-  const pct = /^(\d+(?:\.\d+)?)%$/.exec(value);
-  if (pct) return (Number(pct[1]) / 100) * width;
-  const n = /^(\d+(?:\.\d+)?)(px)?$/.exec(value);
-  return n ? Number(n[1]) : 0;
-}
+test('#753 the active approval toast stays to the left of the document header and writer', () => {
+  const toast = 'body:has(#view-docs:not(.hidden) #docs-editor-area:not(.hidden) #docs-writer-drawer:not([hidden])) .toast';
+  assert.equal(docsDecl(toast, 'bottom'), 'auto');
+  assert.equal(docsDecl(toast, 'left'), '12px');
+  assert.equal(docsDecl(toast, 'right'), 'auto');
+  assert.equal(docsDecl(toast, 'max-width'), 'calc(var(--rail-width) + var(--area-menu-width) - 24px)');
+  assert.equal(docsDecl(toast, 'max-height'), 'min(25dvh, 128px)');
+  assert.equal(docsDecl(toast, 'overflow'), 'auto');
+});
 
-test('#518 the editor\'s item head keeps a short name\'s 240 px column and the six steps on its line, as the baselines', () => {
-  const WIDTH = 1126; // the editor in 671-editor-linux.png and 329-review-linux.png
-  const SHORT = 'docs/work/export-runs-as-csv/'.length * 7; // the baselines' item: its folder is the name's widest line
-  const name = Math.max(SHORT, lengthPx(docsDecl('.docs-itemhead-name', 'min-width'), WIDTH));
-  const gaps = docsDecl('.docs-itemhead', 'gap').split(/\s+/);
-  const columnGap = lengthPx(gaps.at(-1), WIDTH);
-  const stepsBasis = lengthPx(docsDecl('.docs-stepper', 'flex').split(/\s+/)[2] || '0', WIDTH);
-  assert.equal(name, 240, `a short name's column is ${name}px, not the 240 px the baselines were drawn with: the steps move`);
-  assert.ok(name + columnGap + stepsBasis <= WIDTH, `the name (${name}), the gap (${columnGap}) and the steps (${stepsBasis}) pass the ${WIDTH}px editor: the steps wrap below the name`);
+test('#518 the document title appears once and the steps stay on one scrollable line', async () => {
+  const app = await appOn('docs', {
+    listDocItems: async () => [{ ...ITEMS[0], title: 'Export runs as CSV' }],
+    readDoc: async () => SPEC_DOC,
+    listDocChanges: async () => ({ changes: [], unreviewed: [], base: 'abc123' }),
+  });
+  await app.run("DocsActions.openDoc('write-doc', 'spec')");
+  const head = app.el('#docs-editor-head').innerHTML;
+  assert.equal(count(text(head), 'Export runs as CSV'), 1);
+  assert.doesNotMatch(head, /docs-itemhead|docs-title-prefix/);
+  assert.match(head, /data-testid="doc-stepper"/);
+  assert.equal(docsDecl('.docs-stepper', 'display'), 'flex');
+  assert.equal(docsDecl('.docs-stepper', 'flex-wrap') || 'nowrap', 'nowrap');
+  assert.equal(docsDecl('.docs-stepper', 'justify-content'), 'safe center');
+  assert.equal(docsDecl('.docs-stepper', 'overflow-x'), 'auto');
 });

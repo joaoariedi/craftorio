@@ -21,6 +21,9 @@ const FLAKY_HISTORY = 100;
 const slug = (s) => path.basename(String(s || '')).replace(/[^\w.-]+/g, '-');
 const storeDir = (ws) => path.join(ws, 'backlog', 'base-health');
 const storeFile = (ws, projectId) => path.join(storeDir(ws), `${slug(projectId)}.json`);
+// #697: the project's known flaky tests (engine/flaky-tests.js reads and writes it)
+/** @param {string} ws @param {string} projectId */
+const flakyListPath = (ws, projectId) => path.join(ws, 'backlog', 'flaky-tests', `${slug(projectId)}.json`);
 const keyOf = (f) => `${f.file || ''}\n${f.test || ''}`;
 
 function readStore(ws, projectId) {
@@ -128,6 +131,7 @@ module.exports = {
   addFlaky,
   addSightings,
   confirmedFailures,
+  flakyListPath,
   HISTORY,
   knownFailures,
   readStore,

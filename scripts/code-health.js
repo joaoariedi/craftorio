@@ -113,10 +113,8 @@ const COMPLEXITY_EXCEPTIONS = {
   'fronts/ai/views/oracle/oracle.js:messageHtml': 38,
   'fronts/ai/views/oracle/oracle.js:render': 36,
   'fronts/build/views/run/run.js:renderChainBanner': 53,
-  'fronts/build/views/runchat/runchat.js:gateHtml': 38,
   'fronts/build/views/workflows/builder.js:renderPanel': 41,
   'fronts/build/views/workflows/workflows.js:workflowCard': 34,
-  'packages/ui-kit/workflow-inputs.js:applyHints': 27,
   'packages/engine/service/areas/live-roadmap.js:refill': 35,
   'packages/engine/service/areas/runs.js:startWorkflowRun': 41,
   'packages/shared/json-schema.js:validateSchema': 39,
@@ -139,9 +137,8 @@ const DUPLICATION_BASELINE = {
   'fronts/plan/views/duo/duo.js': 2,
   'packages/engine/service/areas/chain.js': 1,
   'packages/engine/service/areas/insights.js': 1,
-  'packages/engine/service/areas/live-roadmap.js': 2,
+  'packages/engine/service/areas/live-roadmap.js': 1,
   'packages/engine/service/channels/nightwatch.js': 1,
-  'packages/engine/service/channels/product-owner.js': 1,
 };
 
 // ---------- the metric ----------

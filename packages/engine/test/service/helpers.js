@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { openStore } = require('../../domains/workspace/store');
 const { setupWorkspace } = require('../../domains/workspace/workspace');
 const { createService } = require('../../service');
 
@@ -157,6 +158,13 @@ async function removeHeldDir(dir) {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
+}
+
+// #1033: a run's folder with its memory guard events ({ type, ts }) in the workspace's index, as the engine records them
+function recordGuardEvents(service, runId, events) {
+  fs.mkdirSync(path.join(service.workspace().runs, runId), { recursive: true });
+  const store = openStore(service.workspace());
+  try { for (const e of events) store.putGuardEvent(runId, e); } finally { store.close(); }
 }
 
 async function until(fn) { for (let i = 0; i < 200 && !fn(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(fn()); }
@@ -316,6 +324,7 @@ module.exports = {
   watchRuns,
   gitRepo,
   openGateFixture,
+  recordGuardEvents,
   resolveAndWait,
   roadmapIssue,
   roadmapProject,

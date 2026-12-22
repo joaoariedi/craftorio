@@ -26,18 +26,14 @@ Unset: leave the runner's default.
   runs it after your step (never run it yourself then); only without a suite step, use it for the full run.
 - Package manager from the lockfile: `package-lock.json` → npm, `pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn.
 - No framework yet: plain Node → `node:test` + `node:assert/strict`; Vite/TS front end → Vitest.
-- Where a new test file goes: the project's placement doc first (this orchestrator:
-  `docs/agents/testing/running-and-placement.md`). Here a front test goes in its module's folder,
-  `fronts/<front>/test/<suite>/` (`<suite>` from the module `<front>/<suite>` of `fronts/modules.json`
-  it mainly tests), never at the root of `fronts/<front>/test/`: `npm run check` refuses it (#506).
+- Where a new test file goes: the project's placement doc first (its agent instructions name it),
+  else next to the tests of the same module.
 - Always non-interactive (`vitest run`, never watch mode; set `CI=true` if needed).
 - While iterating run single files, filtered to the tests you write (`--test-name-pattern`, `-t`,
   `--grep`), a slow file at most once per round; the whole suite is the orchestrator's (see
   testing-principles: time budget, pre-existing failures).
-- Which files: the code → tests map when the project has one (`docs/agents/test-map.md` here; see
-  testing-principles). Output for an agent: this orchestrator's `npm test -- <files>` prints one
-  failures-only JSON line in agent mode (`scripts/test-reporter-agent.js`, usable by hand with
-  `node --test --test-reporter=./scripts/test-reporter-agent.js <path>`); Vitest has its own
+- Which files: the code → tests map when the project has one (see testing-principles). Output for
+  an agent: a project's own agent reporter when its instructions name one; Vitest has its own
   `--reporter=agent`; Jest: `--silent` and read only the `●` failures.
 - Dependencies are ready: the engine links each run's `node_modules` from a shared cache,
   installed once per lockfile. Never run `npm ci` (or a frozen pnpm/yarn install) and never delete
@@ -71,9 +67,8 @@ Unset: leave the runner's default.
 - Whole simulated runs (a workflow run end to end with the mock provider) are the expensive tests:
   write one only for a new transition, step type or gate; a schema, a rendered prompt or a
   transition condition gets a cheaper test (load the definition, render the prompt, evaluate the
-  condition). In this orchestrator the rule and the inventory are in `docs/agents/testing.md`
-  ("Whole simulated runs"): a whole run goes to `test/slow/`, one workflow and theme per file, and a
-  helper module (`test/*.js` that is not `*.test.js`) never calls `test()` or `describe()` at load.
+  condition). Where the project's instructions give the rule (a folder for slow tests), follow it; a
+  helper module (a test folder's file that is not a test) never calls `test()` or `describe()` at load.
 - Compare primitives, never a DOM node, a `vm` sandbox object or a cross-realm array (see
   testing-principles): `assert.equal(el === null, true)` instead of `assert.equal(el, null)`,
   `assert.deepEqual(Array.from(list), [...])` instead of `deepEqual(list, ...)`.
@@ -86,13 +81,13 @@ Unset: leave the runner's default.
 ## UI checks and long-running programs (Electron, dev servers)
 
 A program left running from the worktree locks its files (EBUSY/EPERM for the next install or
-build) and the run cannot recover by itself. `npm run screenshot` waits for the machine's
+build) and the run cannot recover by itself. A screenshot command may wait for the machine's
 screenshot slot (one Electron screenshot at a time across all runs): waiting is normal.
 - Electron UI checks quit on their own: the script calls `app.quit()` when done **and** after a hard
-  timeout (`setTimeout(() => app.exit(1), 60000)`), on errors too, as `scripts/smoke.js` does when the
-  project has one.
+  timeout (`setTimeout(() => app.exit(1), 60000)`), on errors too, as the project's smoke check does
+  when it has one.
 - UI checks never call real (paid) models: run them through the project's own check scripts
-  (`scripts/smoke.js` when it has one), with its simulation-only switch set if it has one
+  (its smoke check when it has one), with its simulation-only switch set if it has one
   (`CRAFTORIO_SIMULATION_ONLY=1`: set in the environment, never as a `VAR=` prefix, which headless
   CLIs refuse) and a scratch workspace (this orchestrator: the run's own, `CRAFTORIO_WORKSPACE`,
   already set; never a path under the owner's workspace `runs/`); never a hand-written script that

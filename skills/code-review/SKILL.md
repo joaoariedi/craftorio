@@ -1,7 +1,7 @@
 ---
 name: code-review
 description: Reviews a diff/branch on three separate axes - correctness (bugs, security, tests), spec (does it do what the task asked) and standards (repo conventions plus market best practices) - applying per-language rules from rules/<language>.md. Use whenever you review code changes.
-summary: "Correctness, spec and standards axes, severities, `rules/` per language (JS/TS, Python, Go, Java/Kotlin, C#, Rust, SQL, Shell/CI) and `rules/smells.md`"
+summary: "Evidence before blocking, focused follow-up reviews, correctness, spec and standards, `rules/` per language (JS/TS, Python, Go, Java/Kotlin, C#, Rust, SQL, Shell/CI) and `rules/smells.md`"
 used_by: "reviewer"
 # the reuse pass is one text shared with the developer's self-review (#756), the secret triage with the developer a finding goes back to (#49), the security review is the method of the Security bullet (#203)
 uses: [human-writing, reuse-pass, secret-triage, security-review]
@@ -23,6 +23,18 @@ assumption in the finding.
 - Empty diff → `approved`, no findings, and say the diff was empty.
 - Read the whole diff and, when you need context, the full file around each hunk. Never report
   something you did not verify.
+
+### Follow-up reviews
+
+On the first review inspect the full change. On a follow-up, use the last reviewed commit
+and findings when available. Verify pending fixes, the new diff and regressions on affected
+paths. Read the full diff for context when the baseline is missing or unreliable. Never
+invent a previous verdict. Keep any narrower workflow scope (such as conflict resolution).
+Reopen a resolved finding only with fresh evidence. A newly discovered serious defect or
+missing mandatory requirement still counts in any round. Avoid new cosmetic requests.
+If a required input is unavailable to the developer, name the missing input and who can
+provide it in the finding. Keep the requirement open and flag the external dependency in
+the existing response format. Repeating an unchanged request cannot supply missing data.
 
 ## 2. Find the spec
 
@@ -123,12 +135,23 @@ also run by the developer's self-review, #756) on every new function, constant a
 | Severity | When | Examples |
 |---|---|---|
 | `blocker` | must not reach production at all | data loss/corruption, crash on the main path, broken build, a malicious dependency (`MAL-`, failed signature) |
-| `major` | real bug or concrete risk, fix before merging | plausible edge case that breaks, swallowed error, contract break without migration, feature without tests, likely race, required spec item missing or wrong, a rule or mapping table that already exists elsewhere (reuse pass) |
-| `minor` | worth fixing, does not block | missing test for a secondary case, confusing name, small duplication of copied lines, judgement-call smell, scope creep |
+| `major` | demonstrated defect, duplicate source of truth or unmet mandatory contract | reachable race with a failing interleaving, incompatible mapping rule, required acceptance criterion missing or wrong |
+| `minor` | worth fixing, does not block | missing test for a secondary case, confusing name, repeated trivial formatting, judgement-call smell, scope creep |
 | `nit` | preference/aesthetics | formatting the linter does not cover, import order, comment wording |
 
 - `changes_requested` **only** if there is at least one `blocker` or `major`; otherwise
   `approved`, even with `minor`/`nit` findings.
+- For workflows using an `approved` boolean, express the same decision in that field.
+  Keep the workflow's required format, explicit gates and separate security policy.
+- Before blocking, verify the candidate against the actual diff and surrounding guards.
+  Give the trigger, expected and observed behaviour, impact and evidence in the description.
+  A failing test, a concrete code path or a cited mandatory requirement with the exact gap
+  suffices. A live reproduction is optional. A hypothetical future risk alone is at most
+  `minor`. A documented convention alone does not imply a merge gate.
+- Order findings by impact, highest first. For a duplicate source of truth, cite both
+  paths and the shared decision they independently control. Follow the reuse pass.
+- Consolidate repeated symptoms by root cause. List all affected locations and one
+  actionable fix. Do not count duplicates as stronger evidence.
 - When torn between two severities, pick the lower one and explain the risk.
 - A vulnerability or a secret in the diff goes in `security_findings` with the `security-review`
   skill's severity and confidence, never as a `blocker`/`major` here: the workflow's gate decides
