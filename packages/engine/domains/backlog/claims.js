@@ -1,3 +1,4 @@
+// @ts-check
 // Claims on a shared issues pool: several tools (or teams) pick from one repository's issues, and each marks
 // the issues it works with a `claimed:<who>` label and an assignee, so two never take the same one. Off by
 // default (settings.backlogClaims.enabled). When on:
@@ -8,6 +9,7 @@
 // GitLab gets the label only (no assignee).
 
 const { adapterOf, cliTarget } = require('./issues');
+const { isLocalRef } = require('@craftorio/shared/roadmap-model');
 
 const CLAIM_PREFIX = 'claimed:';
 const DEFAULT_LABEL = 'claimed:craftorio';
@@ -50,6 +52,7 @@ function claimableIssues(issues, claims) {
  */
 async function claimIssues({ issues, platform, repo, label = DEFAULT_LABEL, exec }) {
   const adapter = adapterOf(platform);
+  if (!adapter) throw new Error(`Claim: no issue platform "${platform}" to claim on.`);
   const target = cliTarget(platform, repo);
   let login = null;
   if (platform === 'github') {
@@ -72,4 +75,24 @@ async function claimIssues({ issues, platform, repo, label = DEFAULT_LABEL, exec
   return { login, claimed: issues.map((i) => i.number) };
 }
 
-module.exports = { CLAIM_PREFIX, DEFAULT_LABEL, claimSettings, claimedElsewhere, claimableIssues, claimIssues };
+/**
+ * The claim a roadmap start makes, after its split (claimableIssues): only with claims on, for a real run on a
+ * repository's platform, and never for a local issue. Throws like claimIssues.
+ * @returns {Promise<{ login: string | null, claimed: number[] } | null>} null when nothing was claimed
+ */
+async function claimForStart({ issues, claims, mock, fromPlatform, platform, repo, exec }) {
+  if (!claims?.enabled || mock || !fromPlatform || !repo) return null;
+  const onPlatform = issues.filter((i) => !isLocalRef(i));
+  if (!onPlatform.length) return null;
+  return claimIssues({ issues: onPlatform, platform, repo, label: claims.label, exec });
+}
+
+module.exports = {
+  CLAIM_PREFIX,
+  claimableIssues,
+  claimedElsewhere,
+  claimForStart,
+  claimIssues,
+  claimSettings,
+  DEFAULT_LABEL,
+};

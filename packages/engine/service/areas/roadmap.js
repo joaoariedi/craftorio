@@ -556,6 +556,13 @@ module.exports = (ctx) => {
     if (refusal) throw clientError(`${refusal} Start it as a simulated run, or remove the simulated issues.`);
   }
 
+  // An item left with no issue to start: every issue closed (#168), or every open one claimed by another tool
+  // (backlog/claims.js).
+  function skipNothingToStart(projectId, item, open) {
+    if (!open.length) roadmaps.skipClosed(ctx.ws.backlog, projectId, item.id);
+    else roadmaps.skipItem(ctx.ws.backlog, projectId, item.id, 'Every issue is claimed by another tool.', 'every_issue_is_claimed');
+  }
+
   // What advanceRoadmap (and the run queue, #424) gives roadmaps.advance for `projectId`'s roadmap `before`: the
   // backlog cache, whether an item runs simulated (mockOf), whether it reads its issues from the platform, and the
   // closed-issue test (an item whose issues are all closed is skipped, not started)
@@ -621,29 +628,23 @@ module.exports = (ctx) => {
         const platform = backlog.platformOf(project, cache?.platform || workspace.readSettings(ws).backlogPlatform);
         const { issues: read, warnings } = await backlog.freshIssues({ item, platform, repo: project.repo, cache, fromPlatform: fromPlatform(item) });
         roadmaps.refreshCopies(ws.backlog, projectId, read);
-        // a closed issue of a group is left out; the others start
+        // a closed issue of a group is left out; the others start. A shared pool (backlog/claims.js): an issue
+        // another claim took since the item was planned is left out too
         const open = read.filter((i) => i.state !== 'closed');
-        if (!open.length) {
-          roadmaps.skipClosed(ws.backlog, projectId, item.id);
+        const claims = claimsOf.claimSettings(workspace.readSettings(ws));
+        const { keep: claimable, warnings: claimWarnings } = claimsOf.claimableIssues(open, claims);
+        if (!claimable.length) {
+          skipNothingToStart(projectId, item, open);
           // its slot is free again: the next step starts the following item (or the next stage)
           roadmapAgain = true;
           continue;
         }
-        // a shared pool (backlog/claims.js): an issue another claim took since the item was planned is left out,
-        // and the ones that start are claimed (our label, the account as assignee) BEFORE the run starts
-        const claims = claimsOf.claimSettings(workspace.readSettings(ws));
-        const { keep: claimable, warnings: claimWarnings } = claimsOf.claimableIssues(open, claims);
         warnings.push(...claimWarnings);
-        if (!claimable.length) {
-          roadmaps.skipItem(ws.backlog, projectId, item.id, 'Every issue is claimed by another tool.', 'every_issue_is_claimed');
-          roadmapAgain = true;
-          continue;
-        }
         refuseSimulatedStart(projectId, claimable, mockOf(item));
-        if (claims.enabled && !mockOf(item) && fromPlatform(item) && project.repo) {
-          const onPlatform = claimable.filter((i) => !RoadmapModel.isLocalRef(i));
-          if (onPlatform.length) await claimsOf.claimIssues({ issues: onPlatform, platform, repo: project.repo, label: claims.label, exec: execCli });
-        }
+        // the ones that start are claimed (our label, the account as assignee) BEFORE the run starts
+        await claimsOf.claimForStart({
+          issues: claimable, claims, mock: mockOf(item), fromPlatform: fromPlatform(item), platform, repo: project.repo, exec: execCli,
+        });
         const run = { ...item, ...claimable[0], ...(claimable.length > 1 ? { issues: claimable } : { issues: undefined }) };
         const taken = [];
         const inputs = itemInputs(run, wf, project, taken);

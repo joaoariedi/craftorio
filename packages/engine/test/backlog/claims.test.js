@@ -131,3 +131,42 @@ test('claimIssues on GitLab: the label only, no assignee', async () => {
   assert.deepEqual(calls[0].slice(0, 4), ['glab', 'issue', 'update', '4']);
   assert.ok(calls[0].includes('--label') && calls[0].includes('claimed:craftorio'));
 });
+
+// ---- the claim a roadmap start makes -----------------------------------------------------------
+
+test('claimForStart: nothing with claims off, for a simulated run, off-platform or without a repository', async () => {
+  const on = { enabled: true, label: 'claimed:craftorio' };
+  const base = { issues: [issue(1)], platform: 'github', repo: 'https://github.com/acme/app' };
+  for (const over of [{ claims: { enabled: false } }, { claims: on, mock: true }, { claims: on, fromPlatform: false },
+    { claims: on, repo: null }]) {
+    const { exec, calls } = fakeExec({ 'api user': 'trial-bot' });
+    assert.equal(await claims.claimForStart({ fromPlatform: true, mock: false, ...base, ...over, exec }), null);
+    assert.equal(calls.length, 0, JSON.stringify(over));
+  }
+});
+
+test('claimForStart: claims the platform issues only, never a local one', async () => {
+  const { exec, calls } = fakeExec({ 'api user': 'trial-bot' });
+  const r = await claims.claimForStart({
+    issues: [issue(7), issue(3, [], { local: true })], claims: { enabled: true, label: 'claimed:craftorio' },
+    mock: false, fromPlatform: true, platform: 'github', repo: 'https://github.com/acme/app', exec,
+  });
+  assert.deepEqual(r.claimed, [7]);
+  assert.ok(calls.every((c) => !c.join(' ').includes('issues/3/')));
+});
+
+test('claimForStart: a start whose issues are all local claims nothing', async () => {
+  const { exec, calls } = fakeExec();
+  const r = await claims.claimForStart({
+    issues: [issue(3, [], { local: true })], claims: { enabled: true, label: 'claimed:craftorio' },
+    mock: false, fromPlatform: true, platform: 'github', repo: 'https://github.com/acme/app', exec,
+  });
+  assert.equal(r, null);
+  assert.equal(calls.length, 0);
+});
+
+test('claimIssues: an unknown platform refuses before any call', async () => {
+  const { exec, calls } = fakeExec();
+  await assert.rejects(claims.claimIssues({ issues: [issue(1)], platform: 'nowhere', repo: 'x', exec }), /no issue platform "nowhere"/);
+  assert.equal(calls.length, 0);
+});
